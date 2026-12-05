@@ -12,7 +12,7 @@ if (-not [IO.File]::Exists($archive) -or -not [IO.File]::Exists($compose)) { thr
 $input = [IO.File]::OpenRead($archive)
 try { $header = [byte[]]::new(5); if ($input.Read($header,0,5) -ne 5 -or [Text.Encoding]::ASCII.GetString($header) -cne 'PGDMP') { throw 'Invalid PostgreSQL archive.' } } finally { $input.Dispose() }
 # createdb fails if the name already exists. Never restore over an existing database.
-& docker compose -p $Project -f $compose exec -T db createdb -U $DatabaseUser $TargetDatabase
+& docker compose -p $Project -f $compose exec -T db createdb -U $DatabaseUser --template=template0 $TargetDatabase
 if ($LASTEXITCODE -ne 0) { throw 'Could not create a new restore database; no existing database was replaced.' }
 $process = $null; $started = $false
 try {

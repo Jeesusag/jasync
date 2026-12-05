@@ -23,7 +23,10 @@ try {
     $process = [Diagnostics.Process]::new(); $process.StartInfo = $info
     if (-not $process.Start()) { throw 'Could not start pg_dump.' }; $started = $true
     $errors = $process.StandardError.ReadToEndAsync()
-    $file = [IO.File]::Open($partial,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    $options = [IO.FileStreamOptions]::new()
+    $options.Mode = [IO.FileMode]::CreateNew; $options.Access = [IO.FileAccess]::Write; $options.Share = [IO.FileShare]::None
+    if (-not [OperatingSystem]::IsWindows()) { $options.UnixCreateMode = [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite }
+    $file = [IO.File]::Open($partial,$options)
     try { $process.StandardOutput.BaseStream.CopyTo($file); $file.Flush($true) } finally { $file.Dispose() }
     $process.WaitForExit(); $diagnostic = $errors.GetAwaiter().GetResult()
     if ($process.ExitCode -ne 0) { throw "pg_dump failed: $diagnostic" }
