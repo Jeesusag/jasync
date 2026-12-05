@@ -110,6 +110,15 @@ export class OperationJournal {
     });
   }
 
+  /** Caller must authenticate a conflicting revision and preserve the local contents first. */
+  discardPreservedConflict(operationId:string,fileId:string,baseRevision:string):Promise<void>{
+    return this.run(async()=>{
+      const op=this.state.pending.find(item=>item.operationId===operationId);
+      if(!op || op.fileId!==fileId || op.baseRevision!==baseRevision)throw new Error("Pending operation changed");
+      await this.persist({...this.state,pending:this.state.pending.filter(item=>item.operationId!==operationId)});
+    });
+  }
+
   /** Record an applied remote base without ever discarding a pending local edit. */
   advanceBase(fileId:string,revision:string):Promise<void>{
     return this.run(async()=>{

@@ -81,7 +81,8 @@ export default class JasyncPlugin extends Plugin {
     this.registerDomEvent(window,"online",()=>this.scheduleAutoSync());
     this.registerDomEvent(window,"focus",()=>this.scheduleAutoSync());
     this.registerDomEvent(document,"visibilitychange",()=>{if(document.visibilityState==="visible")this.scheduleAutoSync();});
-    this.registerInterval(window.setInterval(()=>this.scheduleAutoSync(),60000));
+    // Poll the authoritative REST cursor while active; events are hints only.
+    this.registerInterval(window.setInterval(()=>this.scheduleAutoSync(),5000));
     this.addCommand({id:"sync-markdown-experimental",name:"Sincronizar Markdown de prueba",callback:()=>{
       const modal=new Modal(this.app);
       modal.titleEl.setText("Sincronización experimental");
@@ -172,7 +173,7 @@ export default class JasyncPlugin extends Plugin {
         })().catch((error: unknown) => new Notice(`Jasync: prueba de Markdown fallida: ${error instanceof Error ? error.message : "error desconocido"}`,10000));
       }
     });
-    new Notice("Jasync experimental: solo sincronización manual de Markdown de prueba.");
+    new Notice("Jasync experimental: solo para bóvedas de prueba.");
   }
 
   async linkDevice(server:string,code:string,allowLoopback:boolean):Promise<void> {
@@ -239,7 +240,8 @@ export default class JasyncPlugin extends Plugin {
 
   scheduleAutoSync(delay=1500):void{
     if(!this.alive || !this.layoutReady || !this.autoSync || this.autoPaused || !this.keySession.isUnlocked)return;
-    if(this.autoTimer!==null)window.clearTimeout(this.autoTimer);
+    // Keep an existing timer, including the longer retry delay after outages.
+    if(this.autoTimer!==null)return;
     this.autoTimer=window.setTimeout(()=>{
       this.autoTimer=null;
       if(!this.alive || !this.autoSync || this.autoPaused || !this.keySession.isUnlocked)return;

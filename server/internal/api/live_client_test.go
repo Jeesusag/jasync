@@ -60,7 +60,7 @@ func TestTypeScriptClientWithPostgres(t *testing.T) {
 		t.Fatalf("synthetic client failed: %v\n%s", err, output)
 	}
 	var count int
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM revisions WHERE vault_id=$1`, vault).Scan(&count); err != nil || count != 9 {
-		t.Fatalf("expected nine revisions including conflict and restore; count=%d err=%v", count, err)
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM revisions WHERE vault_id=$1`, vault).Scan(&count); err != nil || count != 14 {
+		t.Fatalf("expected fourteen revisions including preserved offline conflicts; count=%d err=%v", count, err)
 	}
 }

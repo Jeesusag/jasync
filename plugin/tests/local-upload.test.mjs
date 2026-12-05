@@ -51,3 +51,11 @@ test("remote application blocks pending local operations and advances the queue 
   await new Uploader(s.journal,{submit:async()=>"1"},s.committer).flush();await applier.apply(revision);assert.equal(applied,1);
   const pending={...op,operationId:crypto.randomUUID(),baseRevision:"2"};await s.journal.enqueue(pending);assert.equal((await s.journal.pending())[0].baseRevision,"2");
 });
+test("a matching server revision recovers a lost acknowledgement without dropping different work",async()=>{
+  const s=await setup(),op=await s.add(true);let applied=0;
+  const applier=new CoordinatedApplier({apply:async()=>{applied++;}},s.journal,s.committer,device);
+  const revision={cursor:"1",file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
+  await assert.rejects(applier.apply({...revision,device_id:crypto.randomUUID()}));assert.deepEqual(await s.journal.pending(),[op]);
+  await applier.apply(revision);assert.equal(applied,1);assert.deepEqual(await s.journal.pending(),[]);
+  assert.equal((await (await s.indexFor(op.fileId)).get()).revision,"1");
+});
