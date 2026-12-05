@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
+import { EncryptedIndex } from "../src/encrypted-index.ts";
+import { EncryptedCatalog } from "../src/catalog.ts";
+import { OperationJournal } from "../src/queue.ts";
+import { enqueueLocalMarkdown } from "../src/local-upload.ts";
+import { OutgoingIndexer } from "../src/outgoing-indexer.ts";
+import { CoordinatedApplier } from "../src/coordinated-applier.ts";
+import { Uploader } from "../src/upload.ts";
+
+const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
+class Storage { data=null; fail=false; async read(){return this.data;} async replace(v){if(this.fail)throw new Error("disk full");this.data=v;} }
+async function setup(){
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32)));
+  const [content,indexKey,catalogKey]=await Promise.all(["content","index","catalog"].map(p=>deriveDeviceKey(root,vault,device,p)));
+  const queueStorage=new Storage(),catalogStorage=new Storage(),indexes=new Map();
+  const indexFor=async id=>{if(!indexes.has(id))indexes.set(id,new Storage());return new EncryptedIndex(indexes.get(id),indexKey,vault,id);};
+  const catalog=new EncryptedCatalog(catalogStorage,catalogKey,vault,device),journal=await OperationJournal.load(queueStorage);
+  const source={text:"private content",async list(){return ["private.md"];},async readText(){return this.text;}};
+  const add=approve=>enqueueLocalMarkdown(source,catalog,indexFor,journal,content,vault,"private.md",approve);
+  return {content,indexFor,indexes,catalog,catalogKey,catalogStorage,queueStorage,journal,source,add,committer:new OutgoingIndexer(vault,device,content,indexFor,catalog)};
+}
+test("new notes require approval and encrypted pending work survives a lost acknowledgement",async()=>{
+  const s=await setup();await assert.rejects(s.add(false),/confirmation/);const op=await s.add(true);
+  assert.ok(!s.queueStorage.data.includes("private"));assert.ok(!s.catalogStorage.data.includes("private"));
+  let calls=0;const uploader=new Uploader(s.journal,{submit:async()=>{if(++calls===1)throw new Error("lost ACK");return "1";}},s.committer);
+  await assert.rejects(uploader.flush());assert.deepEqual(await s.journal.pending(),[op]);
+  assert.equal((await uploader.flush()).sent,1);assert.equal((await s.indexFor(op.fileId)).get instanceof Function,true);
+  assert.equal((await (await s.indexFor(op.fileId)).get()).content,"private content");assert.deepEqual(await s.journal.pending(),[]);
+  s.source.text="later edit";const next=await s.add(false);assert.equal(next.baseRevision,"1");
+});
+test("index persistence failure retains the acknowledged operation for safe retry",async()=>{
+  const s=await setup(),op=await s.add(true);await s.indexFor(op.fileId);s.indexes.get(op.fileId).fail=true;
+  const uploader=new Uploader(s.journal,{submit:async()=>"1"},s.committer);await assert.rejects(uploader.flush());
+  assert.deepEqual(await s.journal.pending(),[op]);s.indexes.get(op.fileId).fail=false;
+  await uploader.flush();assert.equal((await (await s.indexFor(op.fileId)).get()).revision,"1");assert.deepEqual(await s.journal.pending(),[]);
+});
+test("a catalog write failure after enqueue can be recovered before upload",async()=>{
+  const s=await setup();s.catalogStorage.fail=true;await assert.rejects(s.add(true));
+  const [op]=await s.journal.pending();assert.ok(op);s.catalogStorage.fail=false;
+  const catalog=new EncryptedCatalog(s.catalogStorage,s.catalogKey,vault,device);
+  const committer=new OutgoingIndexer(vault,device,s.content,s.indexFor,catalog);
+  await new Uploader(await OperationJournal.load(s.queueStorage),{submit:async()=>"1"},committer).flush();
+  assert.deepEqual(await catalog.list(),[{fileId:op.fileId,path:"private.md"}]);
+  assert.equal((await (await s.indexFor(op.fileId)).get()).revision,"1");
+});
+test("remote application blocks pending local operations and advances the queue base",async()=>{
+  const s=await setup(),op=await s.add(true);let applied=0;const applier=new CoordinatedApplier({apply:async()=>{applied++;}},s.journal);
+  const revision={file_id:op.fileId,cursor:"2"};await assert.rejects(applier.apply(revision));assert.equal(applied,0);
+  await new Uploader(s.journal,{submit:async()=>"1"},s.committer).flush();await applier.apply(revision);assert.equal(applied,1);
+  const pending={...op,operationId:crypto.randomUUID(),baseRevision:"2"};await s.journal.enqueue(pending);assert.equal((await s.journal.pending())[0].baseRevision,"2");
+});

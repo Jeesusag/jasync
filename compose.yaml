@@ -1,0 +1,63 @@
+name: jasync
+services:
+  db:
+    image: postgres:17.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jasync
+      POSTGRES_DB: jasync
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jasync -d jasync"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [private]
+  migrate:
+    image: ${JASYNC_IMAGE:-jasync-server:0.1.0-alpha}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    entrypoint: ["/jasync-admin", "migrate"]
+    environment:
+      JASYNC_DATABASE_URL_FILE: /run/secrets/database_url
+    secrets: [database_url]
+    depends_on:
+      db: {condition: service_healthy}
+    restart: "no"
+    networks: [private]
+  api:
+    image: ${JASYNC_IMAGE:-jasync-server:0.1.0-alpha}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    environment:
+      JASYNC_DATABASE_URL_FILE: /run/secrets/database_url
+      JASYNC_CONTAINER: "1"
+      JASYNC_ALLOWED_ORIGIN: ${JASYNC_ALLOWED_ORIGIN:-}
+    secrets: [database_url]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    ports:
+      - "127.0.0.1:${JASYNC_API_PORT:-8787}:8787"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/jasync-health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [private]
+networks:
+  private:
+volumes:
+  postgres_data:
+secrets:
+  postgres_password:
+    file: ${JASYNC_PG_PASSWORD_FILE:?Set JASYNC_PG_PASSWORD_FILE}
+  database_url:
+    file: ${JASYNC_DB_URL_FILE:?Set JASYNC_DB_URL_FILE}

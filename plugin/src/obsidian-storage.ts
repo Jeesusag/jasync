@@ -1,0 +1,61 @@
+import type { DataAdapter } from "obsidian";
+import type { AtomicStorage } from "./queue";
+
+type RecordFile = {version: 1; sequence: number; payload: string; checksum: string};
+
+async function checksum(sequence: number, payload: string): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(["jasync-journal", 1, sequence, payload]));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Two independently checked slots reduce the risk of a torn write. A damaged
+ * slot blocks recovery rather than silently accepting possibly older state.
+ * DataAdapter exposes no fsync or atomicity guarantee, so this does not claim
+ * durability through power loss or protection against undetected rollback.
+ */
+export class ObsidianJournalStorage implements AtomicStorage {
+  private readonly paths: [string, string];
+  private readonly adapter: Pick<DataAdapter, "exists" | "read" | "write">;
+
+  constructor(adapter: Pick<DataAdapter, "exists" | "read" | "write">, pluginDir: string, prefix = "journal") {
+    if (!pluginDir || pluginDir.startsWith("/") || pluginDir.includes("\\") || pluginDir.split("/").some(part => !part || part === "." || part === "..")) throw new Error("Invalid plugin directory");
+    if (!/^[a-z][a-z0-9-]{0,80}$/.test(prefix)) throw new Error("Invalid journal prefix");
+    this.adapter = adapter;
+    this.paths = [`${pluginDir}/${prefix}-a.json`, `${pluginDir}/${prefix}-b.json`];
+  }
+
+  private async slots(): Promise<Array<{index: number; record: RecordFile}>> {
+    const records: Array<{index: number; record: RecordFile}> = [];
+    for (let index = 0; index < this.paths.length; index++) {
+      const path = this.paths[index];
+      if (!await this.adapter.exists(path)) continue;
+      const text = await this.adapter.read(path);
+      let value: unknown;
+      try { value = JSON.parse(text); } catch { throw new Error("Journal slot is damaged; manual recovery required"); }
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Journal slot is damaged; manual recovery required");
+      const record = value as RecordFile;
+      if (Object.keys(record).sort().join(",") !== "checksum,payload,sequence,version" || record.version !== 1 || !Number.isSafeInteger(record.sequence) || record.sequence < 1 || typeof record.payload !== "string" || typeof record.checksum !== "string" || record.checksum !== await checksum(record.sequence, record.payload)) throw new Error("Journal slot is damaged; manual recovery required");
+      records.push({index, record});
+    }
+    if (records.length === 2 && (records[0].record.sequence === records[1].record.sequence || Math.abs(records[0].record.sequence - records[1].record.sequence) !== 1)) throw new Error("Inconsistent journal slots; manual recovery required");
+    return records.sort((a, b) => b.record.sequence - a.record.sequence);
+  }
+
+  async read(): Promise<string | null> {
+    const records = await this.slots();
+    return records.length ? records[0].record.payload : null;
+  }
+
+  async replace(payload: string): Promise<void> {
+    const records = await this.slots();
+    const sequence = (records[0]?.record.sequence ?? 0) + 1;
+    if (!Number.isSafeInteger(sequence)) throw new Error("Journal sequence exhausted");
+    const index = records.length === 0 ? 0 : 1 - records[0].index;
+    const record: RecordFile = {version: 1, sequence, payload, checksum: await checksum(sequence, payload)};
+    const text = JSON.stringify(record);
+    await this.adapter.write(this.paths[index], text);
+    if (await this.adapter.read(this.paths[index]) !== text) throw new Error("Journal write verification failed");
+  }
+}

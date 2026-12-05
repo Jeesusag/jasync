@@ -79,9 +79,13 @@ func TestIdempotencyAndConcurrentConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	first.Operation.Ciphertext[0] = 42
 	retry, err := s.Apply(op)
 	if err != nil || retry.Number != first.Number {
 		t.Fatal("retry was not idempotent")
+	}
+	if retry.Operation.Ciphertext[0] != 0 {
+		t.Fatal("caller modified the stored revision")
 	}
 	op.Ciphertext[0] = 1
 	if _, err := s.Apply(op); err == nil {

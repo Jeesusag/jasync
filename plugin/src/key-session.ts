@@ -1,0 +1,73 @@
+import { createRecovery,recoverMasterKey } from "./recovery.ts";
+import type { RecoveryEnvelope } from "./recovery.ts";
+import { importVaultRoot,deriveDeviceKey } from "./key-derivation.ts";
+
+export interface RecoveryTransport {
+  storeRecovery(envelope:RecoveryEnvelope):Promise<void>;
+  recovery():Promise<RecoveryEnvelope>;
+}
+type Pending={code:string;masterKey:Uint8Array<ArrayBuffer>;envelope:RecoveryEnvelope};
+
+/** Keys live only in memory; this experimental session never persists the code. */
+export class KeySession {
+  private pending:Pending|null=null;
+  private unlocked:CryptoKey|null=null;
+  private vaultId:string|null=null;
+  private busy=false;
+  private generation=0;
+
+  get isUnlocked():boolean{return this.unlocked!==null;}
+  get pendingCode():string|null{return this.pending?.code??null;}
+  async deviceKey(deviceId:string,purpose:"content"|"index"|"intent"|"catalog"):Promise<CryptoKey>{
+    const root=this.unlocked,vault=this.vaultId,generation=this.generation;
+    if(!root || !vault)throw new Error("Key session is locked");
+    const key=await deriveDeviceKey(root,vault,deviceId,purpose);this.ensureCurrent(generation);return key;
+  }
+
+  private async exclusive<T>(action:(generation:number)=>Promise<T>):Promise<T>{
+    if(this.busy)throw new Error("Key operation already running");
+    this.busy=true;const generation=this.generation;
+    try{return await action(generation);}finally{this.busy=false;}
+  }
+  private ensureCurrent(generation:number):void{if(generation!==this.generation)throw new Error("Key session closed");}
+
+  async prepare(vaultId:string):Promise<string>{
+    return this.exclusive(async generation=>{
+      if(this.pending || this.unlocked)throw new Error("Key session already initialized");
+      const pending=await createRecovery(vaultId);
+      if(generation!==this.generation){pending.masterKey.fill(0);throw new Error("Key session closed");}
+      this.pending=pending;return pending.code;
+    });
+  }
+
+  async publish(confirmation:string,transport:RecoveryTransport):Promise<void>{
+    return this.exclusive(async generation=>{
+      const pending=this.pending;
+      if(!pending || confirmation!==pending.code)throw new Error("Recovery code confirmation does not match");
+      // Publication is idempotent; on failure retain the same envelope for retry.
+      await transport.storeRecovery(pending.envelope);this.ensureCurrent(generation);
+      const key=await importVaultRoot(pending.masterKey);
+      this.ensureCurrent(generation);
+      pending.masterKey.fill(0);this.pending=null;this.unlocked=key;this.vaultId=pending.envelope.vaultId;
+    });
+  }
+
+  async unlock(code:string,vaultId:string,transport:RecoveryTransport):Promise<void>{
+    return this.exclusive(async generation=>{
+      if(this.pending)throw new Error("Finish or cancel pending recovery setup");
+      const envelope=await transport.recovery();this.ensureCurrent(generation);
+      const raw=await recoverMasterKey(code,envelope,vaultId);
+      try {
+        this.ensureCurrent(generation);
+        const key=await importVaultRoot(raw);
+        this.ensureCurrent(generation);this.unlocked=key;this.vaultId=vaultId;
+      } finally {raw.fill(0);}
+    });
+  }
+
+  lock():void {
+    this.generation++;
+    if(this.pending)this.pending.masterKey.fill(0);
+    this.pending=null;this.unlocked=null;this.vaultId=null;
+  }
+}

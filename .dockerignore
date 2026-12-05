@@ -1,0 +1,14 @@
+.git
+.env*
+secrets
+*.key
+*.pem
+.aws
+.codex
+.agents
+node_modules
+plugin
+data
+backups
+vaults
+*.jasync-secret.json

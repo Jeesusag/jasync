@@ -1,0 +1,55 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
+import { seal } from "../src/crypto.ts";
+import { EncryptedIndex } from "../src/encrypted-index.ts";
+import { EncryptedApplyIntent } from "../src/apply-intent.ts";
+import { IndexedMarkdownApplier } from "../src/indexed-applier.ts";
+import { DownloadJournal,Downloader } from "../src/download.ts";
+import { EncryptedCatalog } from "../src/catalog.ts";
+
+const vaultId="10000000-0000-4000-8000-000000000001",deviceId="20000000-0000-4000-8000-000000000001",fileId="40000000-0000-4000-8000-000000000001";
+const encode=b=>btoa(Array.from(b,x=>String.fromCharCode(x)).join(""));
+class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
+class Vault{files=new Map();allPaths(){return [...this.files.keys()];}async createText(p,t){if(this.files.has(p))throw new Error("exists");this.files.set(p,t);}async processText(p,fn){if(!this.files.has(p))throw new Error("missing");this.files.set(p,fn(this.files.get(p)));}}
+async function setup(){
+  const master=crypto.getRandomValues(new Uint8Array(32)),root=await importVaultRoot(master);master.fill(0);
+  const contentKey=await deriveDeviceKey(root,vaultId,deviceId,"content"),indexKey=await deriveDeviceKey(root,vaultId,deviceId,"index"),intentKey=await deriveDeviceKey(root,vaultId,deviceId,"intent"),catalogKey=await deriveDeviceKey(root,vaultId,deviceId,"catalog");
+  const indexStorage=new Storage(),intentStorage=new Storage(),downloadStorage=new Storage(),catalogStorage=new Storage(),v=new Vault();
+  const index=()=>new EncryptedIndex(indexStorage,indexKey,vaultId,fileId),intent=()=>new EncryptedApplyIntent(intentStorage,intentKey,vaultId,fileId);
+  const catalog=()=>new EncryptedCatalog(catalogStorage,catalogKey,vaultId,deviceId);
+  const applier=()=>new IndexedMarkdownApplier(v,vaultId,async()=>contentKey,async()=>index(),async()=>intent(),".obsidian",catalog());
+  async function revision(cursor,base,content){const operationId=`30000000-0000-4000-8000-${cursor.padStart(12,"0")}`;const e=await seal(contentKey,{vaultId,fileId,operationId,baseRevision:base,kind:"put"},new TextEncoder().encode(JSON.stringify({version:1,path:"synthetic.md",content})));return {cursor,file_id:fileId,operation_id:operationId,device_id:deviceId,base_revision:base,kind:"put",protocol_version:1,nonce:encode(e.nonce),ciphertext:encode(e.ciphertext)};}
+  return {v,indexStorage,intentStorage,downloadStorage,catalogStorage,index,intent,catalog,applier,revision};
+}
+test("replays a create safely after index write failure and commits only afterwards",async()=>{
+  const s=await setup(),rev=await s.revision("1","0","remote");s.indexStorage.fail=true;
+  const journal=await DownloadJournal.load(s.downloadStorage),source={changes:async after=>after==="0"?[rev]:[]};
+  await assert.rejects(new Downloader(journal,source,s.applier()).drain());
+  assert.equal(s.v.files.get("synthetic.md"),"remote");assert.equal(journal.snapshot().cursor,"0");
+  assert.ok(!s.intentStorage.data.includes("synthetic.md"));assert.ok(!s.intentStorage.data.includes("remote"));
+  s.indexStorage.fail=false;
+  const reopened=await DownloadJournal.load(s.downloadStorage);assert.equal(await new Downloader(reopened,source,s.applier()).drain(),1);
+  assert.equal((await s.index().get()).revision,"1");assert.equal(await s.intent().get(),null);assert.equal(reopened.snapshot().cursor,"1");
+  s.v.files.set("synthetic.md","human edit");await s.applier().apply(rev);assert.equal(s.v.files.get("synthetic.md"),"human edit");
+});
+test("catalog write failure is recoverable without overwriting a later edit",async()=>{
+  const s=await setup(),rev=await s.revision("1","0","remote");s.catalogStorage.fail=true;
+  const journal=await DownloadJournal.load(s.downloadStorage),source={changes:async after=>after==="0"?[rev]:[]};
+  await assert.rejects(new Downloader(journal,source,s.applier()).drain());
+  assert.equal((await s.index().get()).revision,"1");assert.equal(journal.snapshot().cursor,"0");
+  s.v.files.set("synthetic.md","human edit after write");s.catalogStorage.fail=false;
+  const reopened=await DownloadJournal.load(s.downloadStorage);assert.equal(await new Downloader(reopened,source,s.applier()).drain(),1);
+  assert.equal(s.v.files.get("synthetic.md"),"human edit after write");assert.equal((await s.catalog().list())[0].fileId,fileId);
+});
+test("existing local changes prevent remote overwrite and leave cursor unchanged",async()=>{
+  const s=await setup(),one=await s.revision("1","0","base"),two=await s.revision("2","1","remote edit");
+  const journal=await DownloadJournal.load(s.downloadStorage),source={changes:async after=>after==="0"?[one]:after==="1"?[two]:[]};
+  assert.equal(await new Downloader(journal,source,s.applier()).drain(1),1);
+  s.v.files.set("synthetic.md","offline edit");await assert.rejects(new Downloader(journal,source,s.applier()).drain());
+  assert.equal(s.v.files.get("synthetic.md"),"offline edit");assert.equal(journal.snapshot().cursor,"1");assert.equal((await s.index().get()).revision,"1");assert.equal((await s.intent().get()).revision,"2");
+});
+test("new remote file never adopts a preexisting local file",async()=>{
+  const s=await setup(),rev=await s.revision("1","0","remote");s.v.files.set("synthetic.md","local");
+  await assert.rejects(s.applier().apply(rev));assert.equal(s.v.files.get("synthetic.md"),"local");assert.equal(await s.intent().get(),null);
+});

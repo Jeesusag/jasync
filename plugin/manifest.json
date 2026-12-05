@@ -1,0 +1,9 @@
+{
+  "id": "jasync",
+  "name": "Jasync",
+  "version": "0.1.0",
+  "minAppVersion": "1.11.4",
+  "description": "Experimental encrypted Markdown synchronization for test vaults.",
+  "author": "Jasync",
+  "isDesktopOnly": false
+}

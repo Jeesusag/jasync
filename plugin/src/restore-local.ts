@@ -1,0 +1,51 @@
+import { EncryptedCatalog } from "./catalog.ts";
+import { EncryptedIndex } from "./encrypted-index.ts";
+import { OperationJournal } from "./queue.ts";
+import { DownloadJournal } from "./download.ts";
+import { decryptMarkdownRevision } from "./apply-revision.ts";
+import { collisionKey,validatePath } from "./paths.ts";
+import type { SyncEngineOptions } from "./sync-engine";
+
+/** Return a bounded page of server revision identifiers for a tracked path. */
+export async function listNoteHistory(options:SyncEngineOptions,path:string):Promise<string[]>{
+  if(!options.isActive())throw new Error("Sync session closed");
+  validatePath(path,options.configDir);
+  const suffix=options.deviceId.replace(/-/g,""),key=await options.deviceKey(options.deviceId,"catalog");
+  const entry=(await new EncryptedCatalog(options.storage(`cat-${suffix}`),key,options.vaultId,options.deviceId,options.configDir).list()).find(item=>item.path===path);
+  if(!entry)throw new Error("Note is not synchronized");
+  const cursors:string[]=[];let before="0";
+  while(cursors.length<20){
+    if(!options.isActive())throw new Error("Sync session closed");
+    const page=await options.transport.history(entry.fileId,before);if(!page.length)break;
+    before=page[0].cursor;cursors.push(before);
+  }
+  return cursors;
+}
+
+/** Preserve the current revision before restoring an authenticated older note. */
+export async function restoreLocalMarkdown(options:SyncEngineOptions,path:string,cursor:string):Promise<string>{
+  const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
+  check();validatePath(path,options.configDir);if(!path.toLowerCase().endsWith(".md"))throw new Error("Only Markdown is supported");
+  const suffix=options.deviceId.replace(/-/g,""),catKey=await options.deviceKey(options.deviceId,"catalog");
+  const catalog=new EncryptedCatalog(options.storage(`cat-${suffix}`),catKey,options.vaultId,options.deviceId,options.configDir);
+  const entry=(await catalog.list()).find(item=>item.path===path);if(!entry)throw new Error("Note is not synchronized");
+  const outgoing=await OperationJournal.load(options.storage(`out-${suffix}`));
+  if((await outgoing.pending()).some(item=>item.fileId===entry.fileId))throw new Error("Note has a pending upload");
+  const incoming=await DownloadJournal.load(options.storage(`in-${suffix}`));
+  if(incoming.snapshot().inflight)throw new Error("A remote change requires review first");
+  const indexKey=await options.deviceKey(options.deviceId,"index");
+  const index=new EncryptedIndex(options.storage(`idx-${suffix}-${entry.fileId.replace(/-/g,"")}`),indexKey,options.vaultId,entry.fileId,options.configDir);
+  const base=await index.get();if(!base || base.path!==path)throw new Error("Authenticated base unavailable");
+  const latest=await options.transport.history(entry.fileId);if(latest.length!==1 || latest[0].cursor!==base.revision)throw new Error("Download current changes before restoring");
+  const old=await options.transport.revision(cursor);if(old.file_id!==entry.fileId || BigInt(old.cursor)>=BigInt(base.revision))throw new Error("Revision does not belong to this note or is not older");
+  const data=await decryptMarkdownRevision(await options.deviceKey(old.device_id,"content"),options.vaultId,old);
+  if(data.path!==path)throw new Error("Restoring a moved note is not supported");
+  check();const local=await options.source.readText(path);if(local!==base.content)throw new Error("Local note has unsynchronized edits");
+  if(local===data.content)throw new Error("Revision has the same content");
+  const copy=`jasync-before-restore-${crypto.randomUUID()}.md`,key=collisionKey(copy,options.configDir);
+  if(options.vault.allPaths().some(p=>{try{return collisionKey(p,options.configDir)===key;}catch{return false;}}))throw new Error("Backup destination exists");
+  check();await options.vault.createText(copy,local);check();
+  if(await options.source.readText(copy)!==local)throw new Error("Backup verification failed");
+  check();await options.vault.processText(path,current=>{check();if(current!==local)throw new Error("Note changed during restore");return data.content;});
+  return copy;
+}

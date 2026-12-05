@@ -1,10 +1,13 @@
 .env
 *.key
 *.pem
+*.jasync-secret.json
 node_modules/
 dist/
+plugin/main.js
 data/
 backups/
+secrets/
 vaults/
 *.exe
 *.test

@@ -1,0 +1,18 @@
+# Disposable integration database only. Do not use for actual notes.
+name: jasync-test
+services:
+  db:
+    image: postgres:17.5
+    environment:
+      POSTGRES_DB: jasync_test
+      POSTGRES_USER: jasync_test
+      POSTGRES_PASSWORD: ${JASYNC_TEST_PASSWORD:?Set a strong temporary test password}
+    ports:
+      - "127.0.0.1::5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jasync_test -d jasync_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    tmpfs:
+      - /var/lib/postgresql/data

@@ -1,0 +1,9 @@
+# Disposable verification only; no persistent production volume or fixed host port.
+services:
+  db:
+    volumes: !override
+      - type: tmpfs
+        target: /var/lib/postgresql/data
+  api:
+    ports: !override
+      - "127.0.0.1::8787"

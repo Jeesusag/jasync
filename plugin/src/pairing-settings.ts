@@ -1,0 +1,74 @@
+import { App,Modal,Notice,PluginSettingTab,Setting } from "obsidian";
+import type JasyncPlugin from "./main";
+
+/** Pairing only; sync remains deliberately disabled until the engine is complete. */
+export class PairingSettings extends PluginSettingTab {
+  private readonly plugin:JasyncPlugin;
+  constructor(app:App,plugin:JasyncPlugin){super(app,plugin);this.plugin=plugin;}
+  display():void {
+    const {containerEl}=this;containerEl.empty();
+    new Setting(containerEl).setName("Jasync experimental").setHeading();
+    if(this.plugin.linkCorrupt){containerEl.createEl("p",{text:"La configuración está dañada o es incompatible. No se modificará automáticamente."});return;}
+    if(this.plugin.deviceLink){
+      containerEl.createEl("p",{text:`Dispositivo vinculado a la bóveda ${this.plugin.deviceLink.vaultId}. Hay un comando manual experimental para Markdown de prueba.`});
+      this.recoveryControls();return;
+    }
+    containerEl.createEl("p",{text:"Solo para pruebas sintéticas. La vinculación no activa la sincronización ni configura la clave de cifrado."});
+    let server="",code="";
+    new Setting(containerEl).setName("URL del servidor").setDesc("HTTPS obligatorio fuera de pruebas locales.").addText(text=>text.setPlaceholder("https://servidor.example").onChange(value=>{server=value.trim();}));
+    new Setting(containerEl).setName("Código de vinculación").setDesc("Un solo uso; no es la clave de recuperación.").addText(text=>{text.inputEl.type="password";text.inputEl.autocomplete="off";text.onChange(value=>{code=value.trim();});});
+    containerEl.createEl("p",{text:"Para pruebas locales se admite una URL HTTP de loopback; para cualquier servidor remoto se requiere HTTPS."});
+    new Setting(containerEl).addButton(button=>button.setButtonText("Vincular dispositivo de prueba").onClick(()=>{
+      button.setDisabled(true);
+      void this.plugin.linkDevice(server,code,server.startsWith("http://")).then(()=>{code="";new Notice("Jasync: dispositivo vinculado; la sincronización aún no está habilitada.");this.display();})
+        .catch(()=>{new Notice("Jasync: no se pudo vincular. Verifica el servidor, el código y la configuración CORS; puede ser necesario generar otra invitación.",10000);button.setDisabled(false);});
+    }));
+  }
+
+  private recoveryControls():void {
+    const container=this.containerEl, session=this.plugin.keySession, link=this.plugin.deviceLink;
+    if(!link)return;
+    new Setting(container).setName("Clave de recuperación experimental").setHeading();
+    container.createEl("p",{text:"La clave desbloqueada solo permanece en memoria. No utilices datos reales."});
+    if(session.isUnlocked){
+      container.createEl("p",{text:"Clave desbloqueada en esta sesión."});
+      new Setting(container).setName("Sincronización automática de prueba").setDesc(this.plugin.autoPaused?"Pausada por un error. Ejecuta una sincronización manual después de revisar el problema.":"Envía notas Markdown nuevas o modificadas y aplica cambios remotos mientras Obsidian está activo. No admite borrados, movimientos ni adjuntos.").addButton(button=>button.setButtonText(this.plugin.autoSync?"Desactivar":"Activar").onClick(()=>{
+        if(this.plugin.autoSync){void this.plugin.setAutoSync(false).then(()=>this.display()).catch(()=>new Notice("Jasync: no se pudo guardar la configuración."));return;}
+        const confirm=new Modal(this.app);confirm.titleEl.setText("Activar sincronización automática de prueba");
+        confirm.contentEl.createEl("p",{text:"Las notas Markdown nuevas o modificadas se enviarán automáticamente al servidor vinculado y se aplicarán cambios remotos. Usa solo una bóveda de prueba."});
+        new Setting(confirm.contentEl).addButton(b=>b.setButtonText("Activar").setCta().onClick(()=>{confirm.close();void this.plugin.setAutoSync(true).then(()=>this.display()).catch(()=>new Notice("Jasync: no se pudo guardar la configuración."));})).addButton(b=>b.setButtonText("Cancelar").onClick(()=>confirm.close()));confirm.open();
+      }));
+      new Setting(container).setName("Prueba de intercambio sintético").setDesc("Crea una nota de prueba; nunca modifica otras rutas.").addButton(button=>button.setButtonText("Ejecutar prueba").onClick(()=>{
+        button.setDisabled(true);
+        void this.plugin.syntheticProbe().then(path=>{new Notice(`Jasync: nota sintética recuperada: ${path}`,10000);button.setDisabled(false);})
+          .catch(()=>{new Notice("Jasync: no se pudo completar la prueba sintética; los datos pendientes se conservan para revisión.",10000);button.setDisabled(false);});
+      }));
+      new Setting(container).addButton(button=>button.setButtonText("Bloquear clave").onClick(()=>{if(this.plugin.isSyncRunning){new Notice("Jasync: espera a que termine la sincronización.");return;}session.lock();this.display();}));
+      return;
+    }
+    const pending=session.pendingCode;
+    if(pending){
+      container.createEl("p",{text:"Guarda este código fuera de la bóveda. Si se pierde, no se podrá recuperar la clave. Confírmalo antes de publicar el sobre cifrado."});
+      new Setting(container).setName("Código de recuperación").addText(text=>{text.setValue(pending);text.inputEl.readOnly=true;});
+      let confirmation="";
+      new Setting(container).setName("Confirmar código").addText(text=>{text.inputEl.type="password";text.inputEl.autocomplete="off";text.onChange(value=>{confirmation=value.trim();});});
+      new Setting(container).addButton(button=>button.setButtonText("Confirmar y guardar sobre").onClick(()=>{
+        button.setDisabled(true);
+        void (async()=>session.publish(confirmation,this.plugin.recoveryTransport()))().then(()=>{confirmation="";new Notice("Jasync: clave de prueba desbloqueada.");this.display();})
+          .catch(()=>{new Notice("Jasync: no se pudo guardar el sobre. Comprueba el código, el servidor y si la bóveda ya tiene una clave.",10000);button.setDisabled(false);});
+      })).addButton(button=>button.setButtonText("Cancelar preparación").onClick(()=>{session.lock();this.display();}));
+      return;
+    }
+    new Setting(container).setName("Crear clave de prueba").setDesc("Solo para una bóveda del servidor que aún no tenga sobre de recuperación.").addButton(button=>button.setButtonText("Preparar").onClick(()=>{
+      button.setDisabled(true);
+      void session.prepare(link.vaultId).then(()=>this.display()).catch(()=>{new Notice("Jasync: no se pudo preparar la clave de prueba.");button.setDisabled(false);});
+    }));
+    let code="";
+    new Setting(container).setName("Código de recuperación existente").addText(text=>{text.inputEl.type="password";text.inputEl.autocomplete="off";text.onChange(value=>{code=value.trim();});});
+    new Setting(container).addButton(button=>button.setButtonText("Desbloquear clave de prueba").onClick(()=>{
+      button.setDisabled(true);
+        void (async()=>session.unlock(code,link.vaultId,this.plugin.recoveryTransport()))().then(()=>{code="";new Notice("Jasync: clave de prueba desbloqueada.");this.plugin.scheduleAutoSync();this.display();})
+        .catch(()=>{new Notice("Jasync: no se pudo desbloquear. Comprueba el servidor y el código de recuperación.",10000);button.setDisabled(false);});
+    }));
+  }
+}

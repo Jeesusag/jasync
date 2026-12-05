@@ -1,0 +1,104 @@
+import type { PendingOperation } from "./queue";
+import type { RecoveryEnvelope } from "./recovery";
+
+type Request = {url: string; method: "GET" | "POST" | "PUT"; headers: Record<string,string>; body?: string; throw: false};
+type Response = {status: number; text: string};
+export type Requester = (request: Request) => Promise<Response>;
+export type RemoteRevision = {cursor: string; file_id: string; operation_id: string; device_id: string; base_revision: string; kind: "put" | "delete"; protocol_version: 1; nonce: string; ciphertext: string};
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const cursor = /^(0|[1-9][0-9]{0,18})$/;
+const validCursor = (value: unknown): value is string => typeof value === "string" && cursor.test(value) && BigInt(value) <= 9223372036854775807n;
+function validRevision(item: unknown):item is RemoteRevision {
+  if(!item || typeof item!=="object" || Array.isArray(item))return false;
+  const r=item as Record<string,unknown>;
+  return validCursor(r.cursor) && r.cursor!=="0" && validCursor(r.base_revision) && BigInt(r.base_revision)<BigInt(r.cursor) &&
+    [r.file_id,r.operation_id,r.device_id].every(x=>typeof x==="string" && uuid.test(x)) &&
+    (r.kind==="put" || r.kind==="delete") && r.protocol_version===1 &&
+    typeof r.nonce==="string" && /^[A-Za-z0-9+/]{16}$/.test(r.nonce) &&
+    typeof r.ciphertext==="string" && r.ciphertext.length>=24 && r.ciphertext.length<=35_000_100 && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(r.ciphertext);
+}
+
+function serverRoot(base: string, allowLoopbackHttp: boolean): string {
+  const url = new URL(base);
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if ((url.protocol !== "https:" && !(allowLoopbackHttp && url.protocol === "http:" && loopback)) || url.username || url.password || url.search || url.hash) throw new Error("Invalid server configuration");
+  return url.toString().replace(/\/$/, "");
+}
+
+/** The caller must transfer the vault encryption key by a separate channel. */
+export async function redeemPairing(base: string, code: string, request: Requester, allowLoopbackHttp = false): Promise<{vaultId:string; deviceId:string; token:string}> {
+  const root = serverRoot(base,allowLoopbackHttp);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(code)) throw new Error("Invalid pairing code");
+  const response = await request({url:`${root}/v1/pair/redeem`,method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({code}),throw:false});
+  if (response.status < 200 || response.status >= 300) throw new TransportError(response.status);
+  let value: unknown; try { value = JSON.parse(response.text); } catch { throw new Error("Invalid server response"); }
+  if (!value || typeof value !== "object") throw new Error("Invalid server response");
+  const result = value as Record<string,unknown>;
+  if (typeof result.vault_id !== "string" || !uuid.test(result.vault_id) || typeof result.device_id !== "string" || !uuid.test(result.device_id) || typeof result.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(result.token)) throw new Error("Invalid server response");
+  return {vaultId:result.vault_id,deviceId:result.device_id,token:result.token};
+}
+
+export class TransportError extends Error {
+  readonly status: number;
+  constructor(status: number) { super(`Jasync server returned HTTP ${status}`); this.status = status; }
+}
+
+/** Credentials remain in memory; only loopback can opt in to insecure HTTP. */
+export class Transport {
+  private readonly root: string;
+  private readonly vault: string;
+  private readonly token: string;
+  private readonly request: Requester;
+  constructor(base: string, vault: string, token: string, request: Requester, allowLoopbackHttp = false) {
+    if (!uuid.test(vault) || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error("Invalid server configuration");
+    this.root = serverRoot(base,allowLoopbackHttp); this.vault = vault; this.token = token; this.request = request;
+  }
+  private async call(method: "GET" | "POST" | "PUT", endpoint: string, body?: string, noContent = false): Promise<unknown> {
+    const headers: Record<string,string> = {Authorization: `Bearer ${this.token}`, Accept: "application/json"};
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const result = await this.request({url: `${this.root}/v1/vaults/${this.vault}/${endpoint}`,method,headers,body,throw:false});
+    if (result.status < 200 || result.status >= 300) throw new TransportError(result.status);
+    if(noContent) { if(result.status!==204) throw new Error("Invalid server response"); return null; }
+    try { return JSON.parse(result.text); } catch { throw new Error("Invalid server response"); }
+  }
+  async submit(op: PendingOperation): Promise<string> {
+    const body = JSON.stringify({operation_id:op.operationId,file_id:op.fileId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
+    const result = await this.call("POST","operations",body);
+    if (!result || typeof result !== "object" || !validCursor((result as {cursor?: unknown}).cursor) || (result as {cursor:string}).cursor === "0") throw new Error("Invalid server response");
+    return (result as {cursor:string}).cursor;
+  }
+  async storeRecovery(envelope:RecoveryEnvelope):Promise<void> {
+    if(envelope.vaultId!==this.vault)throw new Error("Vault does not match");
+    await this.call("PUT","recovery",JSON.stringify({version:envelope.version,vault_id:envelope.vaultId,kdf:envelope.kdf,salt:envelope.salt,nonce:envelope.nonce,ciphertext:envelope.ciphertext}),true);
+  }
+  async recovery():Promise<RecoveryEnvelope> {
+    const value=await this.call("GET","recovery");
+    if(!value || typeof value!=="object")throw new Error("Invalid server response");
+    const data=value as Record<string,unknown>;
+    if(data.version!==1 || data.vault_id!==this.vault || data.kdf!=="argon2id-v19-m65536-t3-p1" || typeof data.salt!=="string" || !/^[A-Za-z0-9_-]{22}$/.test(data.salt) || typeof data.nonce!=="string" || !/^[A-Za-z0-9_-]{16}$/.test(data.nonce) || typeof data.ciphertext!=="string" || !/^[A-Za-z0-9_-]{64}$/.test(data.ciphertext)) throw new Error("Invalid server response");
+    return {version:1,vaultId:this.vault,kdf:"argon2id-v19-m65536-t3-p1",salt:data.salt,nonce:data.nonce,ciphertext:data.ciphertext};
+  }
+  async changes(after: string): Promise<RemoteRevision[]> {
+    if (!validCursor(after)) throw new Error("Invalid cursor");
+    const result = await this.call("GET",`changes?after=${after}`);
+    if (!Array.isArray(result) || result.length > 1) throw new Error("Invalid server response");
+    for (const item of result) {
+      if (!validRevision(item) || BigInt(item.cursor) <= BigInt(after)) throw new Error("Invalid server response");
+    }
+    return result as RemoteRevision[];
+  }
+  async revision(id:string):Promise<RemoteRevision> {
+    if(!validCursor(id) || id==="0")throw new Error("Invalid revision");
+    const result=await this.call("GET",`revisions/${id}`);
+    if(!validRevision(result) || result.cursor!==id)throw new Error("Invalid server response");
+    return result;
+  }
+  async history(fileId:string,before="0"):Promise<RemoteRevision[]> {
+    if(!uuid.test(fileId) || !validCursor(before))throw new Error("Invalid history request");
+    const result=await this.call("GET",`files/${fileId}/revisions?before=${before}`);
+    if(!Array.isArray(result) || result.length>1)throw new Error("Invalid server response");
+    for(const item of result)if(!validRevision(item) || item.file_id!==fileId || (before!=="0" && BigInt(item.cursor)>=BigInt(before)))throw new Error("Invalid server response");
+    return result as RemoteRevision[];
+  }
+}

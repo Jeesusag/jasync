@@ -1,0 +1,11 @@
+# API experimental de revisiones
+
+El paquete `server/internal/api` implementa este contrato para pruebas. El ejecutable experimental `go run ./cmd/jasync-api` lo habilita solo en loopback y requiere `JASYNC_DATABASE_URL` y una base previamente inicializada. No es una API lista para producción. Existe una herramienta administrativa y migración experimental documentadas en `docs/administracion-experimental.md`; faltan TLS y límites de tasa. La prueba de integración usa PostgreSQL efímero y clientes sintéticos; no ejecuta Obsidian.
+
+Las rutas requieren `Authorization: Bearer <token>` con 32 bytes aleatorios codificados en base64url sin relleno. La identidad y la bóveda se verifican en el servidor. La base de datos almacena un SHA-256 del token, no el token. Los UUID deben estar en minúsculas y los cursores JSON se representan como cadenas decimales para evitar pérdida de precisión en JavaScript.
+
+- `POST /v1/vaults/{vault}/operations`: recibe `operation_id`, `file_id`, `base_revision`, `kind` (`put` o `delete`), `protocol_version` (1), `nonce` y `ciphertext`. Los bytes se codifican en base64 JSON. Devuelve `cursor`; 409 indica revisión conflictiva o reutilización incompatible del ID.
+- `GET /v1/vaults/{vault}/changes?after=0`: devuelve revisiones ordenadas posteriores al cursor. Por ahora cada página contiene como máximo una revisión para limitar memoria; el cliente debe continuar desde el cursor devuelto hasta una página vacía.
+- `POST /v1/pair/redeem`: recibe un código aleatorio de 32 bytes en base64url sin relleno dentro del JSON y, una sola vez y antes de diez minutos, devuelve la bóveda, el nuevo dispositivo y su token. Una respuesta perdida requiere una nueva invitación; la base solo conserva hashes. La emisión experimental usa la herramienta de operador y acceso directo a la base. Revocar el emisor impide canjear sus códigos pendientes. La clave de cifrado debe entregarse por otro canal y su recuperación aún no está integrada. Este endpoint no tiene límite de tasa y no debe exponerse a redes.
+
+El sobre incluye nonce y ciphertext AES-GCM, sin nombres ni rutas en claro. La API no impide que un cliente defectuoso envíe texto sin cifrar: la seguridad depende de la implementación cliente, todavía incompleta. No se debe usar con datos personales.

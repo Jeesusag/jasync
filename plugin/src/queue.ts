@@ -1,0 +1,123 @@
+/**
+ * Experimental encrypted operation journal. Durability depends on the supplied
+ * storage implementing atomic, durable replacement. The Obsidian adapter can
+ * detect some torn writes but cannot guarantee filesystem durability. The
+ * journal never stores plaintext, paths, credentials or keys.
+ */
+export interface AtomicStorage {
+  read(): Promise<string | null>;
+  replace(contents: string): Promise<void>;
+}
+
+export type PendingOperation = {
+  operationId: string;
+  fileId: string;
+  baseRevision: string;
+  kind: "put" | "delete";
+  protocolVersion: 1;
+  nonce: string;
+  ciphertext: string;
+};
+
+type State = { version: 1; pending: PendingOperation[]; confirmed: Record<string, string> };
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const decimal = /^(0|[1-9][0-9]{0,18})$/;
+const maxCursor = 9223372036854775807n;
+
+function validCursor(value: unknown): value is string {
+  return typeof value === "string" && decimal.test(value) && BigInt(value) <= maxCursor;
+}
+
+function validOperation(value: unknown): value is PendingOperation {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const op = value as Record<string, unknown>;
+  const fields = ["operationId", "fileId", "baseRevision", "kind", "protocolVersion", "nonce", "ciphertext"];
+  return Object.keys(op).length === fields.length && fields.every(field => Object.prototype.hasOwnProperty.call(op, field)) &&
+    typeof op.operationId === "string" && uuid.test(op.operationId) &&
+    typeof op.fileId === "string" && uuid.test(op.fileId) && validCursor(op.baseRevision) &&
+    (op.kind === "put" || op.kind === "delete") && op.protocolVersion === 1 &&
+    typeof op.nonce === "string" && /^[A-Za-z0-9+/]{16}$/.test(op.nonce) &&
+    typeof op.ciphertext === "string" && op.ciphertext.length >= 24 && op.ciphertext.length <= 35_000_100 &&
+    /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(op.ciphertext);
+}
+
+function parse(contents: string | null): State {
+  if (contents === null) return {version: 1, pending: [], confirmed: {}};
+  const value: unknown = JSON.parse(contents);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid journal");
+  const state = value as Record<string, unknown>;
+  if (Object.keys(state).sort().join(",") !== "confirmed,pending,version" || state.version !== 1 || !Array.isArray(state.pending) ||
+      !state.confirmed || typeof state.confirmed !== "object" || Array.isArray(state.confirmed)) throw new Error("Invalid journal");
+  const confirmed = state.confirmed as Record<string, unknown>;
+  if (Object.entries(confirmed).some(([file, revision]) => !uuid.test(file) || !validCursor(revision)) || !state.pending.every(validOperation)) throw new Error("Invalid journal");
+  const ids = new Set<string>(); const files = new Set<string>();
+  for (const op of state.pending as PendingOperation[]) {
+    if (ids.has(op.operationId) || files.has(op.fileId) || (confirmed[op.fileId] ?? "0") !== op.baseRevision) throw new Error("Inconsistent journal");
+    ids.add(op.operationId); files.add(op.fileId);
+  }
+  return state as State;
+}
+
+export class OperationJournal {
+  private chain: Promise<void> = Promise.resolve();
+  private poisoned = false;
+  private readonly storage: AtomicStorage;
+  private state: State;
+  private constructor(storage: AtomicStorage, state: State) { this.storage = storage; this.state = state; }
+
+  static async load(storage: AtomicStorage): Promise<OperationJournal> {
+    return new OperationJournal(storage, parse(await storage.read()));
+  }
+
+  private run<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.chain.then(() => { if (this.poisoned) throw new Error("Journal must be reloaded after a storage failure"); return task(); });
+    this.chain = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  private async persist(next: State): Promise<void> {
+    try { await this.storage.replace(JSON.stringify(next)); }
+    catch (error) { this.poisoned = true; throw error; }
+    this.state = next;
+  }
+
+  pending(): Promise<PendingOperation[]> {
+    return this.run(async () => this.state.pending.map(op => ({...op})));
+  }
+
+  enqueue(input: PendingOperation): Promise<void> {
+    return this.run(async () => {
+      if (!validOperation(input)) throw new Error("Invalid encrypted operation");
+      const op = {...input};
+      const existing = this.state.pending.find(item => item.operationId === op.operationId);
+      if (existing) {
+        if (existing.fileId === op.fileId && existing.baseRevision === op.baseRevision && existing.kind === op.kind && existing.protocolVersion === op.protocolVersion && existing.nonce === op.nonce && existing.ciphertext === op.ciphertext) return;
+        throw new Error("Operation ID reused");
+      }
+      if (this.state.pending.some(item => item.fileId === op.fileId)) throw new Error("File already has a pending operation");
+      if ((this.state.confirmed[op.fileId] ?? "0") !== op.baseRevision) throw new Error("Operation base is stale");
+      await this.persist({...this.state, pending: [...this.state.pending, op]});
+    });
+  }
+
+  confirm(operationId: string, revision: string): Promise<void> {
+    return this.run(async () => {
+      if (!validCursor(revision) || revision === "0") throw new Error("Invalid confirmation");
+      const op = this.state.pending.find(item => item.operationId === operationId);
+      if (!op) throw new Error("Unknown pending operation");
+      if (BigInt(revision) <= BigInt(op.baseRevision)) throw new Error("Invalid confirmation");
+      await this.persist({...this.state, pending: this.state.pending.filter(item => item.operationId !== operationId), confirmed: {...this.state.confirmed, [op.fileId]: revision}});
+    });
+  }
+
+  /** Record an applied remote base without ever discarding a pending local edit. */
+  advanceBase(fileId:string,revision:string):Promise<void>{
+    return this.run(async()=>{
+      if(!uuid.test(fileId) || !validCursor(revision) || revision==="0")throw new Error("Invalid remote base");
+      if(this.state.pending.some(item=>item.fileId===fileId))throw new Error("Local operation pending");
+      const current=this.state.confirmed[fileId]??"0";
+      if(BigInt(current)>=BigInt(revision))return;
+      await this.persist({...this.state,confirmed:{...this.state.confirmed,[fileId]:revision}});
+    });
+  }
+}

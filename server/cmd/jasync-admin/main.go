@@ -1,0 +1,168 @@
+// jasync-admin is an experimental, direct-database operator tool.
+// Credentials are written only to newly created files, never to stdout.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"jasync/server/internal/config"
+	"jasync/server/internal/store"
+	"jasync/server/migrations"
+)
+
+func newUUID() (string, error) {
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		return "", err
+	}
+	id[6] = (id[6] & 0x0f) | 0x40
+	id[8] = (id[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), nil
+}
+
+func writeSecretFile(path string, payload any) error {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err = f.Write(append(data, '\n')); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+func initialize(ctx context.Context, db store.Store, output string) error {
+	if !strings.HasSuffix(output, ".jasync-secret.json") {
+		return errors.New("output must end in .jasync-secret.json")
+	}
+	vault, err := newUUID()
+	if err != nil {
+		return err
+	}
+	device, err := newUUID()
+	if err != nil {
+		return err
+	}
+	token := make([]byte, 32)
+	if _, err = rand.Read(token); err != nil {
+		return err
+	}
+	defer clear(token)
+	data := struct {
+		Vault  string `json:"vault_id"`
+		Device string `json:"device_id"`
+		Token  string `json:"token"`
+	}{vault, device, base64.RawURLEncoding.EncodeToString(token)}
+	// Persist first: if commit outcome is uncertain, the token is not lost.
+	if err = writeSecretFile(output, data); err != nil {
+		return errors.New("cannot write new credential file")
+	}
+	if err = db.Bootstrap(ctx, vault, device, token); err != nil {
+		return errors.New("database initialization failed; credential file remains for inspection")
+	}
+	return nil
+}
+
+func invite(ctx context.Context, db store.Store, output, vault, device string) error {
+	if !strings.HasSuffix(output, ".jasync-secret.json") || vault == "" || device == "" {
+		return errors.New("output must end in .jasync-secret.json; vault and issuer are required")
+	}
+	// Reserve the output path before creating a code; existing files are never overwritten.
+	f, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return errors.New("cannot create invitation file")
+	}
+	defer f.Close()
+	code, err := db.IssuePairing(ctx, vault, device)
+	if err != nil {
+		return errors.New("cannot issue invitation; empty output file remains")
+	}
+	defer clear(code)
+	data, err := json.Marshal(struct {
+		Code string `json:"code"`
+	}{base64.RawURLEncoding.EncodeToString(code)})
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(append(data, '\n')); err != nil {
+		return errors.New("cannot write invitation; unused code will expire")
+	}
+	if err = f.Sync(); err != nil {
+		return errors.New("cannot persist invitation; unused code will expire")
+	}
+	return f.Close()
+}
+
+func run(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: jasync-admin migrate|init|invite [options]")
+	}
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	output := flags.String("out", "", "new credential file")
+	vault := flags.String("vault", "", "vault UUID")
+	device := flags.String("issuer", "", "authorized issuer UUID")
+	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("unexpected argument")
+	}
+	if args[0] != "init" && args[0] != "invite" && args[0] != "migrate" {
+		return errors.New("unknown command")
+	}
+	url, err := config.Secret("JASYNC_DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		return errors.New("invalid database configuration")
+	}
+	defer pool.Close()
+	if err = pool.Ping(ctx); err != nil {
+		return errors.New("database unavailable")
+	}
+	db := store.Store{DB: pool}
+	if args[0] == "migrate" {
+		if *output != "" || *vault != "" || *device != "" {
+			return errors.New("migrate takes no options")
+		}
+		if err := migrations.Apply(ctx, pool); err != nil {
+			return fmt.Errorf("migration failed: %w", err)
+		}
+		return nil
+	}
+	if args[0] == "init" {
+		return initialize(ctx, db, *output)
+	}
+	return invite(ctx, db, *output, *vault, *device)
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "jasync-admin:", err)
+		os.Exit(1)
+	}
+	fmt.Println("Completed. This tool is experimental; keep any generated file private.")
+}

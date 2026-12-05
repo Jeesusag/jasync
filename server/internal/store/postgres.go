@@ -1,0 +1,220 @@
+// Package store contains the experimental PostgreSQL revision store.
+// It is not yet connected to an authenticated API or a production client.
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+)
+
+var (
+	ErrUnauthorized   = errors.New("device unavailable or revoked")
+	ErrConflict       = errors.New("revision conflict")
+	ErrOperationReuse = errors.New("operation id reused with different payload")
+	ErrInvalid        = errors.New("invalid operation")
+)
+
+// DB is implemented by a pgx connection or connection pool.
+type DB interface {
+	Begin(context.Context) (pgx.Tx, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+type Store struct{ DB DB }
+
+type Operation struct {
+	VaultID, DeviceID, ID, FileID string
+	Kind                          string
+	ProtocolVersion               int
+	Base                          int64
+	Nonce, Ciphertext             []byte
+}
+
+type Revision struct {
+	Cursor          int64  `json:"cursor,string"`
+	FileID          string `json:"file_id"`
+	OperationID     string `json:"operation_id"`
+	DeviceID        string `json:"device_id"`
+	Base            int64  `json:"base_revision,string"`
+	Kind            string `json:"kind"`
+	ProtocolVersion int    `json:"protocol_version"`
+	Nonce           []byte `json:"nonce"`
+	Ciphertext      []byte `json:"ciphertext"`
+}
+
+// Authenticate compares only a hash of a high-entropy device token in the database.
+func (s Store) Authenticate(ctx context.Context, vaultID string, token []byte) (string, error) {
+	if len(token) != 32 {
+		return "", ErrUnauthorized
+	}
+	hash := sha256.Sum256(token)
+	var id string
+	err := s.DB.QueryRow(ctx, `SELECT id::text FROM devices WHERE vault_id=$1 AND token_hash=$2 AND revoked_at IS NULL`, vaultID, hash[:]).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrUnauthorized
+	}
+	return id, err
+}
+
+// Changes checks revocation while holding the same vault lock used for writes.
+func (s Store) Changes(ctx context.Context, vaultID, deviceID string, after int64, limit int) ([]Revision, error) {
+	if after < 0 || limit < 1 || limit > 100 {
+		return nil, ErrInvalid
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	var cursor int64
+	if err = tx.QueryRow(ctx, `SELECT cursor FROM vaults WHERE id=$1 FOR UPDATE`, vaultID).Scan(&cursor); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrUnauthorized
+		}
+		return nil, err
+	}
+	var authorized bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL)`, vaultID, deviceID).Scan(&authorized); err != nil {
+		return nil, err
+	}
+	if !authorized {
+		return nil, ErrUnauthorized
+	}
+	if after > cursor {
+		return nil, ErrInvalid
+	}
+	rows, err := tx.Query(ctx, `SELECT cursor,file_id::text,operation_id::text,device_id::text,base_cursor,kind,protocol_version,nonce,ciphertext FROM revisions WHERE vault_id=$1 AND cursor>$2 ORDER BY cursor LIMIT $3`, vaultID, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	var revisions []Revision
+	for rows.Next() {
+		var r Revision
+		if err := rows.Scan(&r.Cursor, &r.FileID, &r.OperationID, &r.DeviceID, &r.Base, &r.Kind, &r.ProtocolVersion, &r.Nonce, &r.Ciphertext); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		revisions = append(revisions, r)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return revisions, nil
+}
+
+// digest encodes each field with a length prefix to prevent ambiguous concatenation.
+func digest(op Operation) [32]byte {
+	h := sha256.New()
+	for _, field := range [][]byte{[]byte(op.VaultID), []byte(op.DeviceID), []byte(op.ID), []byte(op.FileID), []byte(op.Kind), binary.BigEndian.AppendUint64(nil, uint64(op.ProtocolVersion)), binary.BigEndian.AppendUint64(nil, uint64(op.Base)), op.Nonce, op.Ciphertext} {
+		var size [8]byte
+		binary.BigEndian.PutUint64(size[:], uint64(len(field)))
+		h.Write(size[:])
+		h.Write(field)
+	}
+	var out [32]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
+// Apply takes the vault lock before checking authorization. Revocation must take
+// the same lock: whichever transaction acquires it first determines the outcome.
+// DeviceID must be obtained from authenticated server-side state, never a client claim.
+func (s Store) Apply(ctx context.Context, op Operation) (int64, error) {
+	if op.Base < 0 || (op.Kind != "put" && op.Kind != "delete") || op.ProtocolVersion != 1 || len(op.Nonce) != 12 || len(op.Ciphertext) < 16 || len(op.Ciphertext) > 25*1024*1024+16 {
+		return 0, ErrInvalid
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	var cursor int64
+	if err = tx.QueryRow(ctx, `SELECT cursor FROM vaults WHERE id=$1 FOR UPDATE`, op.VaultID).Scan(&cursor); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, ErrUnauthorized
+		}
+		return 0, err
+	}
+	var authorized bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL)`, op.VaultID, op.DeviceID).Scan(&authorized); err != nil {
+		return 0, err
+	}
+	if !authorized {
+		return 0, ErrUnauthorized
+	}
+	want := digest(op)
+	var priorHash []byte
+	var prior int64
+	err = tx.QueryRow(ctx, `SELECT request_hash, result_cursor FROM operations WHERE vault_id=$1 AND id=$2`, op.VaultID, op.ID).Scan(&priorHash, &prior)
+	if err == nil {
+		if string(priorHash) != string(want[:]) {
+			return 0, ErrOperationReuse
+		}
+		return prior, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, err
+	}
+	var current int64
+	err = tx.QueryRow(ctx, `SELECT current_cursor FROM files WHERE vault_id=$1 AND id=$2`, op.VaultID, op.FileID).Scan(&current)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return 0, err
+	}
+	if current != op.Base {
+		return 0, ErrConflict
+	}
+	if cursor == int64(^uint64(0)>>1) {
+		return 0, fmt.Errorf("cursor exhausted")
+	}
+	cursor++
+	_, err = tx.Exec(ctx, `INSERT INTO revisions (vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, op.VaultID, cursor, op.FileID, op.Base, op.DeviceID, op.ID, op.Kind, op.ProtocolVersion, op.Nonce, op.Ciphertext)
+	if err != nil {
+		return 0, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO files (vault_id,id,current_cursor) VALUES ($1,$2,$3) ON CONFLICT (vault_id,id) DO UPDATE SET current_cursor=excluded.current_cursor`, op.VaultID, op.FileID, cursor)
+	if err != nil {
+		return 0, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO operations (vault_id,id,request_hash,result_cursor) VALUES ($1,$2,$3,$4)`, op.VaultID, op.ID, want[:], cursor)
+	if err != nil {
+		return 0, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE vaults SET cursor=$2 WHERE id=$1`, op.VaultID, cursor)
+	if err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return cursor, nil
+}
+
+// Revoke serializes with Apply so no write can commit after revocation has won the lock.
+func (s Store) Revoke(ctx context.Context, vaultID, deviceID string) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var cursor int64
+	if err = tx.QueryRow(ctx, `SELECT cursor FROM vaults WHERE id=$1 FOR UPDATE`, vaultID).Scan(&cursor); err != nil {
+		return err
+	}
+	result, err := tx.Exec(ctx, `UPDATE devices SET revoked_at=now() WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL`, vaultID, deviceID)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() != 1 {
+		return ErrUnauthorized
+	}
+	return tx.Commit(ctx)
+}

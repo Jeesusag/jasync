@@ -30,6 +30,13 @@ type receipt struct {
 	digest   [32]byte
 	revision Revision
 }
+
+func copyRevision(rev Revision) Revision {
+	rev.Operation.Ciphertext = append([]byte(nil), rev.Operation.Ciphertext...)
+	rev.Operation.Nonce = append([]byte(nil), rev.Operation.Nonce...)
+	return rev
+}
+
 type Server struct {
 	mu       sync.Mutex
 	files    map[string]Revision
@@ -56,7 +63,7 @@ func (s *Server) Apply(op Operation) (Revision, error) {
 		if old.digest != digest {
 			return Revision{}, errors.New("operation id reused")
 		}
-		return old.revision, nil
+		return copyRevision(old.revision), nil
 	}
 	current := s.files[op.FileID]
 	if current.Number != op.Base {
@@ -68,7 +75,7 @@ func (s *Server) Apply(op Operation) (Revision, error) {
 	rev := Revision{Number: current.Number + 1, Operation: op}
 	s.files[op.FileID] = rev
 	s.receipts[op.ID] = receipt{digest, rev}
-	return rev, nil
+	return copyRevision(rev), nil
 }
 
 func (s *Server) Handler() http.Handler {

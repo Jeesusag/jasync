@@ -1,0 +1,62 @@
+import { collisionKey,validatePath } from "./paths.ts";
+import type { CatalogEntry } from "./catalog";
+import type { IndexEntry } from "./encrypted-index";
+
+export interface ScanSource { list():Promise<string[]>; readText(path:string):Promise<string> }
+export interface ScanCatalog { list():Promise<CatalogEntry[]> }
+export interface ScanIndex { get():Promise<IndexEntry|null> }
+export type ScanResult={
+  newPaths:string[];
+  modified:Array<{fileId:string;path:string}>;
+  unchanged:Array<{fileId:string;path:string}>;
+  missing:Array<{fileId:string;path:string}>;
+  excluded:Array<{fileId:string;path:string}>;
+  blocked:Array<{path:string;reason:string}>;
+};
+
+/** Never turn exclusions, a partial startup or a scan error into a deletion. */
+export function excludedPath(path:string,configDir=".obsidian"):boolean {
+  const parts=path.split("/"), config=configDir.toLowerCase();
+  return parts.some(part=>{
+    const lower=part.toLowerCase();
+    return lower===config || lower===".git" || lower===".ds_store" || lower==="thumbs.db" || lower==="desktop.ini" || lower.endsWith(".swp") || lower.endsWith(".tmp") || lower.startsWith("~$");
+  });
+}
+
+/**
+ * Read-only planning. A caller must obtain explicit first-upload confirmation,
+ * re-read before encryption, persist operations and reconcile remote changes.
+ * Missing files are reported for review, never automatically deleted.
+ */
+export async function scanMarkdown(source:ScanSource,catalog:ScanCatalog,indexFor:(fileId:string)=>Promise<ScanIndex>,ready:boolean,configDir=".obsidian"):Promise<ScanResult>{
+  if(!ready)throw new Error("Vault is not fully loaded");
+  const entries=await catalog.list(), paths=await source.list();
+  if(paths.length>10000 || entries.length>10000)throw new Error("Vault scan limit exceeded");
+  const result:ScanResult={newPaths:[],modified:[],unchanged:[],missing:[],excluded:[],blocked:[]};
+  const candidates=new Map<string,string[]>();
+  for(const path of paths){
+    if(excludedPath(path,configDir) || !path.toLowerCase().endsWith(".md"))continue;
+    try{validatePath(path,configDir);const key=collisionKey(path,configDir);const group=candidates.get(key)??[];group.push(path);candidates.set(key,group);}
+    catch{result.blocked.push({path,reason:"invalid-path"});}
+  }
+  const tracked=new Map(entries.map(entry=>[collisionKey(entry.path,configDir),entry]));
+  for(const [key,group] of candidates){
+    if(group.length!==1){for(const path of group)result.blocked.push({path,reason:"path-collision"});continue;}
+    const path=group[0],entry=tracked.get(key);
+    if(entry && entry.path!==path){result.blocked.push({path,reason:"path-collision"});continue;}
+    if(!entry){result.newPaths.push(path);continue;}
+    try{
+      const base=await (await indexFor(entry.fileId)).get();
+      if(!base || base.fileId!==entry.fileId || base.path!==path){result.blocked.push({path,reason:"base-unavailable"});continue;}
+      const content=await source.readText(path);
+      if(new TextEncoder().encode(content).byteLength>25*1024*1024){result.blocked.push({path,reason:"too-large"});continue;}
+      (content===base.content?result.unchanged:result.modified).push({fileId:entry.fileId,path});
+    }catch{result.blocked.push({path,reason:"read-or-index-failure"});}
+  }
+  for(const entry of entries){
+    if(excludedPath(entry.path,configDir)){result.excluded.push(entry);continue;}
+    if(!entry.path.toLowerCase().endsWith(".md")){result.blocked.push({path:entry.path,reason:"unsupported-type"});continue;}
+    if(!candidates.has(collisionKey(entry.path,configDir)))result.missing.push(entry);
+  }
+  return result;
+}

@@ -1,0 +1,76 @@
+// jasync-api is an experimental API for synthetic data. Container mode binds
+// all container interfaces and must be published only on loopback by Compose.
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"jasync/server/internal/api"
+	"jasync/server/internal/config"
+	"jasync/server/internal/store"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Print("experimental API failed: ", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	url, err := config.Secret("JASYNC_DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		return errors.New("invalid database configuration")
+	}
+	defer pool.Close()
+	pingCtx, done := context.WithTimeout(ctx, 5*time.Second)
+	err = pool.Ping(pingCtx)
+	done()
+	if err != nil {
+		return errors.New("database unavailable")
+	}
+	address := "127.0.0.1:8787"
+	if os.Getenv("JASYNC_CONTAINER") == "1" {
+		address = "0.0.0.0:8787"
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", (api.API{Backend: store.Store{DB: pool}}).Handler())
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		probe, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if pool.Ping(probe) != nil {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	server := &http.Server{Addr: address, Handler: api.CORS(mux, os.Getenv("JASYNC_ALLOWED_ORIGIN")), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+	errs := make(chan error, 1)
+	go func() { errs <- server.ListenAndServe() }()
+	log.Print("Experimental API started; synthetic data only")
+	select {
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return server.Shutdown(shutdown)
+	case err := <-errs:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
+}

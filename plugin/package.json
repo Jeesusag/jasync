@@ -1,0 +1,19 @@
+{
+  "name": "jasync",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "node esbuild.config.mjs production",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "esbuild": "0.25.12",
+    "obsidian": "1.16.0",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.4.0"
+  }
+}

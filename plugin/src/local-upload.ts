@@ -1,0 +1,44 @@
+import { seal } from "./crypto.ts";
+import { collisionKey,validatePath } from "./paths.ts";
+import { excludedPath } from "./scan.ts";
+import type { EncryptedCatalog } from "./catalog";
+import type { EncryptedIndex } from "./encrypted-index";
+import type { OperationJournal,PendingOperation } from "./queue";
+
+export interface LocalSource { list():Promise<string[]>; readText(path:string):Promise<string> }
+function b64(bytes:Uint8Array):string{let raw="";for(let i=0;i<bytes.length;i+=0x8000)raw+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(raw);}
+
+/**
+ * Prepare one local note. New notes require explicit initial-upload approval.
+ * The operation is persisted before the path-to-ID mapping; a crash in between
+ * can reconstruct the mapping by decrypting the still-pending operation.
+ */
+export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian"):Promise<PendingOperation|null>{
+  validatePath(path,configDir);
+  if(excludedPath(path,configDir)||!path.toLowerCase().endsWith(".md"))throw new Error("Path is excluded or unsupported");
+  const paths=await source.list(),target=collisionKey(path,configDir);let matches=0;
+  for(const existing of paths){let candidate:string;try{candidate=collisionKey(existing,configDir);}catch{continue;}if(candidate===target){if(existing!==path)throw new Error("Path collision");matches++;}}
+  if(matches!==1)throw new Error("File unavailable or ambiguous");
+  const entries=await catalog.list(),entry=entries.find(item=>collisionKey(item.path,configDir)===target);
+  if(entry && entry.path!==path)throw new Error("Catalog path collision");
+  if(!entry && !approveNew)throw new Error("Initial upload requires confirmation");
+  const fileId=entry?.fileId??crypto.randomUUID();
+  if((await journal.pending()).some(op=>op.fileId===fileId))throw new Error("File already has a pending operation");
+  await catalog.checkRemote(fileId,path);
+  const current=await (await indexFor(fileId)).get();
+  if(entry && !current)throw new Error("Authenticated base unavailable");
+  if(current && current.path!==path)throw new Error("Move requires reconciliation");
+  const content=await source.readText(path);if(new TextEncoder().encode(content).byteLength>25*1024*1024)throw new Error("File exceeds size limit");
+  if(current && current.content===content)return null;
+  const base=current?.revision??"0",operationId=crypto.randomUUID();
+  const plain=new TextEncoder().encode(JSON.stringify({version:1,path,content}));
+  if(plain.byteLength>25*1024*1024){plain.fill(0);throw new Error("Encoded file exceeds size limit");}
+  let op:PendingOperation;
+  try{
+    const e=await seal(key,{vaultId,fileId,operationId,baseRevision:base,kind:"put"},plain);
+    op={operationId,fileId,baseRevision:base,kind:"put",protocolVersion:1,nonce:b64(e.nonce),ciphertext:b64(e.ciphertext)};
+  }finally{plain.fill(0);}
+  await journal.enqueue(op);
+  await catalog.adopt(fileId,path);
+  return op;
+}

@@ -1,0 +1,55 @@
+import { open } from "./crypto.ts";
+import { applyMarkdown, LocalConflict } from "./apply-markdown.ts";
+import type { MarkdownVault } from "./apply-markdown.ts";
+import type { RemoteRevision } from "./transport";
+
+type Base = {path:string; content:string};
+export interface BaseProvider {
+  /** Return the exact authenticated base, null for a known new file, or undefined when unavailable. */
+  get(fileId:string,revision:string):Promise<Base|null|undefined>;
+}
+export type MarkdownPayload={path:string;content:string};
+
+function decode(value:string):Uint8Array<ArrayBuffer> {
+  let raw:string;
+  try { raw=atob(value); } catch { throw new Error("Invalid encrypted payload"); }
+  if(btoa(raw)!==value)throw new Error("Invalid encrypted payload");
+  return Uint8Array.from(raw,c=>c.charCodeAt(0));
+}
+
+export async function decryptMarkdownRevision(key:CryptoKey,vaultId:string,revision:RemoteRevision):Promise<MarkdownPayload> {
+  if(revision.kind!=="put")throw new Error("Remote deletion requires explicit handling");
+  const plain=await open(key,{vaultId,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind},{version:1,nonce:decode(revision.nonce),ciphertext:decode(revision.ciphertext)});
+  let payload:unknown;
+  try { payload=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain)); }
+  finally { plain.fill(0); }
+  if(!payload || typeof payload!=="object" || Array.isArray(payload))throw new Error("Invalid decrypted payload");
+  const data=payload as Record<string,unknown>;
+  if(Object.keys(data).sort().join(",")!=="content,path,version" || data.version!==1 || typeof data.path!=="string" || typeof data.content!=="string")throw new Error("Invalid decrypted payload");
+  return {path:data.path,content:data.content};
+}
+
+/**
+ * An intentionally limited applier. It authenticates the complete payload and
+ * compares the exact base inside Vault.process. Deletes, moves, binary files,
+ * conflict copies, parent creation and durable base updates are not implemented.
+ * Never connect this to a production sync loop before those pieces are safe.
+ */
+export class MarkdownRevisionApplier {
+  private readonly vault:MarkdownVault;
+  private readonly bases:BaseProvider;
+  private readonly keyFor:(deviceId:string)=>Promise<CryptoKey>;
+  private readonly vaultId:string;
+  private readonly configDir:string;
+  constructor(vault:MarkdownVault,bases:BaseProvider,keyFor:(deviceId:string)=>Promise<CryptoKey>,vaultId:string,configDir=".obsidian") {
+    this.vault=vault;this.bases=bases;this.keyFor=keyFor;this.vaultId=vaultId;this.configDir=configDir;
+  }
+  async apply(revision:RemoteRevision):Promise<void> {
+    const key=await this.keyFor(revision.device_id);
+    const data=await decryptMarkdownRevision(key,this.vaultId,revision);
+    const base=await this.bases.get(revision.file_id,revision.base_revision);
+    if(base===undefined || (revision.base_revision==="0" && base!==null) || (revision.base_revision!=="0" && base===null))throw new Error("Authenticated base unavailable");
+    if(base && base.path!==data.path)throw new LocalConflict("Remote move requires conflict handling");
+    await applyMarkdown(this.vault,data.path,base?.content ?? null,data.content,this.configDir);
+  }
+}
