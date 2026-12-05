@@ -53,4 +53,27 @@ func TestCancellationAndDelayedSubmissionAreSerialized(t *testing.T) {
 	default:
 		t.Fatalf("invalid race outcome apply=%v cancel=%v", a, c)
 	}
+	// Exercise both orderings deterministically as well as the concurrent race.
+	late := op
+	late.ID = "a3000000-0000-4000-8000-000000000002"
+	late.FileID = "a4000000-0000-4000-8000-000000000002"
+	if err := s.CancelOperation(ctx, v, d, late.ID); err != nil {
+		t.Fatalf("cancel before submission: %v", err)
+	}
+	if _, err := s.Apply(ctx, late); !errors.Is(err, ErrCancelled) {
+		t.Fatalf("delayed submission must remain cancelled: %v", err)
+	}
+	committed := op
+	committed.ID = "a3000000-0000-4000-8000-000000000003"
+	committed.FileID = "a4000000-0000-4000-8000-000000000003"
+	first, err := s.Apply(ctx, committed)
+	if err != nil {
+		t.Fatalf("commit before cancellation: %v", err)
+	}
+	if err := s.CancelOperation(ctx, v, d, committed.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("committed operation must not be cancelled: %v", err)
+	}
+	if retried, err := s.Apply(ctx, committed); err != nil || retried != first {
+		t.Fatalf("committed operation retry: %d %v", retried, err)
+	}
 }
