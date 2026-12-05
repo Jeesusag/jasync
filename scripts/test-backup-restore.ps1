@@ -8,6 +8,7 @@ $suffix = [Guid]::NewGuid().ToString('N').Substring(0, 12)
 $sourceProject = "jasync-bak-src-$suffix"
 $targetProject = "jasync-bak-dst-$suffix"
 $dump = Join-Path ([IO.Path]::GetTempPath()) "jasync-test-$suffix.dump"
+$operationalDump = Join-Path ([IO.Path]::GetTempPath()) "jasync-operational-test-$suffix.dump"
 $env:JASYNC_TEST_PASSWORD = $password
 function DatabaseUrl([string]$project) {
     $address = docker compose -p $project -f $compose port db 5432
@@ -28,6 +29,24 @@ try {
         Remove-Item Env:JASYNC_DATABASE_URL
         go test -count=1 -run '^TestHTTPWithPostgresSyntheticClients$' ./internal/api
         if ($LASTEXITCODE -ne 0) { throw 'Could not seed synthetic revision' }
+        # Verify the operational scripts against a disposable database. Restore
+        # into a new database in the source project and decrypt the fixture.
+        & (Join-Path $root 'scripts/backup.ps1') -OutputPath $operationalDump -Project $sourceProject -ComposeFile $compose -Database 'jasync_test' -DatabaseUser 'jasync_test'
+        $refused = $false
+        try { & (Join-Path $root 'scripts/backup.ps1') -OutputPath $operationalDump -Project $sourceProject -ComposeFile $compose -Database 'jasync_test' -DatabaseUser 'jasync_test' } catch { $refused = $true }
+        if (-not $refused) { throw 'Backup unexpectedly overwrote an existing file' }
+        $restoreName = "jasync_restore_$suffix"
+        & (Join-Path $root 'scripts/restore-new-database.ps1') -BackupPath $operationalDump -TargetDatabase $restoreName -Project $sourceProject -ComposeFile $compose -DatabaseUser 'jasync_test'
+        $refused = $false
+        try { & (Join-Path $root 'scripts/restore-new-database.ps1') -BackupPath $operationalDump -TargetDatabase $restoreName -Project $sourceProject -ComposeFile $compose -DatabaseUser 'jasync_test' } catch { $refused = $true }
+        if (-not $refused) { throw 'Restore unexpectedly replaced an existing database' }
+        $sourceUrl = [UriBuilder]::new((DatabaseUrl $sourceProject)); $sourceUrl.Path = "/$restoreName"
+        $env:JASYNC_TEST_DATABASE_URL = $sourceUrl.Uri.AbsoluteUri
+        $env:JASYNC_RESTORE_TEST = '1'
+        go test -count=1 -run '^TestRestoredSyntheticRevision$' ./internal/api
+        if ($LASTEXITCODE -ne 0) { throw 'Operational restore verification failed' }
+        Remove-Item Env:JASYNC_RESTORE_TEST
+        $env:JASYNC_TEST_DATABASE_URL = DatabaseUrl $sourceProject
         $source = docker compose -p $sourceProject -f $compose ps -q db
         $target = docker compose -p $targetProject -f $compose ps -q db
         if (-not $source -or -not $target) { throw 'Missing test container' }
@@ -52,4 +71,5 @@ try {
     }
     Remove-Item Env:JASYNC_TEST_PASSWORD -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $dump) { Remove-Item -LiteralPath $dump -Force }
+    if (Test-Path -LiteralPath $operationalDump) { Remove-Item -LiteralPath $operationalDump -Force }
 }

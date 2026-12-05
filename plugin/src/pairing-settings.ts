@@ -43,7 +43,7 @@ export class PairingSettings extends PluginSettingTab {
         void this.plugin.syntheticProbe().then(path=>{new Notice(`Jasync: nota sintética recuperada: ${path}`,10000);button.setDisabled(false);})
           .catch(()=>{new Notice("Jasync: no se pudo completar la prueba sintética; los datos pendientes se conservan para revisión.",10000);button.setDisabled(false);});
       }));
-      new Setting(container).addButton(button=>button.setButtonText("Bloquear clave").onClick(()=>{if(this.plugin.isSyncRunning){new Notice("Jasync: espera a que termine la sincronización.");return;}session.lock();this.display();}));
+      new Setting(container).addButton(button=>button.setButtonText("Bloquear clave").onClick(()=>{if(this.plugin.isSyncRunning){new Notice("Jasync: espera a que termine la sincronización.");return;}session.lock();this.plugin.renderStatus();this.display();}));
       return;
     }
     const pending=session.pendingCode;
@@ -54,7 +54,7 @@ export class PairingSettings extends PluginSettingTab {
       new Setting(container).setName("Confirmar código").addText(text=>{text.inputEl.type="password";text.inputEl.autocomplete="off";text.onChange(value=>{confirmation=value.trim();});});
       new Setting(container).addButton(button=>button.setButtonText("Confirmar y guardar sobre").onClick(()=>{
         button.setDisabled(true);
-        void (async()=>session.publish(confirmation,this.plugin.recoveryTransport()))().then(()=>{confirmation="";new Notice("Jasync: clave de prueba desbloqueada.");this.display();})
+      void (async()=>session.publish(confirmation,this.plugin.recoveryTransport()))().then(()=>{confirmation="";new Notice("Jasync: clave de prueba desbloqueada.");this.plugin.renderStatus();this.plugin.scheduleAutoSync();this.display();})
           .catch(()=>{new Notice("Jasync: no se pudo guardar el sobre. Comprueba el código, el servidor y si la bóveda ya tiene una clave.",10000);button.setDisabled(false);});
       })).addButton(button=>button.setButtonText("Cancelar preparación").onClick(()=>{session.lock();this.display();}));
       return;
@@ -67,7 +67,7 @@ export class PairingSettings extends PluginSettingTab {
     new Setting(container).setName("Código de recuperación existente").addText(text=>{text.inputEl.type="password";text.inputEl.autocomplete="off";text.onChange(value=>{code=value.trim();});});
     new Setting(container).addButton(button=>button.setButtonText("Desbloquear clave de prueba").onClick(()=>{
       button.setDisabled(true);
-        void (async()=>session.unlock(code,link.vaultId,this.plugin.recoveryTransport()))().then(()=>{code="";new Notice("Jasync: clave de prueba desbloqueada.");this.plugin.scheduleAutoSync();this.display();})
+        void (async()=>session.unlock(code,link.vaultId,this.plugin.recoveryTransport()))().then(()=>{code="";new Notice("Jasync: clave de prueba desbloqueada.");this.plugin.renderStatus();this.plugin.scheduleAutoSync();this.display();})
         .catch(()=>{new Notice("Jasync: no se pudo desbloquear. Comprueba el servidor y el código de recuperación.",10000);button.setDisabled(false);});
     }));
   }

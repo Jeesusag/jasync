@@ -61,8 +61,12 @@ export default class JasyncPlugin extends Plugin {
   autoSync=false;
   autoPaused=false;
   private autoTimer:number|null=null;
+  private statusItem:HTMLElement|null=null;
+  private lastSyncAt:Date|null=null;
+  private statusMessage="Sin sincronizar";
 
   async onload(): Promise<void> {
+    this.statusItem=this.addStatusBarItem();this.renderStatus();
     this.app.workspace.onLayoutReady(()=>{this.layoutReady=true;this.scheduleAutoSync();});
     const saved:unknown=await this.loadData();
     if(saved!==null && saved!==undefined) {
@@ -74,6 +78,10 @@ export default class JasyncPlugin extends Plugin {
       save:async link=>{await this.saveData({version:1,deviceLink:link,autoSync:this.autoSync});this.deviceLink=link;}
     },strictRequester);
     this.addSettingTab(new PairingSettings(this.app,this));
+    this.renderStatus();
+    this.addCommand({id:"show-sync-status",name:"Mostrar estado de sincronización",callback:()=>{
+      void this.showSyncStatus().catch(()=>new Notice("Jasync: no se pudo leer el estado local; no se han descartado cambios.",10000));
+    }});
     this.registerEvent(this.app.vault.on("create",()=>this.scheduleAutoSync()));
     this.registerEvent(this.app.vault.on("modify",()=>this.scheduleAutoSync()));
     this.registerEvent(this.app.vault.on("delete",()=>this.scheduleAutoSync()));
@@ -126,13 +134,7 @@ export default class JasyncPlugin extends Plugin {
     this.addCommand({
       id: "check-journal",
       name: "Comprobar diario experimental",
-      callback: () => {
-        const directory = `${this.app.vault.configDir}/plugins/jasync`;
-        void OperationJournal.load(new ObsidianJournalStorage(this.app.vault.adapter, directory))
-          .then(journal => journal.pending())
-          .then(pending => new Notice(`Jasync: diario disponible; ${pending.length} operaciones pendientes. La sincronización aún no está implementada.`))
-          .catch((error: unknown) => new Notice(`Jasync: no se puede abrir el diario: ${error instanceof Error ? error.message : "error desconocido"}`));
-      }
+      callback: () => {void this.showSyncStatus().catch(()=>new Notice("Jasync: no se puede abrir el diario local.",10000));}
     });
     this.addCommand({
       id: "write-journal-probe",
@@ -179,6 +181,7 @@ export default class JasyncPlugin extends Plugin {
   async linkDevice(server:string,code:string,allowLoopback:boolean):Promise<void> {
     if(!this.linker)throw new Error("Plugin is unavailable");
     await this.linker.link(server,code,allowLoopback);
+    this.renderStatus();
   }
 
   recoveryTransport():Transport {
@@ -199,11 +202,12 @@ export default class JasyncPlugin extends Plugin {
     if(this.syncRunning || this.probeRunning)throw new Error("Ya hay una prueba en curso");
     if(!this.layoutReady || !this.alive)throw new Error("La bóveda aún no está lista");
     if(!this.keySession.isUnlocked || !this.deviceLink)throw new Error("Vincula el dispositivo y desbloquea la clave primero");
-    this.syncRunning=true;
+    this.syncRunning=true;this.statusMessage="Sincronizando";this.renderStatus();
     try{
       await syncMarkdown(this.syncOptions());
-      this.autoPaused=false;
-    }finally{this.syncRunning=false;}
+      this.autoPaused=false;this.lastSyncAt=new Date();this.statusMessage="Sincronización completada";
+    }catch(error){this.statusMessage="Requiere atención";throw error;}
+    finally{this.syncRunning=false;this.renderStatus();}
   }
 
   private syncOptions():SyncEngineOptions{
@@ -230,6 +234,21 @@ export default class JasyncPlugin extends Plugin {
 
   get isSyncRunning():boolean{return this.syncRunning;}
 
+  renderStatus():void{
+    if(!this.statusItem)return;
+    const status=!this.deviceLink?"Sin vincular":!this.keySession.isUnlocked?"Clave bloqueada":this.syncRunning?"Sincronizando":this.autoPaused?"Pausado":this.statusMessage;
+    this.statusItem.setText(`Jasync: ${status}`);
+  }
+
+  private async showSyncStatus():Promise<void>{
+    if(!this.deviceLink){new Notice("Jasync: dispositivo sin vincular.");return;}
+    if(this.syncRunning){new Notice("Jasync: sincronización en curso.");return;}
+    const directory=`${this.app.vault.configDir}/plugins/jasync`,prefix=`out-${this.deviceLink.deviceId.replace(/-/g,"")}`;
+    const pending=await (await OperationJournal.load(new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix))).pending();
+    const when=this.lastSyncAt?this.lastSyncAt.toLocaleString():"sin confirmación en esta sesión";
+    new Notice(`Jasync: ${pending.length} operación(es) en cola; puede haber cambios aún no explorados. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."}`,12000);
+  }
+
   async setAutoSync(enabled:boolean):Promise<void>{
     if(!this.deviceLink)throw new Error("Device not linked");
     await this.saveData({version:1,deviceLink:this.deviceLink,autoSync:enabled});
@@ -248,7 +267,7 @@ export default class JasyncPlugin extends Plugin {
       if(this.syncRunning || this.probeRunning){this.scheduleAutoSync();return;}
       void this.syncTestVault().catch((error:unknown)=>{
         if(retryableSyncError(error)){this.scheduleAutoSync(15000);return;}
-        this.autoPaused=true;new Notice("Jasync: sincronización automática pausada. Revisa el conflicto o el error y ejecuta una sincronización manual.",12000);
+        this.autoPaused=true;this.renderStatus();new Notice("Jasync: sincronización automática pausada. Revisa el conflicto o el error y ejecuta una sincronización manual.",12000);
       });
     },delay);
   }
