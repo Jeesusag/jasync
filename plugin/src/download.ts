@@ -1,10 +1,10 @@
 import type { AtomicStorage } from "./queue";
 import type { RemoteRevision } from "./transport";
+import { isCanonicalBase64 } from "./base64.ts";
 
 type DownloadState = {version: 1; cursor: string; inflight: RemoteRevision | null};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const integer=/^(0|[1-9][0-9]{0,18})$/;
-const b64=/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 function validCursor(value: unknown): value is string { return typeof value === "string" && integer.test(value) && BigInt(value)<=9223372036854775807n; }
 function validRevision(value: unknown, after: string): value is RemoteRevision {
   if (!value || typeof value!=="object" || Array.isArray(value)) return false;
@@ -15,7 +15,7 @@ function validRevision(value: unknown, after: string): value is RemoteRevision {
     [r.file_id,r.operation_id,r.device_id].every(x=>typeof x==="string" && uuid.test(x)) &&
     (r.kind==="put" || r.kind==="delete") && r.protocol_version===1 &&
     typeof r.nonce==="string" && /^[A-Za-z0-9+/]{16}$/.test(r.nonce) &&
-    typeof r.ciphertext==="string" && r.ciphertext.length>=24 && r.ciphertext.length<=35_000_100 && b64.test(r.ciphertext);
+    typeof r.ciphertext==="string" && r.ciphertext.length>=24 && r.ciphertext.length<=35_000_100 && isCanonicalBase64(r.ciphertext);
 }
 function parse(raw:string|null): DownloadState {
   if(raw===null) return {version:1,cursor:"0",inflight:null};
@@ -49,6 +49,11 @@ export class DownloadJournal {
   async commit(cursor:string):Promise<void>{
     if(!this.state.inflight || this.state.inflight.cursor!==cursor)throw new Error("Unexpected commit");
     await this.persist({version:1,cursor,inflight:null});
+  }
+  /** Called only after a durable, complete initial snapshot has been applied. */
+  async completeSnapshot(cut:string):Promise<void>{
+    if(!validCursor(cut) || this.state.cursor!=="0" || this.state.inflight)throw new Error("Snapshot cannot advance this journal");
+    await this.persist({version:1,cursor:cut,inflight:null});
   }
 }
 

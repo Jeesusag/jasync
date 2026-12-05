@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/argon2"
 	"jasync/server/internal/store"
+	"jasync/server/migrations"
 )
 
 func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
@@ -30,11 +31,7 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
-	schema, err := os.ReadFile("../../migrations/001_initial.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = conn.Exec(ctx, string(schema)); err != nil {
+	if err = migrations.Apply(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
 	v := "11000000-0000-4000-8000-000000000001"

@@ -26,6 +26,23 @@ func TestPairingLimitBoundsAndExpires(t *testing.T) {
 	}
 }
 
+func TestFailureWindowExpiresAndBoundsNewAddresses(t *testing.T) {
+	now := time.Unix(1000, 0)
+	l := newPairingLimiter()
+	l.now = func() time.Time { return now }
+	l.limit, l.capacity = 2, 1
+	if l.blocked("192.0.2.1:1") || !l.allow("192.0.2.1:1") || !l.allow("192.0.2.1:1") || !l.blocked("192.0.2.1:1") {
+		t.Fatal("failure window not enforced")
+	}
+	if !l.blocked("192.0.2.2:1") {
+		t.Fatal("capacity limit not enforced")
+	}
+	now = now.Add(time.Minute)
+	if l.blocked("192.0.2.2:1") || !l.allow("192.0.2.2:1") {
+		t.Fatal("expired failure window did not release capacity")
+	}
+}
+
 func TestPairingLimitConcurrentAndIgnoresForwardedHeaders(t *testing.T) {
 	l := newPairingLimiter()
 	var allowed atomic.Int32

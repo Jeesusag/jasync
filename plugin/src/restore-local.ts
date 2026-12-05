@@ -4,6 +4,7 @@ import { OperationJournal } from "./queue.ts";
 import { DownloadJournal } from "./download.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { collisionKey,validatePath } from "./paths.ts";
+import { excludedPath } from "./scan.ts";
 import type { SyncEngineOptions } from "./sync-engine";
 
 /** Return a bounded page of server revision identifiers for a tracked path. */
@@ -35,11 +36,12 @@ export async function restoreLocalMarkdown(options:SyncEngineOptions,path:string
   if(incoming.snapshot().inflight)throw new Error("A remote change requires review first");
   const indexKey=await options.deviceKey(options.deviceId,"index");
   const index=new EncryptedIndex(options.storage(`idx-${suffix}-${entry.fileId.replace(/-/g,"")}`),indexKey,options.vaultId,entry.fileId,options.configDir);
-  const base=await index.get();if(!base || base.path!==path)throw new Error("Authenticated base unavailable");
+  const base=await index.get();if(!base || base.deleted || base.path!==path)throw new Error("Authenticated base unavailable");
   const latest=await options.transport.history(entry.fileId);if(latest.length!==1 || latest[0].cursor!==base.revision)throw new Error("Download current changes before restoring");
   const old=await options.transport.revision(cursor);if(old.file_id!==entry.fileId || BigInt(old.cursor)>=BigInt(base.revision))throw new Error("Revision does not belong to this note or is not older");
   const data=await decryptMarkdownRevision(await options.deviceKey(old.device_id,"content"),options.vaultId,old);
-  if(data.path!==path)throw new Error("Restoring a moved note is not supported");
+  validatePath(data.path,options.configDir);
+  if(excludedPath(data.path,options.configDir) || !data.path.toLowerCase().endsWith(".md"))throw new Error("Historical path is unsupported");
   check();const local=await options.source.readText(path);if(local!==base.content)throw new Error("Local note has unsynchronized edits");
   if(local===data.content)throw new Error("Revision has the same content");
   const copy=`jasync-before-restore-${crypto.randomUUID()}.md`,key=collisionKey(copy,options.configDir);

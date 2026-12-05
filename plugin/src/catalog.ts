@@ -1,14 +1,13 @@
 import { collisionKey,validatePath } from "./paths.ts";
 import type { AtomicStorage } from "./queue";
+import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
 
 export type CatalogEntry={fileId:string;path:string};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const maxBytes=4*1024*1024,encoder=new TextEncoder();
-function b64(bytes:Uint8Array):string{let raw="";for(let i=0;i<bytes.length;i+=0x8000)raw+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(raw);}
 function decode(value:unknown,max:number):Uint8Array<ArrayBuffer>{
   if(typeof value!=="string" || value.length>Math.ceil(max/3)*4)throw new Error("Invalid catalog envelope");
-  let raw:string;try{raw=atob(value);}catch{throw new Error("Invalid catalog envelope");}
-  if(raw.length>max || btoa(raw)!==value)throw new Error("Invalid catalog envelope");return Uint8Array.from(raw,c=>c.charCodeAt(0));
+  try{return decodeBase64(value,max);}catch{throw new Error("Invalid catalog envelope");}
 }
 function validate(entries:unknown,configDir:string):asserts entries is CatalogEntry[]{
   if(!Array.isArray(entries)||entries.length>10000)throw new Error("Invalid catalog");
@@ -61,6 +60,30 @@ export class EncryptedCatalog {
   adopt(fileId:string,path:string):Promise<void>{return this.run(async()=>{
     const entries=await this.read();if(this.check(entries,fileId,path))return;
     if(entries.length>=10000)throw new Error("Catalog entry limit reached");await this.write([...entries,{fileId,path}]);
+  });}
+  /** Check a move without mutating state; a replay may already be at the target. */
+  checkRelocation(fileId:string,from:string,to:string):Promise<void>{return this.run(async()=>{
+    if(!uuid.test(fileId))throw new Error("Invalid file ID");
+    validatePath(from,this.configDir);validatePath(to,this.configDir);
+    if(from===to)throw new Error("Move destination is unchanged");
+    const entries=await this.read(),current=entries.find(entry=>entry.fileId===fileId);
+    if(!current || (current.path!==from && current.path!==to))throw new Error("Catalog path changed");
+    const target=collisionKey(to,this.configDir);
+    if(entries.some(entry=>entry.fileId!==fileId && collisionKey(entry.path,this.configDir)===target))throw new Error("Catalog path collision");
+  });}
+  /** Move only an authenticated identity whose expected old path still matches. */
+  relocate(fileId:string,from:string,to:string):Promise<void>{return this.run(async()=>{
+    if(!uuid.test(fileId))throw new Error("Invalid file ID");
+    validatePath(from,this.configDir);validatePath(to,this.configDir);
+    if(from===to)throw new Error("Move destination is unchanged");
+    const entries=await this.read(),current=entries.find(entry=>entry.fileId===fileId);
+    if(!current)throw new Error("Catalog entry unavailable");
+    const target=collisionKey(to,this.configDir);
+    if(entries.some(entry=>entry.fileId!==fileId && collisionKey(entry.path,this.configDir)===target))throw new Error("Catalog path collision");
+    // Replaying the same committed relocation is safe after an interrupted write.
+    if(current.path===to)return;
+    if(current.path!==from)throw new Error("Catalog path changed");
+    await this.write(entries.map(entry=>entry.fileId===fileId?{fileId,path:to}:entry));
   });}
   /** Reserve once before upload. Never treats disappearance as deletion. */
   reserve(path:string):Promise<CatalogEntry>{return this.run(async()=>{

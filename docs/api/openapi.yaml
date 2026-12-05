@@ -1,0 +1,312 @@
+openapi: 3.0.3
+info:
+  title: Jasync API experimental
+  version: 0.1.0
+  description: >-
+    Contrato de los endpoints actualmente implementados para pruebas sintéticas.
+    La API no implementa TLS y no debe exponerse públicamente en su estado
+    experimental. La autenticación aplica límites por proceso y por dirección
+    de conexión; los clientes detrás de un proxy pueden compartirlos.
+servers:
+  - url: http://127.0.0.1:8787
+security:
+  - deviceToken: []
+paths:
+  /healthz:
+    get:
+      security: []
+      responses:
+        '204': {description: Proceso disponible}
+  /readyz:
+    get:
+      security: []
+      responses:
+        '204': {description: Base de datos disponible}
+        '503': {description: Base de datos no disponible}
+  /v1/pair/redeem:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code]
+              properties:
+                code: {$ref: '#/components/schemas/Token'}
+      responses:
+        '200':
+          description: Credencial nueva; nunca registrar el token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [vault_id, device_id, token]
+                properties:
+                  vault_id: {$ref: '#/components/schemas/UUID'}
+                  device_id: {$ref: '#/components/schemas/UUID'}
+                  token: {$ref: '#/components/schemas/Token'}
+        '400': {description: Solicitud inválida}
+        '401': {description: Código inválido, caducado o consumido}
+        '429': {description: Límite experimental por conexión}
+        '503': {description: Servicio no disponible}
+  /v1/vaults/{vault}/operations:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    post:
+      description: Inserta una revisión cifrada de forma idempotente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Operation'}
+      responses:
+        '200':
+          description: Cursor confirmado o devuelto por un reintento idéntico.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cursor]
+                properties:
+                  cursor: {$ref: '#/components/schemas/Cursor'}
+        '400': {description: Operación inválida}
+        '401': {description: Credencial inválida o revocada}
+        '409': {description: Base conflictiva o ID reutilizado}
+        '413': {description: Solicitud demasiado grande}
+        '429': {description: Límite de autenticación o concurrencia, o cuota de ciphertext agotada; la cuota responde con texto quota exceeded.}
+        '503': {description: Servicio no disponible}
+  /v1/vaults/{vault}/operations/{operation}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+      - name: operation
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    post:
+      description: >-
+        Cancela de forma idempotente una operación todavía no confirmada. Si
+        gana la carrera contra una escritura tardía, esta será rechazada. El
+        complemento todavía no integra este endpoint en el flujo de conflictos.
+      responses:
+        '204': {description: Cancelación registrada o repetida por el mismo dispositivo}
+        '400': {description: Identificador inválido}
+        '401': {description: Credencial inválida o revocada}
+        '409': {description: Operación confirmada o cancelación de otro dispositivo}
+        '429': {description: Límite de autenticación o de cancelaciones de la bóveda}
+        '503': {description: Servicio no disponible}
+  /v1/vaults/{vault}/ws-ticket:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    post:
+      description: Emite un ticket de un uso, válido 30 segundos para esta bóveda y dispositivo.
+      responses:
+        '200':
+          description: Ticket efímero; no incluirlo en la URL ni registrarlo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket]
+                properties:
+                  ticket: {$ref: '#/components/schemas/Token'}
+        '401': {description: Credencial inválida o revocada}
+        '429': {description: Límite experimental por conexión}
+        '503': {description: Servicio no disponible o capacidad agotada}
+  /v1/vaults/{vault}/events:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    get:
+      security: []
+      description: >-
+        WebSocket: el primer mensaje de texto debe ser un objeto JSON con
+        el campo ticket. Tras validarlo, emite ready y changed sin contenido
+        de archivos. Las señales son pistas; REST conserva el cursor autoritativo.
+      responses:
+        '101': {description: Protocolo WebSocket aceptado; el ticket se comprueba en el primer mensaje.}
+        '400': {description: Identificador o handshake inválido}
+        '403': {description: Origen no permitido}
+        '429': {description: Límite de conexiones}
+        '503': {description: Servicio no disponible}
+  /v1/vaults/{vault}/changes:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    get:
+      parameters:
+        - name: after
+          in: query
+          schema: {$ref: '#/components/schemas/Cursor'}
+          description: Cursor de corte; por defecto cero.
+      responses:
+        '200': {$ref: '#/components/responses/RevisionPage'}
+        '400': {description: Cursor inválido}
+        '401': {description: Credencial inválida o revocada}
+        '429': {description: Límite de autenticación o solicitudes simultáneas}
+        '503': {description: Servicio no disponible}
+  /v1/vaults/{vault}/snapshot:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    get:
+      description: >-
+        Última revisión cifrada de cada archivo, incluida una posible lápida,
+        en un corte estable. Repetir con el cut y next_after devueltos hasta
+        obtener una página vacía; continuar después con changes desde cut.
+      parameters:
+        - name: cut
+          in: query
+          schema: {$ref: '#/components/schemas/Cursor'}
+          description: Omitir en la primera página; conservar en las siguientes.
+        - name: after
+          in: query
+          schema: {$ref: '#/components/schemas/UUID'}
+          description: Último ID recibido; solo se admite junto con cut.
+      responses:
+        '200':
+          description: Página con cero o una revisión y cursor de corte estable.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cut, items, next_after]
+                properties:
+                  cut: {$ref: '#/components/schemas/Cursor'}
+                  items: {type: array, maxItems: 1, items: {$ref: '#/components/schemas/Revision'}}
+                  next_after: {type: string, description: ID de continuación o cadena vacía.}
+        '400': {description: Corte o continuación inválidos}
+        '401': {description: Credencial inválida o revocada}
+        '429': {description: Límite de autenticación o solicitudes simultáneas}
+        '503': {description: Servicio no disponible}
+  /v1/vaults/{vault}/revisions/{cursor}:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+      - name: cursor
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Cursor'}
+    get:
+      responses:
+        '200':
+          description: Revisión cifrada de la bóveda.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Revision'}
+        '400': {description: Cursor inválido}
+        '401': {description: Credencial inválida o revocada}
+        '404': {description: Revisión inexistente}
+        '429': {description: Límite de autenticación o solicitudes simultáneas}
+        '503': {description: Servicio no disponible}
+  /v1/vaults/{vault}/files/{file}/revisions:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+      - name: file
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    get:
+      parameters:
+        - name: before
+          in: query
+          schema: {$ref: '#/components/schemas/Cursor'}
+          description: Cursor exclusivo; cero solicita la revisión más reciente.
+      responses:
+        '200': {$ref: '#/components/responses/RevisionPage'}
+        '400': {description: Identificador o cursor inválido}
+        '401': {description: Credencial inválida o revocada}
+        '429': {description: Límite de autenticación o solicitudes simultáneas}
+        '503': {description: Servicio no disponible}
+  /v1/vaults/{vault}/recovery:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    get:
+      responses:
+        '200':
+          description: Sobre de recuperación cifrado.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Recovery'}
+        '401': {description: Credencial inválida o revocada}
+        '404': {description: Sobre inexistente}
+        '429': {description: Límite de autenticación o concurrencia}
+        '503': {description: Servicio no disponible}
+    put:
+      description: Establece el sobre una sola vez; la rotación aún no está implementada.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Recovery'}
+      responses:
+        '204': {description: Sobre aceptado}
+        '400': {description: Sobre inválido}
+        '401': {description: Credencial inválida o revocada}
+        '409': {description: Ya existe un sobre diferente}
+        '429': {description: Límite de autenticación o concurrencia}
+        '503': {description: Servicio no disponible}
+components:
+  securitySchemes:
+    deviceToken: {type: http, scheme: bearer}
+  parameters:
+    Vault:
+      name: vault
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/UUID'}
+  responses:
+    RevisionPage:
+      description: Página de cero o una revisión; changes avanza y el historial retrocede por cursor.
+      content:
+        application/json:
+          schema:
+            type: array
+            maxItems: 1
+            items: {$ref: '#/components/schemas/Revision'}
+  schemas:
+    UUID:
+      type: string
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    Cursor:
+      type: string
+      pattern: '^(0|[1-9][0-9]{0,18})$'
+      description: Entero decimal entre cero y 9223372036854775807.
+    Token:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{43}$'
+      description: 32 bytes codificados en base64url sin relleno.
+    Operation:
+      type: object
+      additionalProperties: false
+      required: [operation_id, file_id, base_revision, kind, protocol_version, nonce, ciphertext]
+      properties:
+        operation_id: {$ref: '#/components/schemas/UUID'}
+        file_id: {$ref: '#/components/schemas/UUID'}
+        base_revision: {type: string, description: Entero decimal no negativo de 64 bits.}
+        kind: {type: string, enum: [put, delete]}
+        protocol_version: {type: integer, enum: [1]}
+        nonce: {type: string, format: byte, description: 12 bytes codificados en base64.}
+        ciphertext: {type: string, format: byte, description: Entre 16 y 26214416 bytes cifrados codificados en base64.}
+    Revision:
+      type: object
+      required: [cursor, file_id, operation_id, device_id, base_revision, kind, protocol_version, nonce, ciphertext]
+      properties:
+        cursor: {$ref: '#/components/schemas/Cursor'}
+        file_id: {$ref: '#/components/schemas/UUID'}
+        operation_id: {$ref: '#/components/schemas/UUID'}
+        device_id: {$ref: '#/components/schemas/UUID'}
+        base_revision: {$ref: '#/components/schemas/Cursor'}
+        kind: {type: string, enum: [put, delete]}
+        protocol_version: {type: integer, enum: [1]}
+        nonce: {type: string, format: byte}
+        ciphertext: {type: string, format: byte}
+    Recovery:
+      type: object
+      additionalProperties: false
+      required: [version, vault_id, kdf, salt, nonce, ciphertext]
+      properties:
+        version: {type: integer, enum: [1]}
+        vault_id: {$ref: '#/components/schemas/UUID'}
+        kdf: {type: string, enum: [argon2id-v19-m65536-t3-p1]}
+        salt: {type: string, pattern: '^[A-Za-z0-9_-]{22}$'}
+        nonce: {type: string, pattern: '^[A-Za-z0-9_-]{16}$'}
+        ciphertext: {type: string, pattern: '^[A-Za-z0-9_-]{64}$'}

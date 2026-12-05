@@ -2,6 +2,7 @@ import { open } from "./crypto.ts";
 import { applyMarkdown, LocalConflict } from "./apply-markdown.ts";
 import type { MarkdownVault } from "./apply-markdown.ts";
 import type { RemoteRevision } from "./transport";
+import { decodeBase64 } from "./base64.ts";
 
 type Base = {path:string; content:string};
 export interface BaseProvider {
@@ -11,10 +12,7 @@ export interface BaseProvider {
 export type MarkdownPayload={path:string;content:string};
 
 function decode(value:string):Uint8Array<ArrayBuffer> {
-  let raw:string;
-  try { raw=atob(value); } catch { throw new Error("Invalid encrypted payload"); }
-  if(btoa(raw)!==value)throw new Error("Invalid encrypted payload");
-  return Uint8Array.from(raw,c=>c.charCodeAt(0));
+  try{return decodeBase64(value,25*1024*1024+16);}catch{throw new Error("Invalid encrypted payload");}
 }
 
 export async function decryptMarkdownRevision(key:CryptoKey,vaultId:string,revision:RemoteRevision):Promise<MarkdownPayload> {

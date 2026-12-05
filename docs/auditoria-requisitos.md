@@ -1,0 +1,46 @@
+# Auditoría de requisitos
+
+Revisión de trabajo del 5 de diciembre de 2026 basada en `Jasync_Requerimientos.md`, el código y `estado.md`. «Parcial» no implica que el criterio de aceptación esté aprobado. La evidencia sintética no reemplaza dispositivos físicos ni una revisión independiente.
+
+| Requisito | Estado y trabajo pendiente |
+| --- | --- |
+| RF-01, RF-12 | Parcial: inicialización, invitaciones y credenciales por dispositivo existen. Falta validar la experiencia completa entre dispositivos físicos; QR es opcional. |
+| RF-02 | Parcial: ciclo automático de Markdown optativo, reanudación y polling; probar apertura, primer plano, bloqueo y reconexión en cada plataforma. |
+| RF-03 | Parcial: señales WebSocket con tickets efímeros y respaldo REST probadas localmente; faltan WSS real, dispositivos y medición de latencia. |
+| RF-04 | Parcial: Markdown, adjuntos nuevos y operaciones explícitas de archivo y de descendientes de carpeta con revisión manual; faltan carpetas vacías, automatización completa y validación real. |
+| RF-05 | Parcial: diario, idempotencia y pruebas sintéticas; faltan fallos físicos, adaptadores reales y cobertura de todas las operaciones. |
+| RF-06 | Parcial: conflictos Markdown, binarios y cambios de ruta con operaciones en cola y recuperación sintética; los cambios remotos de ruta y reemplazos binarios requieren revisión manual. Falta validar los flujos en Obsidian y cubrir todos los estados. |
+| RF-07 | Parcial: sobres cifrados, autenticación, recuperación y revocación; faltan rotación, protección integral de red y revisión independiente. |
+| RF-08 | Parcial: historial y restauración Markdown; los adjuntos y archivos borrados permiten preparar copias autenticadas y revisión manual. Faltan pruebas reales de interfaz y resolución automática segura. |
+| RF-09 | Parcial: configuración, ejecución manual y estado experimental; faltan estados completos y diagnóstico de todas las clases de archivo. |
+| RF-10 | Parcial: Compose y scripts experimentales; faltan ensayo operativo en servidor, recuperación, actualizaciones y controles de red. |
+| RF-11 | Parcial: Git y CI preparan un artefacto experimental con SHA-256 y avisos de terceros; faltan licencia propia, publicación privada autorizada y entrega validada. |
+
+| Aceptación | Evidencia actual y pendientes |
+| --- | --- |
+| AC-01 | Parcial: clientes sintéticos y prueba Windows; faltan primera descarga y convergencia real con dispositivos distintos. |
+| AC-02 | Parcial: manejadores de primer plano; falta matriz física y desbloqueo/reanudación. |
+| AC-03 | Parcial: notificación WebSocket y recuperación REST sintéticas; faltan WSS y medición de latencia bajo condiciones reales registradas. |
+| AC-04 | Parcial: prueba Windows y pruebas sintéticas; falta cierre forzado y matriz real. |
+| AC-05 | Parcial: ACK perdido probado en cola y clientes sintéticos; ampliar a clases de archivo y dispositivos. |
+| AC-06 | Parcial: conflictos de texto y adjuntos sintéticos; faltan integración real y demás operaciones. |
+| AC-07 | Parcial: orden transaccional y snapshot paginado con corte estable probados en PostgreSQL; el cliente inicializa desde el snapshot y recupera cambios posteriores. Se probaron interrupciones de escritura, reconexión y colisiones sintéticas; faltan cierre forzado real y más casos de corrupción. |
+| AC-08 | Parcial: movimientos, borrados y restauración explícitos con revisión manual entre clientes sintéticos; se conservaron ediciones en cola y se ensayaron movimientos y borrados de descendientes de carpeta. Faltan carpetas vacías, automatización, otras combinaciones y validación real. |
+| AC-09 | Parcial: pruebas sintéticas de aplicación y conflicto; falta concurrencia completa en Obsidian. |
+| AC-10 | Parcial: bytes de adjuntos entre motores sintéticos y adaptador experimental de creación/revisión; sin prueba física ni mediciones móviles. |
+| AC-11 | Parcial: fallo de escritura y diario incompleto probados; faltan disco, permisos, corrupción y cierre forzado reales. |
+| AC-12 | Parcial: pruebas de AES-GCM y contexto; completar matriz para todos los tipos de revisión. |
+| AC-13 | Parcial: inspección sintética anterior; falta verificar tráfico, logs y respaldo integralmente. |
+| AC-14 | Parcial: autenticación, revocación y expiración probadas; faltan controles completos y notificaciones. |
+| AC-15 | Parcial: restauración Markdown, recuperación de archivos borrados y de clave sintéticas; falta reinstalación real y verificación en dispositivos. |
+| AC-16 | Pendiente: rotación y distribución de claves. |
+| AC-17 | Parcial: Compose aislado, reinicio de base y persistencia sintética en macOS; faltan actualización desde checkout limpio y verificación en servidor. |
+| AC-18 | Parcial: respaldo y restauración sintéticos anteriores; repetir tras cambios y verificar operación real. |
+| AC-19 | Parcial: validación de rutas y colisiones; faltan enlaces simbólicos y pruebas reales entre plataformas. |
+| AC-20 | Parcial: workflow prepara artefacto experimental con checksums; faltan ejecución remota del workflow y auditoría de secretos/dependencias. |
+| AC-21 | Pendiente: iOS/iPadOS físico, instalación y ciclo de vida. |
+| AC-22 | Pendiente: Mac y Windows físicos, instalación y actualización cruzadas. |
+| AC-23 | Parcial: proyectos efímeros aislados; falta ensayo en servidor con servicios existentes. |
+| AC-24 | Parcial: estados y errores; faltan distinciones completas y demostrar que no hay confirmaciones engañosas. |
+
+También quedan límites de tasa y red completos, resistencia a pérdida o corrupción del estado, negociación y compatibilidad de formatos entre versiones, revisión de dependencias, claves históricas, recuperación ante pérdida del servidor y procedimientos comprobados de reversión. Ya hay límites experimentales de concurrencia y cuota de ciphertext, que no equivalen a un límite de disco. Las verificaciones dependientes de hardware, infraestructura o auditoría se detallan en [pruebas externas pendientes](pruebas-externas-pendientes.md).

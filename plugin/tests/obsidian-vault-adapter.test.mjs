@@ -1,0 +1,32 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+
+// Bundle the real adapter with a minimal API-shaped Obsidian test double.
+const compiled=await build({stdin:{contents:'export {ObsidianMarkdownVault} from "./src/obsidian-vault.ts"; export {TFile,TFolder} from "obsidian";',resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,platform:"node",format:"esm",plugins:[{name:"fake-obsidian",setup(build){
+  build.onResolve({filter:/^obsidian$/},()=>({path:"obsidian",namespace:"fake"}));
+  build.onLoad({filter:/.*/,namespace:"fake"},()=>({contents:'export class TFile { constructor(path,size=0){this.path=path;this.stat={size};} } export class TFolder { constructor(path){this.path=path;} }',loader:"js"}));
+}}]});
+const {ObsidianMarkdownVault,TFile,TFolder}=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].contents).toString("base64")}`);
+
+test("Obsidian adapter creates nested binary files and reads their exact bytes",async()=>{
+  const files=new Map(),contents=new Map();
+  const api={getAllLoadedFiles:()=>[...files.values()],getFiles:()=>[...files.values()].filter(f=>f instanceof TFile),getMarkdownFiles:()=>[],getAbstractFileByPath:p=>files.get(p)??null,
+    createFolder:async p=>{if(files.has(p))throw new Error("exists");files.set(p,new TFolder(p));},
+    createBinary:async(p,b)=>{if(files.has(p))throw new Error("exists");const bytes=new Uint8Array(b);files.set(p,new TFile(p,bytes.length));contents.set(p,bytes.slice());},
+    readBinary:async file=>contents.get(file.path).slice().buffer};
+  const vault=new ObsidianMarkdownVault(api),bytes=Uint8Array.of(0,128,255);
+  await vault.createBinary("nested/file.pdf",bytes);
+  assert.deepEqual(await vault.listBinary(),["nested/file.pdf"]);
+  assert.deepEqual(await vault.readBinary("nested/file.pdf"),bytes);
+  await assert.rejects(vault.createBinary("nested/file.pdf",bytes),/exists/);
+  assert.deepEqual(await vault.readBinary("nested/file.pdf"),bytes);
+  files.get("nested/file.pdf").stat.size=16*1024*1024+1;
+  await assert.rejects(vault.readBinary("nested/file.pdf"),/size limit/);
+});
+
+test("Obsidian adapter rejects a binary moved while reading",async()=>{
+  const file=new TFile("a.pdf",1);
+  const api={getAbstractFileByPath:()=>file,readBinary:async()=>{file.path="moved.pdf";return Uint8Array.of(1).buffer;}};
+  await assert.rejects(new ObsidianMarkdownVault(api).readBinary("a.pdf"),/moved/);
+});

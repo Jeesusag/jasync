@@ -4,9 +4,9 @@ import { excludedPath } from "./scan.ts";
 import type { EncryptedCatalog } from "./catalog";
 import type { EncryptedIndex } from "./encrypted-index";
 import type { OperationJournal,PendingOperation } from "./queue";
+import { encodeBase64 as b64 } from "./base64.ts";
 
 export interface LocalSource { list():Promise<string[]>; readText(path:string):Promise<string> }
-function b64(bytes:Uint8Array):string{let raw="";for(let i=0;i<bytes.length;i+=0x8000)raw+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(raw);}
 
 /**
  * Prepare one local note. New notes require explicit initial-upload approval.
@@ -17,7 +17,7 @@ export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedC
   validatePath(path,configDir);
   if(excludedPath(path,configDir)||!path.toLowerCase().endsWith(".md"))throw new Error("Path is excluded or unsupported");
   const paths=await source.list(),target=collisionKey(path,configDir);let matches=0;
-  for(const existing of paths){let candidate:string;try{candidate=collisionKey(existing,configDir);}catch{continue;}if(candidate===target){if(existing!==path)throw new Error("Path collision");matches++;}}
+  for(const existing of paths){let candidate:string;try{candidate=collisionKey(existing.normalize("NFC"),configDir);}catch{continue;}if(candidate===target){if(existing!==path)throw new Error("Path collision");matches++;}}
   if(matches!==1)throw new Error("File unavailable or ambiguous");
   const entries=await catalog.list(),entry=entries.find(item=>collisionKey(item.path,configDir)===target);
   if(entry && entry.path!==path)throw new Error("Catalog path collision");
@@ -27,6 +27,7 @@ export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedC
   await catalog.checkRemote(fileId,path);
   const current=await (await indexFor(fileId)).get();
   if(entry && !current)throw new Error("Authenticated base unavailable");
+  if(current?.deleted)throw new Error("Deleted file requires explicit restoration");
   if(current && current.path!==path)throw new Error("Move requires reconciliation");
   const content=await source.readText(path);if(new TextEncoder().encode(content).byteLength>25*1024*1024)throw new Error("File exceeds size limit");
   if(current && current.content===content)return null;

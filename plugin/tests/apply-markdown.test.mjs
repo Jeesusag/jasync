@@ -29,3 +29,16 @@ test("write errors leave the original intact",async()=>{
   const v=new Vault();v.files.set("note.md","base");v.fail=true;
   await assert.rejects(applyMarkdown(v,"note.md","base","remote"));assert.equal(v.files.get("note.md"),"base");
 });
+test("decomposed Unicode already on disk blocks a colliding incoming path",async()=>{
+  const v=new Vault(), existing="cafe\u0301.md";
+  v.files.set(existing,"local");
+  await assert.rejects(applyMarkdown(v,"caf\u00e9.md",null,"remote"),LocalConflict);
+  assert.deepEqual([...v.files.entries()],[[existing,"local"]]);
+});
+test("rejects excluded remote paths and colliding parent directories",async()=>{
+  const v=new Vault();
+  v.files.set("Notes","existing folder");
+  await assert.rejects(applyMarkdown(v,"notes/new.md",null,"remote"),LocalConflict);
+  await assert.rejects(applyMarkdown(v,"draft.tmp/new.md",null,"remote"),/excluded/);
+  assert.deepEqual([...v.files.entries()],[["Notes","existing folder"]]);
+});

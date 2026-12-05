@@ -19,6 +19,11 @@ import { CoordinatedApplier } from "../src/coordinated-applier.ts";
 import { syncMarkdown } from "../src/sync-engine.ts";
 import { preserveLocalConflict } from "../src/resolve-conflict.ts";
 import { listNoteHistory,restoreLocalMarkdown } from "../src/restore-local.ts";
+import { enqueueExplicitPathChange } from "../src/local-path-operation.ts";
+import { preparePathReview } from "../src/review-path-operation.ts";
+import { enqueueDeletedRestore,prepareDeletedRestore } from "../src/restore-deleted.ts";
+import { encodeAttachment } from "../src/attachment-payload.ts";
+import { sealPathOperation } from "../src/path-operation.ts";
 
 const vault=process.env.JASYNC_LIVE_VAULT, token=process.env.JASYNC_LIVE_TOKEN, url=process.env.JASYNC_LIVE_URL;
 const context={vaultId:vault,fileId:"53000000-0000-4000-8000-000000000001",operationId:"54000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
@@ -51,10 +56,19 @@ const secrets=new SecretStore(), settings=new Settings();
 const link=await new LinkCoordinator(secrets,settings,requester).link(url,process.env.JASYNC_LIVE_CODE,true);
 assert.equal(link.vaultId,vault);assert.ok(!JSON.stringify(settings.link).includes(process.env.JASYNC_LIVE_CODE));
 const second=new Transport(url,vault,secrets.getSecret(link.secretId),requester,true);
+const ticket=await second.eventTicket(),socket=new WebSocket(second.eventURL());
+assert.ok(!second.eventURL().includes(ticket));
+let readyResolve,changedResolve;
+const ready=new Promise(resolve=>{readyResolve=resolve;}),changed=new Promise(resolve=>{changedResolve=resolve;});
+socket.onopen=()=>socket.send(JSON.stringify({ticket}));
+socket.onmessage=event=>{const message=JSON.parse(event.data);if(message.type==="ready")readyResolve();if(message.type==="changed")changedResolve();};
+const deadline=async(promise,label)=>{let timer;try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(`${label} timeout`)),5000);})]);}finally{clearTimeout(timer);}};
+await deadline(ready,"WebSocket ready");
 const recoveredKey=await recoverMasterKey(recovery.code,await second.recovery(),vault);
 assert.deepEqual(recoveredKey,recovery.masterKey);
 const secondRoot=await importVaultRoot(recoveredKey),secondKey=await deriveDeviceKey(secondRoot,vault,writerId,"content");recoveredKey.fill(0);recovery.masterKey.fill(0);
 await assert.rejects(new Uploader(journal,transport).flush());
+await deadline(changed,"WebSocket change");socket.close();
 assert.equal((await journal.pending()).length,1);
 const reopened=await OperationJournal.load(storage);
 assert.deepEqual(await new Uploader(reopened,transport).flush(),{sent:1,remaining:0});
@@ -176,4 +190,54 @@ assert.equal(crashVault.files.get("offline-synthetic.md"),"remote offline confli
 const preserved=(await preserveLocalConflict(syncOptions)).split(", ");
 assert.equal(syncVault.files.get(preserved[0]),"queued conflict version");assert.equal(syncVault.files.get(preserved[1]),"newer unsent local version");
 assert.equal(syncVault.files.get("offline-synthetic.md"),"remote offline conflict");await syncMarkdown(syncOptions);
+// Exercise path-operation encoding, server transactions, and recovery through
+// the actual HTTP API and PostgreSQL using two synthetic client vaults.
+syncVault.files.set("live-path-old.md","live path fixture");await syncMarkdown(syncOptions);
+syncVault.files.delete("live-path-old.md");syncVault.files.set("live-path-new.md","live path fixture");
+await enqueueExplicitPathChange(syncOptions,{type:"move",from:"live-path-old.md",to:"live-path-new.md"});await syncMarkdown(syncOptions);
+const [moveCursor]=await listNoteHistory(syncOptions,"live-path-new.md");
+syncVault.files.delete("live-path-new.md");await enqueueExplicitPathChange(syncOptions,{type:"delete",path:"live-path-new.md"});await syncMarkdown(syncOptions);
+const historicalCopy=await prepareDeletedRestore(syncOptions,"live-path-new.md",moveCursor);
+assert.equal(syncVault.files.get(historicalCopy),"live path fixture");syncVault.files.set("live-path-new.md","live path fixture");
+await enqueueDeletedRestore(syncOptions,"live-path-new.md",moveCursor);await syncMarkdown(syncOptions);
+const freshVault=new MemoryVault(),freshStates=new Map();
+const incrementalTransport={changes:after=>transport.changes(after),submit:op=>transport.submit(op),revision:cursor=>transport.revision(cursor),history:(id,before)=>transport.history(id,before)};
+const freshOptions={vaultId:vault,deviceId:writerId,configDir:".obsidian",source:{list:async()=>[...freshVault.files.keys()],readText:async path=>{if(!freshVault.files.has(path))throw new Error("missing");return freshVault.files.get(path);}},vault:freshVault,storage:prefix=>{if(!freshStates.has(prefix))freshStates.set(prefix,new MemoryStorage());return freshStates.get(prefix);},transport:incrementalTransport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vault,id,purpose),isActive:()=>true,approveNew:true};
+await assert.rejects(syncMarkdown(freshOptions),/requires review/);
+const moveReview=await preparePathReview(freshOptions);assert.equal(moveReview.type,"move");
+freshVault.files.delete("live-path-old.md");freshVault.files.set("live-path-new.md",freshVault.files.get(moveReview.copy));
+await assert.rejects(syncMarkdown(freshOptions),/requires review/);
+const deleteReview=await preparePathReview(freshOptions);assert.equal(deleteReview.type,"delete");
+freshVault.files.set("live-before-delete.md",freshVault.files.get("live-path-new.md"));freshVault.files.delete("live-path-new.md");
+await assert.rejects(syncMarkdown(freshOptions),/requires review/);
+const restoreReview=await preparePathReview(freshOptions);assert.equal(restoreReview.type,"restore");
+freshVault.files.set("live-path-new.md",freshVault.files.get(restoreReview.copy));await syncMarkdown(freshOptions);
+assert.equal(freshVault.files.get("live-path-new.md"),"live path fixture");assert.equal(freshVault.files.get("live-before-delete.md"),"live path fixture");
+// A newly linked client takes the latest snapshot instead of replaying every
+// historical move, delete and restore. It uses independent local stores.
+const snapshotVault=new MemoryVault(),snapshotStates=new Map();
+const snapshotOptions={...freshOptions,vault:snapshotVault,source:{list:async()=>[...snapshotVault.files.keys()],readText:async path=>{if(!snapshotVault.files.has(path))throw new Error("missing");return snapshotVault.files.get(path);}},storage:prefix=>{if(!snapshotStates.has(prefix))snapshotStates.set(prefix,new MemoryStorage());return snapshotStates.get(prefix);},transport};
+await syncMarkdown(snapshotOptions);assert.equal(snapshotVault.files.get("live-path-new.md"),"live path fixture");assert.equal(snapshotVault.files.has("live-path-old.md"),false);
+const addAttachment=async(path,bytes)=>{
+  const fileId=crypto.randomUUID(),operationId=crypto.randomUUID(),context={vaultId:vault,fileId,operationId,baseRevision:"0",kind:"put"};
+  const envelope=await seal(key,context,encodeAttachment(path,bytes));
+  const cursor=await transport.submit({operationId,fileId,baseRevision:"0",kind:"put",protocolVersion:1,nonce:b64(envelope.nonce),ciphertext:b64(envelope.ciphertext)});
+  return {fileId,cursor};
+};
+await addAttachment("snapshot-live.bin",Uint8Array.of(0,128,255));
+const deletedAttachment=await addAttachment("snapshot-deleted.bin",Uint8Array.of(3,2,1));
+await transport.submit(await sealPathOperation(key,vault,deletedAttachment.fileId,deletedAttachment.cursor,{version:3,type:"delete",path:"snapshot-deleted.bin"}));
+const binaryVault=new MemoryVault(),binaryStates=new Map();
+const binaryAdapter={allPaths:()=>binaryVault.allPaths(),createBinary:async(path,bytes)=>{if(binaryVault.files.has(path))throw new Error("exists");binaryVault.files.set(path,bytes.slice());},processBinary:async(path,fn)=>{const bytes=binaryVault.files.get(path);if(!(bytes instanceof Uint8Array))throw new Error("missing");binaryVault.files.set(path,fn(bytes.slice()).slice());}};
+const binaryOptions={...freshOptions,vault:binaryVault,source:{list:async()=>[...binaryVault.files.keys()].filter(path=>path.endsWith(".md")),readText:async path=>binaryVault.files.get(path)},binary:{vault:binaryAdapter,source:{list:async()=>[...binaryVault.files.keys()],readBinary:async path=>binaryVault.files.get(path).slice()}},storage:prefix=>{if(!binaryStates.has(prefix))binaryStates.set(prefix,new MemoryStorage());return binaryStates.get(prefix);},transport};
+await syncMarkdown(binaryOptions);
+assert.deepEqual(binaryVault.files.get("snapshot-live.bin"),Uint8Array.of(0,128,255));assert.equal(binaryVault.files.has("snapshot-deleted.bin"),false);
+const deletedIndex=new EncryptedIndex(binaryOptions.storage(`idx-${writerId.replaceAll("-","")}-${deletedAttachment.fileId.replaceAll("-","")}`),await deriveDeviceKey(root,vault,writerId,"index"),vault,deletedAttachment.fileId);
+assert.equal((await deletedIndex.get()).deleted,true);assert.equal((await deletedIndex.get()).content,b64(Uint8Array.of(3,2,1)));
+let snapshot=await second.snapshot(),snapshotCut=snapshot.cut;const seen=new Set();
+while(snapshot.items.length){
+  assert.equal(snapshot.cut,snapshotCut);assert.ok(!seen.has(snapshot.items[0].file_id));seen.add(snapshot.items[0].file_id);
+  snapshot=await second.snapshot(snapshotCut,snapshot.nextAfter);
+}
+assert.ok(seen.size>=4);assert.equal(snapshot.cut,snapshotCut);
 console.log("Synthetic TypeScript client exchange passed.");

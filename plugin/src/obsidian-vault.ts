@@ -6,7 +6,7 @@ export class ObsidianMarkdownVault implements MarkdownVault {
   private readonly vault: Vault;
   constructor(vault: Vault) { this.vault = vault; }
   allPaths(): string[] { return this.vault.getAllLoadedFiles().map(file => file.path); }
-  async createText(path: string, text: string): Promise<void> {
+  private async ensureParents(path:string):Promise<void>{
     const parts=path.split("/");parts.pop();let current="";
     for(const part of parts){
       current=current?`${current}/${part}`:part;
@@ -14,7 +14,15 @@ export class ObsidianMarkdownVault implements MarkdownVault {
       if(existing && !(existing instanceof TFolder))throw new Error("Destination folder is blocked");
       if(!existing)await this.vault.createFolder(current);
     }
-    await this.vault.create(path,text);
+  }
+  async createText(path: string, text: string): Promise<void> {await this.ensureParents(path);await this.vault.create(path,text);}
+  async createBinary(path:string,bytes:Uint8Array<ArrayBuffer>):Promise<void>{await this.ensureParents(path);await this.vault.createBinary(path,bytes.slice().buffer);}
+  async listBinary():Promise<string[]>{return this.vault.getFiles().map(file=>file.path);}
+  async readBinary(path:string):Promise<Uint8Array<ArrayBuffer>>{
+    const file=this.vault.getAbstractFileByPath(path);if(!(file instanceof TFile))throw new Error("File is unavailable");
+    if(file.stat.size>16*1024*1024)throw new Error("Attachment exceeds size limit");
+    const data=await this.vault.readBinary(file);if(file.path!==path)throw new Error("File moved during reading");
+    return new Uint8Array(data);
   }
   async list():Promise<string[]>{return this.vault.getMarkdownFiles().map(file=>file.path);}
   async readText(path:string):Promise<string>{

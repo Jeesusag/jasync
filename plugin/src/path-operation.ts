@@ -1,0 +1,61 @@
+import { open,seal } from "./crypto.ts";
+import { excludedPath } from "./scan.ts";
+import { validatePath } from "./paths.ts";
+import { decodeBase64,encodeBase64 as encode,isCanonicalBase64 } from "./base64.ts";
+import { maxAttachmentBytes } from "./attachment-payload.ts";
+import type { PendingOperation } from "./queue";
+import type { RemoteRevision } from "./transport";
+
+export type PathOperation =
+  | {version:3;type:"move";from:string;path:string;format:"markdown"|"attachment";content:string}
+  | {version:3;type:"restore";path:string;format:"markdown"|"attachment";content:string}
+  | {version:3;type:"delete";path:string};
+const encoder=new TextEncoder(),maxPlain=25*1024*1024;
+const base=/^[1-9][0-9]{0,18}$/;
+function decode(value:string,max:number):Uint8Array<ArrayBuffer>{
+  try{return decodeBase64(value,max);}catch{throw new Error("Invalid encrypted path operation");}
+}
+function validatePathOperation(value:unknown,configDir:string):asserts value is PathOperation{
+  if(!value || typeof value!=="object" || Array.isArray(value))throw new Error("Invalid path operation");
+  const op=value as Record<string,unknown>;
+  if(op.version!==3 || typeof op.path!=="string")throw new Error("Invalid path operation");
+  validatePath(op.path,configDir);if(excludedPath(op.path,configDir))throw new Error("Excluded path");
+  if(op.type==="delete"){
+    if(Object.keys(op).sort().join(",")!=="path,type,version")throw new Error("Invalid delete operation");
+    return;
+  }
+  if((op.type!=="move" && op.type!=="restore") || typeof op.content!=="string" || (op.format!=="markdown" && op.format!=="attachment"))throw new Error("Invalid path operation");
+  if(op.type==="move"){
+    if(Object.keys(op).sort().join(",")!=="content,format,from,path,type,version" || typeof op.from!=="string")throw new Error("Invalid move operation");
+    validatePath(op.from,configDir);if(excludedPath(op.from,configDir) || op.from===op.path)throw new Error("Invalid move operation");
+  }else if(Object.keys(op).sort().join(",")!=="content,format,path,type,version")throw new Error("Invalid restore operation");
+  const isMarkdown=(path:string)=>path.toLowerCase().endsWith(".md");
+  if((op.type==="move" && isMarkdown(op.from as string)!==(op.format==="markdown")) || isMarkdown(op.path)!==(op.format==="markdown"))throw new Error("Path operation changes file type");
+  if(op.format==="attachment" && op.content!==""){
+    if(op.content.length>Math.ceil(maxAttachmentBytes/3)*4 || !isCanonicalBase64(op.content))throw new Error("Invalid attachment content");
+    const padding=op.content.endsWith("==")?2:op.content.endsWith("=")?1:0;
+    if(op.content.length/4*3-padding>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
+  }
+}
+
+/** Only call for an explicit move or delete; absence in a scan is not proof. */
+export async function sealPathOperation(key:CryptoKey,vaultId:string,fileId:string,baseRevision:string,operation:PathOperation,configDir=".obsidian"):Promise<PendingOperation>{
+  if(!base.test(baseRevision) || BigInt(baseRevision)>9223372036854775807n)throw new Error("Invalid path operation base");
+  validatePathOperation(operation,configDir);
+  const plain=encoder.encode(JSON.stringify(operation));if(plain.byteLength>maxPlain){plain.fill(0);throw new Error("Path operation too large");}
+  const operationId=crypto.randomUUID(),kind=operation.type==="delete"?"delete":"put";
+  try{
+    const envelope=await seal(key,{vaultId,fileId,operationId,baseRevision,kind},plain);
+    return {operationId,fileId,baseRevision,kind,protocolVersion:1,nonce:encode(envelope.nonce),ciphertext:encode(envelope.ciphertext)};
+  }finally{plain.fill(0);}
+}
+
+export async function openPathOperation(key:CryptoKey,vaultId:string,revision:RemoteRevision,configDir=".obsidian"):Promise<PathOperation>{
+  if(revision.protocol_version!==1 || !base.test(revision.base_revision) || BigInt(revision.base_revision)>9223372036854775807n)throw new Error("Invalid path operation base");
+  const plain=await open(key,{vaultId,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind},{version:1,nonce:decode(revision.nonce,12),ciphertext:decode(revision.ciphertext,maxPlain+16)});
+  try{
+    const value:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain));validatePathOperation(value,configDir);
+    if((value.type==="delete"?"delete":"put")!==revision.kind)throw new Error("Path operation kind mismatch");
+    return value;
+  }finally{plain.fill(0);}
+}

@@ -1,0 +1,63 @@
+#!/bin/sh
+# Disposable local verification only. This script creates a unique project
+# and removes that project's containers, network and test volume on exit.
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+project="jasync-local-$(openssl rand -hex 6)"
+folder=$(mktemp -d "${TMPDIR:-/tmp}/jasync-compose-XXXXXXXX")
+chmod 755 "$folder"
+password=$(openssl rand -hex 24)
+printf '%s' "$password" > "$folder/pg-password"
+printf 'postgres://jasync:%s@db:5432/jasync?sslmode=disable' "$password" > "$folder/db-url"
+# Synthetic credentials only: the non-root API must read these bind mounts.
+chmod 644 "$folder/pg-password" "$folder/db-url"
+cat > "$folder/override.yaml" <<'EOF'
+services:
+  api:
+    ports: !override
+      - "127.0.0.1::8787"
+EOF
+export JASYNC_PG_PASSWORD_FILE="$folder/pg-password" JASYNC_DB_URL_FILE="$folder/db-url" JASYNC_IMAGE="${project}:test"
+compose() { docker compose -p "$project" -f "$root/compose.yaml" -f "$folder/override.yaml" "$@"; }
+cleanup() {
+  status=$?
+  trap - EXIT
+  if ! compose down --volumes --remove-orphans; then
+    printf 'Could not remove temporary project %s; inspect it manually.\n' "$project" >&2
+    status=1
+  fi
+  if ! rm -f "$folder/pg-password" "$folder/db-url" "$folder/override.yaml" || ! rmdir "$folder"; then
+    printf 'Could not remove temporary directory %s.\n' "$folder" >&2
+    status=1
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+compose up -d --build --wait
+api=$(compose ps -q api)
+db=$(compose ps -q db)
+test -n "$api" && test -n "$db"
+test -z "$(docker port "$db")"
+test "$(docker inspect --format '{{.Config.User}}' "$api")" = '65532:65532'
+docker exec "$db" psql -U jasync -d jasync -v ON_ERROR_STOP=1 -c "INSERT INTO vaults(id) VALUES ('10000000-0000-4000-8000-000000000099')" >/dev/null
+compose restart db
+ready=false
+for attempt in $(seq 1 30); do
+  if docker exec "$db" pg_isready -U jasync -d jasync >/dev/null 2>&1; then ready=true; break; fi
+  sleep 1
+done
+test "$ready" = true
+count=$(docker exec "$db" psql -U jasync -d jasync -At -c "SELECT count(*) FROM vaults WHERE id='10000000-0000-4000-8000-000000000099'")
+test "$count" = 1
+compose restart api
+ready=false
+for attempt in $(seq 1 30); do
+  if docker exec "$api" /jasync-health >/dev/null 2>&1; then ready=true; break; fi
+  sleep 1
+done
+test "$ready" = true
+address=$(compose port api 8787)
+case "$address" in 127.0.0.1:*) ;; *) printf 'Unexpected API bind address.\n' >&2; exit 1;; esac
+printf 'Compose: test data persisted; database private, API on loopback and non-root.\n'

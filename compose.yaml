@@ -1,7 +1,7 @@
 name: jasync
 services:
   db:
-    image: postgres:17.5
+    image: postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
     restart: unless-stopped
     environment:
       POSTGRES_USER: jasync
@@ -37,6 +37,7 @@ services:
       JASYNC_DATABASE_URL_FILE: /run/secrets/database_url
       JASYNC_CONTAINER: "1"
       JASYNC_ALLOWED_ORIGIN: ${JASYNC_ALLOWED_ORIGIN:-}
+      JASYNC_VAULT_QUOTA_BYTES: ${JASYNC_VAULT_QUOTA_BYTES:-2147483648}
     secrets: [database_url]
     depends_on:
       migrate: {condition: service_completed_successfully}

@@ -17,14 +17,23 @@ var (
 	ErrConflict       = errors.New("revision conflict")
 	ErrOperationReuse = errors.New("operation id reused with different payload")
 	ErrInvalid        = errors.New("invalid operation")
+	ErrQuota          = errors.New("encrypted revision quota exceeded")
+	ErrCancelled      = errors.New("operation cancelled")
 )
+
+const DefaultQuotaBytes int64 = 2 * 1024 * 1024 * 1024
 
 // DB is implemented by a pgx connection or connection pool.
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
-type Store struct{ DB DB }
+type Store struct {
+	DB DB
+	// QuotaBytes counts encrypted revision contents, including retained history.
+	// Zero selects DefaultQuotaBytes; it is not a physical disk limit.
+	QuotaBytes int64
+}
 
 type Operation struct {
 	VaultID, DeviceID, ID, FileID string
@@ -58,6 +67,13 @@ func (s Store) Authenticate(ctx context.Context, vaultID string, token []byte) (
 		return "", ErrUnauthorized
 	}
 	return id, err
+}
+
+// DeviceActive is used to recheck a WebSocket ticket after revocation.
+func (s Store) DeviceActive(ctx context.Context, vaultID, deviceID string) (bool, error) {
+	var active bool
+	err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL)`, vaultID, deviceID).Scan(&active)
+	return active, err
 }
 
 // Changes checks revocation while holding the same vault lock used for writes.
@@ -137,8 +153,8 @@ func (s Store) Apply(ctx context.Context, op Operation) (int64, error) {
 		return 0, err
 	}
 	defer tx.Rollback(ctx)
-	var cursor int64
-	if err = tx.QueryRow(ctx, `SELECT cursor FROM vaults WHERE id=$1 FOR UPDATE`, op.VaultID).Scan(&cursor); err != nil {
+	var cursor, storedBytes int64
+	if err = tx.QueryRow(ctx, `SELECT cursor,stored_ciphertext_bytes FROM vaults WHERE id=$1 FOR UPDATE`, op.VaultID).Scan(&cursor, &storedBytes); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, ErrUnauthorized
 		}
@@ -164,6 +180,13 @@ func (s Store) Apply(ctx context.Context, op Operation) (int64, error) {
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return 0, err
 	}
+	var cancelled bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cancelled_operations WHERE vault_id=$1 AND operation_id=$2)`, op.VaultID, op.ID).Scan(&cancelled); err != nil {
+		return 0, err
+	}
+	if cancelled {
+		return 0, ErrCancelled
+	}
 	var current int64
 	err = tx.QueryRow(ctx, `SELECT current_cursor FROM files WHERE vault_id=$1 AND id=$2`, op.VaultID, op.FileID).Scan(&current)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -171,6 +194,31 @@ func (s Store) Apply(ctx context.Context, op Operation) (int64, error) {
 	}
 	if current != op.Base {
 		return 0, ErrConflict
+	}
+	quota := s.QuotaBytes
+	if quota == 0 {
+		quota = DefaultQuotaBytes
+	}
+	if quota < 0 {
+		return 0, ErrInvalid
+	}
+	newBytes := int64(len(op.Ciphertext))
+	if newBytes > quota || storedBytes > quota-newBytes {
+		return 0, ErrQuota
+	}
+	if op.Kind == "delete" {
+		// A tombstone must refer to an existing live revision. Idempotent
+		// retries have already returned above, before this state check.
+		if current == 0 {
+			return 0, ErrInvalid
+		}
+		var previousKind string
+		if err = tx.QueryRow(ctx, `SELECT kind FROM revisions WHERE vault_id=$1 AND cursor=$2 AND file_id=$3`, op.VaultID, current, op.FileID).Scan(&previousKind); err != nil {
+			return 0, err
+		}
+		if previousKind == "delete" {
+			return 0, ErrInvalid
+		}
 	}
 	if cursor == int64(^uint64(0)>>1) {
 		return 0, fmt.Errorf("cursor exhausted")

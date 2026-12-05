@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"jasync/server/internal/store"
+	"jasync/server/migrations"
 )
 
 func TestTypeScriptClientWithPostgres(t *testing.T) {
@@ -27,11 +29,7 @@ func TestTypeScriptClientWithPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
-	schema, err := os.ReadFile("../../migrations/001_initial.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = conn.Exec(ctx, string(schema)); err != nil {
+	if err = migrations.Apply(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
 	vault := "51000000-0000-4000-8000-000000000001"
@@ -51,7 +49,12 @@ func TestTypeScriptClientWithPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer((API{Backend: store.Store{DB: conn}}).Handler())
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	server := httptest.NewServer((API{Backend: store.Store{DB: pool}}).Handler())
 	defer server.Close()
 	cmd := exec.CommandContext(ctx, "node", "../../../plugin/tests/live-client.mjs")
 	cmd.Env = append(os.Environ(), "JASYNC_LIVE_VAULT="+vault, "JASYNC_LIVE_TOKEN="+base64.RawURLEncoding.EncodeToString(token), "JASYNC_LIVE_CODE="+base64.RawURLEncoding.EncodeToString(code), "JASYNC_LIVE_URL="+server.URL)
@@ -60,7 +63,11 @@ func TestTypeScriptClientWithPostgres(t *testing.T) {
 		t.Fatalf("synthetic client failed: %v\n%s", err, output)
 	}
 	var count int
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM revisions WHERE vault_id=$1`, vault).Scan(&count); err != nil || count != 14 {
-		t.Fatalf("expected fourteen revisions including preserved offline conflicts; count=%d err=%v", count, err)
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM revisions WHERE vault_id=$1`, vault).Scan(&count); err != nil || count < 18 {
+		t.Fatalf("expected original revisions plus path operations; count=%d err=%v", count, err)
+	}
+	var deletes int
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM revisions WHERE vault_id=$1 AND kind='delete'`, vault).Scan(&deletes); err != nil || deletes < 1 {
+		t.Fatalf("expected authenticated path deletion: %d %v", deletes, err)
 	}
 }

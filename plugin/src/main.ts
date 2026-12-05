@@ -1,6 +1,7 @@
-import { Modal, Notice, Plugin, Setting } from "obsidian";
+import { Modal, Notice, Plugin, Setting, TFile, TFolder } from "obsidian";
 import { ObsidianJournalStorage } from "./obsidian-storage";
 import { OperationJournal } from "./queue";
+import { DownloadJournal } from "./download";
 import { applyMarkdown, LocalConflict } from "./apply-markdown";
 import { ObsidianMarkdownVault } from "./obsidian-vault";
 import { LinkCoordinator, type DeviceLink } from "./link";
@@ -14,6 +15,15 @@ import { preserveLocalConflict } from "./resolve-conflict";
 import { retryableSyncError } from "./retry";
 import { listNoteHistory,restoreLocalMarkdown } from "./restore-local";
 import { excludedPath } from "./scan";
+import { GuardedBinaryVault } from "./guarded-binary-vault";
+import { copyRemoteAttachmentForReview,prepareQueuedAttachmentForReview } from "./resolve-attachment-conflict";
+import { prepareHistoricalAttachment } from "./restore-attachment";
+import { enqueueExplicitPathChange,recordObservedDelete,recordObservedFolderChange,recordObservedMove } from "./local-path-operation";
+import type { ExplicitPathChange } from "./local-path-operation";
+import { preparePathReview } from "./review-path-operation";
+import { enqueueDeletedRestore,prepareDeletedRestore } from "./restore-deleted";
+import { LiveNotifications } from "./live-notifications";
+import { prepareSnapshotReview } from "./snapshot-review";
 
 const deviceID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function validLink(value:unknown):value is DeviceLink {
@@ -60,11 +70,15 @@ export default class JasyncPlugin extends Plugin {
   private layoutReady=false;
   private alive=true;
   autoSync=false;
+  attachmentsEnabled=false;
   autoPaused=false;
   private autoTimer:number|null=null;
   private statusItem:HTMLElement|null=null;
   private lastSyncAt:Date|null=null;
   private statusMessage="Sin sincronizar";
+  private observedMoves:Array<({type:"move"|"folder-move";from:string;to:string}|{type:"delete"|"folder-delete";path:string})&{deferred?:boolean}>=[];
+  private moveTimer:number|null=null;
+  private notifications:LiveNotifications|null=null;
 
   async onload(): Promise<void> {
     this.statusItem=this.addStatusBarItem();this.renderStatus();
@@ -72,11 +86,11 @@ export default class JasyncPlugin extends Plugin {
     const saved:unknown=await this.loadData();
     if(saved!==null && saved!==undefined) {
       if(!saved || typeof saved!=="object" || Array.isArray(saved) || (saved as Record<string,unknown>).version!==1 || !validLink((saved as Record<string,unknown>).deviceLink)) this.linkCorrupt=true;
-      else {this.deviceLink=(saved as {deviceLink:DeviceLink}).deviceLink;this.autoSync=(saved as {autoSync?:unknown}).autoSync===true;}
+      else {this.deviceLink=(saved as {deviceLink:DeviceLink}).deviceLink;this.autoSync=(saved as {autoSync?:unknown}).autoSync===true;this.attachmentsEnabled=(saved as {attachmentsEnabled?:unknown}).attachmentsEnabled===true;}
     }
     this.linker=new LinkCoordinator(this.app.secretStorage,{
       get:async()=>{if(this.linkCorrupt)throw new Error("Invalid settings");return this.deviceLink;},
-      save:async link=>{await this.saveData({version:1,deviceLink:link,autoSync:this.autoSync});this.deviceLink=link;}
+      save:async link=>{await this.saveData({version:1,deviceLink:link,autoSync:this.autoSync,attachmentsEnabled:this.attachmentsEnabled});this.deviceLink=link;}
     },strictRequester);
     this.addSettingTab(new PairingSettings(this.app,this));
     this.renderStatus();
@@ -85,19 +99,32 @@ export default class JasyncPlugin extends Plugin {
     }});
     this.registerEvent(this.app.vault.on("create",()=>this.scheduleAutoSync()));
     this.registerEvent(this.app.vault.on("modify",()=>this.scheduleAutoSync()));
-    this.registerEvent(this.app.vault.on("delete",()=>this.scheduleAutoSync()));
-    this.registerEvent(this.app.vault.on("rename",()=>this.scheduleAutoSync()));
+    this.registerEvent(this.app.vault.on("delete",file=>{
+      if((file instanceof TFile || file instanceof TFolder) && this.alive && this.layoutReady && this.deviceLink && this.keySession.isUnlocked){
+        if(this.observedMoves.length>=1000){this.autoPaused=true;this.renderStatus();new Notice("Jasync: demasiados cambios de ruta pendientes; revisa la bóveda antes de continuar.",12000);}
+        else{this.observedMoves.push({type:file instanceof TFolder?"folder-delete":"delete",path:file.path});this.scheduleObservedMoves();}
+      }
+      this.scheduleAutoSync();
+    }));
+    this.registerEvent(this.app.vault.on("rename",(file,oldPath)=>{
+      if((file instanceof TFile || file instanceof TFolder) && this.alive && this.layoutReady && this.deviceLink && this.keySession.isUnlocked){
+        if(this.observedMoves.length>=1000){this.autoPaused=true;this.renderStatus();new Notice("Jasync: demasiados movimientos pendientes; revisa la bóveda antes de continuar.",12000);}
+        else{this.observedMoves.push({type:file instanceof TFolder?"folder-move":"move",from:oldPath,to:file.path});this.scheduleObservedMoves();}
+      }
+      this.scheduleAutoSync();
+    }));
     this.registerDomEvent(window,"online",()=>this.scheduleAutoSync());
+    this.registerDomEvent(window,"offline",()=>this.stopNotifications());
     this.registerDomEvent(window,"focus",()=>this.scheduleAutoSync());
-    this.registerDomEvent(document,"visibilitychange",()=>{if(document.visibilityState==="visible")this.scheduleAutoSync();});
+    this.registerDomEvent(document,"visibilitychange",()=>{if(document.visibilityState==="visible")this.scheduleAutoSync();else this.stopNotifications();});
     // Poll the authoritative REST cursor while active; events are hints only.
     this.registerInterval(window.setInterval(()=>this.scheduleAutoSync(),5000));
     this.addCommand({id:"sync-markdown-experimental",name:"Sincronizar Markdown de prueba",callback:()=>{
       const modal=new Modal(this.app);
       modal.titleEl.setText("Sincronización experimental");
-      modal.contentEl.createEl("p",{text:"Esta prueba enviará al servidor las notas Markdown nuevas o modificadas y puede aplicar cambios recibidos. Usa únicamente una bóveda de prueba. Los borrados, movimientos y adjuntos no están implementados."});
+      modal.contentEl.createEl("p",{text:this.attachmentsEnabled?"Se enviarán notas y adjuntos de prueba. Los adjuntos nuevos pueden recibirse; los reemplazos remotos se detienen para revisión. Los cambios de ruta remotos requieren revisión manual.":"Esta prueba enviará notas Markdown nuevas o modificadas y puede aplicar cambios recibidos. Usa solo una bóveda de prueba. Los cambios de ruta remotos requieren revisión manual; los adjuntos requieren activación experimental."});
       new Setting(modal.contentEl).addButton(button=>button.setButtonText("Sincronizar bóveda de prueba").setCta().onClick(()=>{
-        modal.close();void this.syncTestVault().then(()=>new Notice("Jasync: ciclo de Markdown de prueba completado.",10000)).catch((error:unknown)=>new Notice(`Jasync: sincronización detenida; revisa los cambios pendientes. ${error instanceof Error?error.message:"Error desconocido"}`,12000));
+        modal.close();void this.syncTestVault().then(()=>new Notice(this.observedMoves.length?"Jasync: ciclo ejecutado; quedan cambios de ruta pendientes.":"Jasync: ciclo de prueba completado.",10000)).catch((error:unknown)=>new Notice(`Jasync: sincronización detenida; revisa los cambios pendientes. ${error instanceof Error?error.message:"Error desconocido"}`,12000));
       })).addButton(button=>button.setButtonText("Cancelar").onClick(()=>modal.close()));
       modal.open();
     }});
@@ -107,6 +134,92 @@ export default class JasyncPlugin extends Plugin {
       new Setting(modal.contentEl).addButton(button=>button.setButtonText("Conservar y aplicar").setCta().onClick(()=>{
         modal.close();void this.resolveTestConflict().then(path=>new Notice(`Jasync: edición local conservada en ${path}. Vuelve a sincronizar.`,15000)).catch((error:unknown)=>new Notice(`Jasync: no se resolvió el conflicto. ${error instanceof Error?error.message:"Error desconocido"}`,12000));
       })).addButton(button=>button.setButtonText("Cancelar").onClick(()=>modal.close()));modal.open();
+    }});
+    this.addCommand({id:"review-initial-experimental",name:"Revisar colisión de descarga inicial",callback:()=>{
+      if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+      this.syncRunning=true;
+      void prepareSnapshotReview(this.syncOptions()).then(result=>{
+        const modal=new Modal(this.app);modal.titleEl.setText("Revisar descarga inicial");
+        const description=result.deleted?"El servidor registra esta ruta como borrada; la copia contiene la base anterior autenticada.":"La copia contiene la revisión remota autenticada.";
+        modal.contentEl.createEl("p",{text:`${description} Ruta: ${result.path}. Copia: ${result.copy}. El archivo local no se modificó. Conserva el contenido local en otra ruta, deja libre la ruta indicada y vuelve a sincronizar. La copia permanecerá en la bóveda.`});modal.open();
+      }).catch((error:unknown)=>new Notice(`Jasync: no se preparó la revisión. ${error instanceof Error?error.message:"Error desconocido"}`,12000)).finally(()=>{this.syncRunning=false;});
+    }});
+    this.addCommand({id:"review-attachment-experimental",name:"Preparar adjunto remoto para revisión",callback:()=>{
+      if(!this.attachmentsEnabled){new Notice("Jasync: activa primero los adjuntos experimentales.");return;}
+      if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+      this.syncRunning=true;
+      void (async()=>{
+        const options=this.syncOptions(),suffix=options.deviceId.replace(/-/g,"");
+        const incoming=await DownloadJournal.load(options.storage(`in-${suffix}`));
+        const revision=incoming.snapshot().inflight;
+        const outgoing=await OperationJournal.load(options.storage(`out-${suffix}`));
+        if(revision && (await outgoing.pending()).some(op=>op.fileId===revision.file_id))return prepareQueuedAttachmentForReview(options);
+        return copyRemoteAttachmentForReview(options);
+      })().then(result=>{
+        const modal=new Modal(this.app);modal.titleEl.setText("Revisar adjunto remoto");
+        const queued="queuedCopy" in result?` También se conservó la operación pendiente en ${result.queuedCopy}.`:"";
+        modal.contentEl.createEl("p",{text:`Se creó ${result.copy} sin modificar ${result.path}.${queued} Conserva la versión local y compara ambas. Para una actualización remota, puedes reemplazar manualmente ${result.path} con la copia; para una colisión inicial, conserva el archivo local en otra ruta y deja libre ${result.path}. Después vuelve a sincronizar. La copia remota queda en la bóveda.`});modal.open();
+      }).catch((error:unknown)=>new Notice(`Jasync: no se preparó la revisión. ${error instanceof Error?error.message:"Error desconocido"}`,12000)).finally(()=>{this.syncRunning=false;});
+    }});
+    this.addCommand({id:"record-path-change-experimental",name:"Registrar movimiento o borrado de prueba",callback:()=>{
+      const modal=new Modal(this.app);modal.titleEl.setText("Registrar cambio de ruta");
+      modal.contentEl.createEl("p",{text:"Indica un archivo o carpeta que ya moviste o borraste. Los movimientos solo se aceptan si los archivos sincronizados conservan su contenido; el borrado debe ser una decisión expresa. Los demás dispositivos deberán revisar cada archivo. Las carpetas vacías aún no se sincronizan."});
+      let oldPath="",newPath="";
+      new Setting(modal.contentEl).setName("Ruta original").addText(text=>text.onChange(value=>{oldPath=value.trim();}));
+      new Setting(modal.contentEl).setName("Ruta nueva para movimiento").addText(text=>text.onChange(value=>{newPath=value.trim();}));
+      const record=(change:ExplicitPathChange|{type:"folder-move";from:string;to:string}|{type:"folder-delete";path:string})=>{
+        if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+        this.syncRunning=true;modal.close();
+        void enqueueExplicitPathChange(this.syncOptions(),change).then(()=>new Notice("Jasync: cambio cifrado en cola. Ejecuta la sincronización de prueba.",10000))
+          .catch((error:unknown)=>new Notice(`Jasync: no se registró el cambio. ${error instanceof Error?error.message:"Error desconocido"}`,12000)).finally(()=>{this.syncRunning=false;});
+      };
+      new Setting(modal.contentEl).addButton(button=>button.setButtonText("Registrar movimiento").onClick(()=>record({type:"move",from:oldPath,to:newPath})))
+        .addButton(button=>button.setButtonText("Registrar movimiento de carpeta").onClick(()=>record({type:"folder-move",from:oldPath,to:newPath})))
+        .addButton(button=>button.setButtonText("Confirmar borrado").onClick(()=>record({type:"delete",path:oldPath})))
+        .addButton(button=>button.setButtonText("Confirmar borrado de carpeta").onClick(()=>record({type:"folder-delete",path:oldPath})))
+        .addButton(button=>button.setButtonText("Cancelar").onClick(()=>modal.close()));modal.open();
+    }});
+    this.addCommand({id:"review-path-change-experimental",name:"Revisar movimiento o borrado remoto",callback:()=>{
+      if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+      this.syncRunning=true;
+      void preparePathReview(this.syncOptions()).then(result=>{
+        const modal=new Modal(this.app);modal.titleEl.setText("Revisar cambio remoto");
+        const message=result.type==="move"?`El otro dispositivo movió ${result.from} a ${result.path}. Se preparó ${result.copy} con el contenido autenticado. Conserva cualquier cambio local; para aceptar, deja libre la ruta original y coloca el contenido de la copia en la ruta nueva.`:result.type==="restore"?`El otro dispositivo restauró ${result.path}. Se preparó ${result.copy} con el contenido autenticado. Conserva cualquier archivo local y coloca el contenido de la copia en la ruta restaurada para aceptarla.`:`El otro dispositivo borró ${result.path}. Conserva cualquier cambio local en otra ruta; para aceptar, deja libre la ruta original.`;
+        const queued=result.queued?` La operación local (${result.queuedKind}) se conservó en ${result.queuedCopy}; no se aplicó al servidor. Revisa también cualquier cambio posterior en el archivo local.`:"";
+        modal.contentEl.createEl("p",{text:message+queued+" Después vuelve a sincronizar."});modal.open();
+      }).catch((error:unknown)=>new Notice(`Jasync: no se preparó la revisión. ${error instanceof Error?error.message:"Error desconocido"}`,12000)).finally(()=>{this.syncRunning=false;});
+    }});
+    this.addCommand({id:"restore-deleted-experimental",name:"Restaurar archivo borrado de prueba",callback:()=>{
+      const modal=new Modal(this.app);modal.titleEl.setText("Restaurar archivo borrado");
+      modal.contentEl.createEl("p",{text:"Indica la ruta borrada y el cursor de una revisión anterior. Prepara primero una copia, duplica su contenido en la ruta original y confirma la restauración; conserva la copia y no reemplaces archivos existentes."});
+      let path="",cursor="";
+      new Setting(modal.contentEl).setName("Ruta original").addText(text=>text.onChange(value=>{path=value.trim();}));
+      new Setting(modal.contentEl).setName("Cursor histórico").addText(text=>text.onChange(value=>{cursor=value.trim();}));
+      const run=(enqueue:boolean)=>{
+        if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+        this.syncRunning=true;
+        void (enqueue?enqueueDeletedRestore(this.syncOptions(),path,cursor).then(()=>"Restauración en cola; vuelve a sincronizar."):prepareDeletedRestore(this.syncOptions(),path,cursor).then(copy=>`Copia preparada en ${copy}; consérvala y duplica su contenido en la ruta original.`))
+          .then(message=>new Notice(`Jasync: ${message}`,12000)).catch((error:unknown)=>new Notice(`Jasync: no se completó la restauración. ${error instanceof Error?error.message:"Error desconocido"}`,12000)).finally(()=>{this.syncRunning=false;});
+      };
+      new Setting(modal.contentEl).addButton(button=>button.setButtonText("Preparar copia").onClick(()=>run(false)))
+        .addButton(button=>button.setButtonText("Confirmar restauración").onClick(()=>run(true)))
+        .addButton(button=>button.setButtonText("Cerrar").onClick(()=>modal.close()));modal.open();
+    }});
+    this.addCommand({id:"history-attachment-experimental",name:"Preparar versión anterior de un adjunto",callback:()=>{
+      const modal=new Modal(this.app);modal.titleEl.setText("Historial de adjunto");
+      modal.contentEl.createEl("p",{text:"Consulta el historial y prepara una copia autenticada de la revisión elegida. El archivo actual no se modifica; conserva tus cambios y decide manualmente cómo usar la copia."});
+      let path="",cursor="";
+      new Setting(modal.contentEl).setName("Ruta del adjunto").addText(input=>input.onChange(value=>{path=value.trim();}));
+      const result=modal.contentEl.createEl("p");
+      new Setting(modal.contentEl).addButton(button=>button.setButtonText("Consultar historial").onClick(()=>{
+        button.setDisabled(true);void this.testHistory(path).then(ids=>{result.setText(ids.length?`Revisiones, de la más reciente a la más antigua: ${ids.join(", ")}`:"No hay revisiones.");}).catch(()=>result.setText("No se pudo consultar el historial; comprueba la ruta, conexión y clave.")).finally(()=>button.setDisabled(false));
+      }));
+      new Setting(modal.contentEl).setName("Número de revisión").addText(input=>input.onChange(value=>{cursor=value.trim();}));
+      new Setting(modal.contentEl).addButton(button=>button.setButtonText("Preparar copia").onClick(()=>{
+        if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink || !this.attachmentsEnabled){new Notice("Jasync: la bóveda, los adjuntos o la clave no están listos.");return;}
+        this.syncRunning=true;button.setDisabled(true);
+        void prepareHistoricalAttachment(this.syncOptions(),path,cursor).then(copy=>{result.setText(`Copia preparada en ${copy}. El archivo actual no se modificó.`);}).catch((error:unknown)=>{result.setText(`No se preparó la copia. ${error instanceof Error?error.message:"Error desconocido"}`);}).finally(()=>{this.syncRunning=false;button.setDisabled(false);});
+      })).addButton(button=>button.setButtonText("Cerrar").onClick(()=>modal.close()));modal.open();
     }});
     this.addCommand({id:"restore-markdown-experimental",name:"Restaurar revisión Markdown de prueba",callback:()=>{
       const modal=new Modal(this.app);modal.titleEl.setText("Restaurar revisión de prueba");
@@ -127,7 +240,7 @@ export default class JasyncPlugin extends Plugin {
       name: "Comprobar disponibilidad de cifrado experimental",
       callback: () => {
         void checkCrypto().then(
-          () => new Notice("Jasync: Web Crypto disponible para la prueba sintética. La sincronización aún no está implementada."),
+          () => new Notice("Jasync: Web Crypto disponible para la prueba sintética. Esta comprobación no valida toda la sincronización."),
           (error: unknown) => new Notice(`Jasync: prueba fallida: ${error instanceof Error ? error.message : "error desconocido"}`)
         );
       }
@@ -206,7 +319,7 @@ export default class JasyncPlugin extends Plugin {
     this.syncRunning=true;this.statusMessage="Sincronizando";this.renderStatus();
     try{
       await syncMarkdown(this.syncOptions());
-      this.autoPaused=false;this.lastSyncAt=new Date();this.statusMessage="Markdown sincronizado";
+      this.autoPaused=false;this.lastSyncAt=new Date();this.statusMessage=this.observedMoves.length?"Cambios de ruta pendientes":"Ciclo de prueba completado";
     }catch(error){this.statusMessage="Requiere atención";throw error;}
     finally{this.syncRunning=false;this.renderStatus();}
   }
@@ -214,7 +327,10 @@ export default class JasyncPlugin extends Plugin {
   private syncOptions():SyncEngineOptions{
     const link=this.deviceLink;if(!link)throw new Error("Device not linked");
     const vault=new ObsidianMarkdownVault(this.app.vault),directory=`${this.app.vault.configDir}/plugins/jasync`;
-    return {vaultId:link.vaultId,deviceId:link.deviceId,configDir:this.app.vault.configDir,source:vault,vault,storage:prefix=>new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix),transport:this.recoveryTransport(),deviceKey:(id,purpose)=>this.keySession.deviceKey(id,purpose),isActive:()=>this.alive && this.keySession.isUnlocked,approveNew:true};
+    const source={list:()=>vault.listBinary(),readBinary:(path:string)=>vault.readBinary(path)};
+    const binary=this.attachmentsEnabled?{source,vault:new GuardedBinaryVault(source,vault),reviewOnly:true}:undefined;
+    const deferredPaths=this.observedMoves.filter(move=>move.deferred).map(move=>"from" in move?{from:move.from,to:move.to,folder:move.type==="folder-move"}:{from:move.path,folder:move.type==="folder-delete"});
+    return {vaultId:link.vaultId,deviceId:link.deviceId,configDir:this.app.vault.configDir,source:vault,vault,binary,deferredPaths,storage:prefix=>new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix),transport:this.recoveryTransport(),deviceKey:(id,purpose)=>this.keySession.deviceKey(id,purpose),isActive:()=>this.alive && this.keySession.isUnlocked,approveNew:true};
   }
 
   async resolveTestConflict():Promise<string>{
@@ -248,19 +364,61 @@ export default class JasyncPlugin extends Plugin {
     const pending=await (await OperationJournal.load(new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix))).pending();
     const unsupported=this.app.vault.getFiles().filter(file=>!excludedPath(file.path,this.app.vault.configDir) && !file.path.toLowerCase().endsWith(".md")).length;
     const when=this.lastSyncAt?this.lastSyncAt.toLocaleString():"sin confirmación en esta sesión";
-    new Notice(`Jasync: ${pending.length} operación(es) en cola; puede haber cambios aún no explorados. ${unsupported} archivo(s) no Markdown no se sincronizan. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."}`,12000);
+    const attachmentStatus=this.attachmentsEnabled?`${unsupported} adjunto(s) detectado(s); los reemplazos remotos requieren revisión.`:`${unsupported} archivo(s) no Markdown no se sincronizan.`;
+    new Notice(`Jasync: ${pending.length} operación(es) en cola; puede haber cambios aún no explorados. ${attachmentStatus} Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."}`,12000);
   }
 
   async setAutoSync(enabled:boolean):Promise<void>{
     if(!this.deviceLink)throw new Error("Device not linked");
-    await this.saveData({version:1,deviceLink:this.deviceLink,autoSync:enabled});
+    await this.saveData({version:1,deviceLink:this.deviceLink,autoSync:enabled,attachmentsEnabled:this.attachmentsEnabled});
     this.autoSync=enabled;this.autoPaused=false;
+    if(!enabled)this.stopNotifications();
     if(!enabled && this.autoTimer!==null){window.clearTimeout(this.autoTimer);this.autoTimer=null;}
     if(enabled)this.scheduleAutoSync();
   }
 
+  stopNotifications():void{const current=this.notifications;this.notifications=null;current?.stop();}
+
+  private ensureNotifications():void{
+    if(this.notifications || !this.alive || !this.layoutReady || !this.autoSync || this.autoPaused || !this.keySession.isUnlocked || document.visibilityState!=="visible" || navigator.onLine===false)return;
+    let transport:Transport;try{transport=this.recoveryTransport();}catch{return;}
+    const notifier=new LiveNotifications(transport,url=>new WebSocket(url),()=>this.scheduleAutoSync(0),()=>{
+      if(this.notifications!==notifier)return;
+      this.notifications=null;this.autoPaused=true;this.statusMessage="Credencial requiere revisión";this.renderStatus();
+      new Notice("Jasync: la credencial ya no permite recibir notificaciones. Revisa la vinculación.",12000);
+    });
+    this.notifications=notifier;notifier.start();
+  }
+
+  async setAttachmentsEnabled(enabled:boolean):Promise<void>{
+    if(!this.deviceLink || this.syncRunning || this.probeRunning)throw new Error("Sync session unavailable");
+    await this.saveData({version:1,deviceLink:this.deviceLink,autoSync:this.autoSync,attachmentsEnabled:enabled});
+    this.attachmentsEnabled=enabled;this.autoPaused=false;if(enabled)this.scheduleAutoSync();
+  }
+
+  private scheduleObservedMoves(delay=250):void{
+    if(!this.alive || this.moveTimer!==null || !this.observedMoves.length)return;
+    this.moveTimer=window.setTimeout(()=>{
+      this.moveTimer=null;
+      if(!this.alive || !this.observedMoves.length)return;
+      if(this.syncRunning || this.probeRunning){this.scheduleObservedMoves();return;}
+      if(!this.layoutReady || !this.deviceLink || !this.keySession.isUnlocked){this.observedMoves=[];return;}
+      const move=this.observedMoves.shift()!;this.syncRunning=true;
+      let deferred=false;
+      const action=move.type==="move"?recordObservedMove(this.syncOptions(),move.from,move.to):move.type==="delete"?recordObservedDelete(this.syncOptions(),move.path):"from" in move?recordObservedFolderChange(this.syncOptions(),{type:"folder-move",from:move.from,to:move.to}):recordObservedFolderChange(this.syncOptions(),{type:"folder-delete",path:move.path});
+      void action.then(result=>{
+        if(result==="recorded"){this.statusMessage="Cambio de ruta en cola";this.renderStatus();}
+        if(result==="deferred"){move.deferred=true;this.observedMoves.unshift(move);deferred=true;}
+      }).catch(()=>{
+        this.autoPaused=true;this.statusMessage="Cambio de ruta requiere revisión";this.renderStatus();
+        new Notice("Jasync: no se pudo registrar un cambio de ruta de forma segura. Conserva los archivos y revisa las rutas.",12000);
+      }).finally(()=>{this.syncRunning=false;this.scheduleObservedMoves(deferred?5000:250);this.scheduleAutoSync();});
+    },delay);
+  }
+
   scheduleAutoSync(delay=1500):void{
-    if(!this.alive || !this.layoutReady || !this.autoSync || this.autoPaused || !this.keySession.isUnlocked)return;
+    if(!this.alive || !this.layoutReady || !this.autoSync || this.autoPaused || !this.keySession.isUnlocked){this.stopNotifications();return;}
+    if(document.visibilityState==="visible" && navigator.onLine!==false)this.ensureNotifications();else this.stopNotifications();
     // Keep an existing timer, including the longer retry delay after outages.
     if(this.autoTimer!==null)return;
     this.autoTimer=window.setTimeout(()=>{
@@ -269,10 +427,10 @@ export default class JasyncPlugin extends Plugin {
       if(this.syncRunning || this.probeRunning){this.scheduleAutoSync();return;}
       void this.syncTestVault().catch((error:unknown)=>{
         if(retryableSyncError(error)){this.scheduleAutoSync(15000);return;}
-        this.autoPaused=true;this.renderStatus();new Notice("Jasync: sincronización automática pausada. Revisa el conflicto o el error y ejecuta una sincronización manual.",12000);
+        this.autoPaused=true;this.stopNotifications();this.renderStatus();new Notice("Jasync: sincronización automática pausada. Revisa el conflicto o el error y ejecuta una sincronización manual.",12000);
       });
     },delay);
   }
 
-  onunload():void { this.alive=false;if(this.autoTimer!==null)window.clearTimeout(this.autoTimer);this.keySession.lock(); }
+  onunload():void { this.alive=false;this.stopNotifications();if(this.autoTimer!==null)window.clearTimeout(this.autoTimer);if(this.moveTimer!==null)window.clearTimeout(this.moveTimer);this.observedMoves=[];this.keySession.lock(); }
 }

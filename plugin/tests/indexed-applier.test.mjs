@@ -53,3 +53,12 @@ test("new remote file never adopts a preexisting local file",async()=>{
   const s=await setup(),rev=await s.revision("1","0","remote");s.v.files.set("synthetic.md","local");
   await assert.rejects(s.applier().apply(rev));assert.equal(s.v.files.get("synthetic.md"),"local");assert.equal(await s.intent().get(),null);
 });
+test("replaying an interrupted create detects a newly introduced path collision",async()=>{
+  const s=await setup(),rev=await s.revision("1","0","remote");s.indexStorage.fail=true;
+  await assert.rejects(s.applier().apply(rev));
+  s.indexStorage.fail=false;s.v.files.set("SYNTHETIC.md","other local file");
+  await assert.rejects(s.applier().apply(rev),/collision/);
+  assert.equal(s.v.files.get("synthetic.md"),"remote");
+  assert.equal(s.v.files.get("SYNTHETIC.md"),"other local file");
+  assert.equal(await s.index().get(),null);assert.ok(await s.intent().get());
+});

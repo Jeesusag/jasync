@@ -2,13 +2,11 @@ import { open,seal } from "./crypto.ts";
 import { validatePath } from "./paths.ts";
 import type { PendingOperation } from "./queue";
 import type { RemoteRevision } from "./transport";
+import { decodeBase64,encodeBase64 as encode } from "./base64.ts";
 
 function decode(value:string):Uint8Array<ArrayBuffer> {
-  let raw:string;try { raw=atob(value); } catch { throw new Error("Invalid encrypted revision"); }
-  if(btoa(raw)!==value)throw new Error("Invalid encrypted revision");
-  return Uint8Array.from(raw,c=>c.charCodeAt(0));
+  try{return decodeBase64(value,25*1024*1024+16);}catch{throw new Error("Invalid encrypted revision");}
 }
-function encode(bytes:Uint8Array):string { let text="";for(const byte of bytes)text+=String.fromCharCode(byte);return btoa(text); }
 
 /** Create an encrypted new operation; caller must durably enqueue it before sending. */
 export async function prepareMarkdownRestore(historicalKey:CryptoKey,writeKey:CryptoKey,vaultId:string,old:RemoteRevision,currentBase:string,configDir=".obsidian"):Promise<PendingOperation> {

@@ -1,0 +1,170 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
+import { syncMarkdown } from "../src/sync-engine.ts";
+import { enqueueExplicitPathChange } from "../src/local-path-operation.ts";
+import { DownloadJournal } from "../src/download.ts";
+import { OperationJournal } from "../src/queue.ts";
+import { TransportError } from "../src/transport.ts";
+import { prepareSnapshotReview } from "../src/snapshot-review.ts";
+
+const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000002"];
+class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
+class Vault{
+  files=new Map();allPaths(){return [...this.files.keys()];}
+  async list(){return this.allPaths().filter(path=>path.endsWith(".md"));}
+  async readText(path){const v=this.files.get(path);if(typeof v!=="string")throw new Error("missing");return v;}
+  async createText(path,value){if(this.files.has(path))throw new Error("exists");this.files.set(path,value);}
+  async processText(path,fn){this.files.set(path,fn(await this.readText(path)));}
+  async readBinary(path){const v=this.files.get(path);if(!(v instanceof Uint8Array))throw new Error("missing");return v.slice();}
+  async createBinary(path,value){if(this.files.has(path))throw new Error("exists");this.files.set(path,value.slice());}
+  async processBinary(path,fn){this.files.set(path,fn(await this.readBinary(path)).slice());}
+}
+async function setup(){
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),revisions=[];
+  const clients=devices.map(deviceId=>{
+    const vault=new Vault(),stores=new Map();
+    const transport={offline:false,snapshotHook:null,
+      changes:async after=>{if(transport.offline)throw new TransportError(503);return revisions.filter(r=>BigInt(r.cursor)>BigInt(after)).slice(0,1);},
+      revision:async cursor=>{const r=revisions.find(r=>r.cursor===cursor);if(!r)throw new Error("missing revision");return r;},
+      history:async (id,before="0")=>revisions.filter(r=>r.file_id===id && (before==="0" || BigInt(r.cursor)<BigInt(before))).slice(-1),
+      snapshot:async (cut,after)=>{
+        if(transport.offline)throw new TransportError(503);
+        if(transport.snapshotHook && cut!==undefined){const hook=transport.snapshotHook;transport.snapshotHook=null;await hook();}
+        cut??=String(revisions.length);const latest=new Map();
+        for(const r of revisions)if(BigInt(r.cursor)<=BigInt(cut))latest.set(r.file_id,r);
+        const item=[...latest.values()].sort((a,b)=>a.file_id.localeCompare(b.file_id)).find(r=>!after || r.file_id>after);
+        return {cut,items:item?[item]:[],nextAfter:item?.file_id??""};
+      },
+      submit:async op=>{
+        if(transport.offline)throw new TransportError(503);
+        const prior=revisions.find(r=>r.operation_id===op.operationId);if(prior)return prior.cursor;
+        const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new TransportError(409);
+        const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});return cursor;
+      }};
+    const binarySource={list:async()=>vault.allPaths(),readBinary:path=>vault.readBinary(path)};
+    const options={vaultId,deviceId,configDir:".obsidian",vault,source:vault,binary:{source:binarySource,vault},storage:prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);},transport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose),isActive:()=>true,approveNew:true};
+    return {vault,options,transport,stores};
+  });
+  return {clients,revisions};
+}
+
+test("snapshot reconstructs latest files, moves and tombstones, resumes failures and catches concurrent changes",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients;
+  a.vault.files.set("old.md","old");a.vault.files.set("deleted.md","preserve base");a.vault.files.set("binary.bin",Uint8Array.of(0,128,255));
+  await syncMarkdown(a.options);
+  a.vault.files.set("new.md","old");a.vault.files.delete("old.md");
+  await enqueueExplicitPathChange(a.options,{type:"move",from:"old.md",to:"new.md"});
+  a.vault.files.delete("deleted.md");await enqueueExplicitPathChange(a.options,{type:"delete",path:"deleted.md"});await syncMarkdown(a.options);
+  const cut=String(revisions.length),first=[...new Set(revisions.map(r=>r.file_id))].sort()[0],suffix=devices[1].replaceAll("-","");
+  const indexStore=b.options.storage(`idx-${suffix}-${first.replaceAll("-","")}`);indexStore.fail=true;
+  await assert.rejects(syncMarkdown(b.options),/disk full/);
+  assert.equal((await DownloadJournal.load(b.options.storage(`in-${suffix}`))).snapshot().cursor,"0");
+  indexStore.fail=false;
+  b.transport.snapshotHook=async()=>{a.vault.files.set("new.md","changed after cut");await syncMarkdown(a.options);};
+  await syncMarkdown(b.options);
+  assert.equal(b.vault.files.get("new.md"),"changed after cut");
+  assert.deepEqual(b.vault.files.get("binary.bin"),Uint8Array.of(0,128,255));
+  assert.equal(b.vault.files.has("old.md"),false);assert.equal(b.vault.files.has("deleted.md"),false);
+  const journal=await DownloadJournal.load(b.options.storage(`in-${suffix}`));
+  assert.ok(BigInt(journal.snapshot().cursor)>BigInt(cut));assert.equal(journal.snapshot().cursor,String(revisions.length));
+  assert.equal((await (await OperationJournal.load(b.options.storage(`out-${suffix}`))).pending()).length,0);
+  await syncMarkdown(b.options);
+});
+
+test("snapshot does not replace a pre-existing local file and resumes after explicit review",async()=>{
+  const {clients}=await setup(),[a,b]=clients;
+  a.vault.files.set("same.md","remote");await syncMarkdown(a.options);
+  b.vault.files.set("same.md","local");
+  await assert.rejects(syncMarkdown(b.options),/ya existe/);
+  assert.equal(b.vault.files.get("same.md"),"local");
+  const review=await prepareSnapshotReview(b.options);assert.equal(review.path,"same.md");assert.equal(review.deleted,false);assert.equal(b.vault.files.get(review.copy),"remote");
+  assert.deepEqual(await prepareSnapshotReview(b.options),review);
+  b.vault.files.set(review.copy,"changed copy");await assert.rejects(prepareSnapshotReview(b.options),/verification failed/);
+  b.vault.files.set(review.copy,"remote");
+  b.vault.files.set("preserved.md","local");b.vault.files.delete("same.md");
+  await syncMarkdown(b.options);assert.equal(b.vault.files.get("same.md"),"remote");assert.equal(b.vault.files.get("preserved.md"),"local");
+});
+
+test("initial snapshot review exports the authenticated deleted binary base",async()=>{
+  const {clients}=await setup(),[a,b]=clients;
+  a.vault.files.set("image.bin",Uint8Array.of(7,0,255));await syncMarkdown(a.options);
+  a.vault.files.delete("image.bin");await enqueueExplicitPathChange(a.options,{type:"delete",path:"image.bin"});await syncMarkdown(a.options);
+  b.vault.files.set("image.bin",Uint8Array.of(9));await assert.rejects(syncMarkdown(b.options),/ya existe/);
+  const review=await prepareSnapshotReview(b.options);assert.equal(review.deleted,true);assert.equal(review.path,"image.bin");
+  assert.deepEqual(b.vault.files.get(review.copy),Uint8Array.of(7,0,255));assert.deepEqual(b.vault.files.get("image.bin"),Uint8Array.of(9));
+  b.vault.files.set("preserved.bin",b.vault.files.get("image.bin"));b.vault.files.delete("image.bin");
+  await syncMarkdown(b.options);assert.deepEqual(b.vault.files.get("preserved.bin"),Uint8Array.of(9));assert.equal(b.vault.files.has("image.bin"),false);
+});
+
+test("snapshot recovers after the index commits but the catalog write fails",async()=>{
+  const {clients}=await setup(),[a,b]=clients;a.vault.files.set("file.md","server version");await syncMarkdown(a.options);
+  const suffix=devices[1].replaceAll("-",""),catalog=b.options.storage(`cat-${suffix}`);catalog.fail=true;
+  await assert.rejects(syncMarkdown(b.options),/disk full/);assert.equal(b.vault.files.get("file.md"),"server version");
+  b.vault.files.set("file.md","local after failure");catalog.fail=false;
+  await syncMarkdown(b.options);await syncMarkdown(a.options);
+  assert.equal(a.vault.files.get("file.md"),"local after failure");
+});
+
+test("offline first use queues local work instead of claiming a snapshot",async()=>{
+  const {clients}=await setup(),a=clients[0];a.transport.offline=true;a.vault.files.set("offline.md","local");
+  await assert.rejects(syncMarkdown(a.options),TransportError);
+  const suffix=devices[0].replaceAll("-","");assert.equal((await (await OperationJournal.load(a.options.storage(`out-${suffix}`))).pending()).length,1);
+  assert.equal(await a.options.storage(`snap-${suffix}`).read(),null);
+  a.transport.offline=false;await syncMarkdown(a.options);
+});
+
+test("first-use offline creation is not uploaded over a colliding server path",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients;
+  a.vault.files.set("same.md","remote");await syncMarkdown(a.options);
+  b.transport.offline=true;b.vault.files.set("same.md","local offline");await assert.rejects(syncMarkdown(b.options),TransportError);
+  const suffix=devices[1].replaceAll("-","");const pending=await (await OperationJournal.load(b.options.storage(`out-${suffix}`))).pending();assert.equal(pending.length,1);
+  const before=revisions.length;b.transport.offline=false;
+  await assert.rejects(syncMarkdown(b.options),/ya existe en el servidor/);
+  assert.equal(revisions.length,before);assert.equal(b.vault.files.get("same.md"),"local offline");
+  assert.deepEqual(await (await OperationJournal.load(b.options.storage(`out-${suffix}`))).pending(),pending);
+});
+
+test("outage during snapshot keeps the original retryable error and resumes without overwriting local edits",async()=>{
+  const {clients}=await setup(),[a,b]=clients;
+  a.vault.files.set("a.md","remote a");a.vault.files.set("b.md","remote b");await syncMarkdown(a.options);
+  const source=b.transport.snapshot;let calls=0;
+  b.transport.snapshot=async(...args)=>{if(++calls===2)throw new TransportError(503);return source(...args);};
+  await assert.rejects(syncMarkdown(b.options),TransportError);
+  const present=b.vault.allPaths();assert.equal(present.length,1);b.vault.files.set(present[0],"local during outage");
+  const suffix=devices[1].replaceAll("-","");
+  assert.equal((await (await OperationJournal.load(b.options.storage(`out-${suffix}`))).pending()).length,0);
+  b.transport.snapshot=source;await syncMarkdown(b.options);await syncMarkdown(a.options);
+  assert.equal(a.vault.files.get(present[0]),"local during outage");
+});
+
+test("a corrupted snapshot revision leaves the cursor and local files untouched",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients;
+  a.vault.files.set("remote.md","authenticated");await syncMarkdown(a.options);
+  const original=revisions[0];revisions[0]={...original,ciphertext:original.ciphertext.slice(0,-4)+"AAAA"};
+  await assert.rejects(syncMarkdown(b.options));assert.equal(b.vault.allPaths().length,0);
+  const suffix=devices[1].replaceAll("-","");assert.equal((await DownloadJournal.load(b.options.storage(`in-${suffix}`))).snapshot().cursor,"0");
+  // The staged bytes stay fixed after authentication fails; replacing server
+  // data alone cannot silently substitute a different revision on retry.
+  revisions[0]=original;await assert.rejects(syncMarkdown(b.options));assert.equal(b.vault.allPaths().length,0);
+});
+
+test("snapshot refuses a deletion whose historical base cannot be authenticated",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients;
+  a.vault.files.set("deleted.md","historic base");await syncMarkdown(a.options);
+  a.vault.files.delete("deleted.md");await enqueueExplicitPathChange(a.options,{type:"delete",path:"deleted.md"});await syncMarkdown(a.options);
+  const original=revisions[0];revisions[0]={...original,ciphertext:original.ciphertext.slice(0,-4)+"AAAA"};
+  await assert.rejects(syncMarkdown(b.options));assert.equal(b.vault.files.has("deleted.md"),false);
+  const suffix=devices[1].replaceAll("-","");assert.equal((await DownloadJournal.load(b.options.storage(`in-${suffix}`))).snapshot().cursor,"0");
+  revisions[0]=original;await syncMarkdown(b.options);
+  assert.equal((await DownloadJournal.load(b.options.storage(`in-${suffix}`))).snapshot().cursor,"2");
+});
+
+test("disabled attachments halt the initial snapshot until explicitly enabled",async()=>{
+  const {clients}=await setup(),[a,b]=clients;
+  a.vault.files.set("image.bin",Uint8Array.of(0,255));await syncMarkdown(a.options);
+  await assert.rejects(syncMarkdown({...b.options,binary:undefined}),/Attachment synchronization is disabled/);
+  const suffix=devices[1].replaceAll("-","");assert.equal((await DownloadJournal.load(b.options.storage(`in-${suffix}`))).snapshot().cursor,"0");
+  assert.equal(b.vault.files.has("image.bin"),false);await syncMarkdown(b.options);
+  assert.deepEqual(b.vault.files.get("image.bin"),Uint8Array.of(0,255));
+});

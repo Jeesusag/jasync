@@ -1,22 +1,24 @@
 import type { PendingOperation } from "./queue";
 import type { RecoveryEnvelope } from "./recovery";
+import { isCanonicalBase64 } from "./base64.ts";
 
 type Request = {url: string; method: "GET" | "POST" | "PUT"; headers: Record<string,string>; body?: string; throw: false};
 type Response = {status: number; text: string};
 export type Requester = (request: Request) => Promise<Response>;
 export type RemoteRevision = {cursor: string; file_id: string; operation_id: string; device_id: string; base_revision: string; kind: "put" | "delete"; protocol_version: 1; nonce: string; ciphertext: string};
+export type SnapshotPage={cut:string;items:RemoteRevision[];nextAfter:string};
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const cursor = /^(0|[1-9][0-9]{0,18})$/;
 const validCursor = (value: unknown): value is string => typeof value === "string" && cursor.test(value) && BigInt(value) <= 9223372036854775807n;
-function validRevision(item: unknown):item is RemoteRevision {
+export function validRemoteRevision(item: unknown):item is RemoteRevision {
   if(!item || typeof item!=="object" || Array.isArray(item))return false;
   const r=item as Record<string,unknown>;
   return validCursor(r.cursor) && r.cursor!=="0" && validCursor(r.base_revision) && BigInt(r.base_revision)<BigInt(r.cursor) &&
     [r.file_id,r.operation_id,r.device_id].every(x=>typeof x==="string" && uuid.test(x)) &&
     (r.kind==="put" || r.kind==="delete") && r.protocol_version===1 &&
     typeof r.nonce==="string" && /^[A-Za-z0-9+/]{16}$/.test(r.nonce) &&
-    typeof r.ciphertext==="string" && r.ciphertext.length>=24 && r.ciphertext.length<=35_000_100 && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(r.ciphertext);
+    typeof r.ciphertext==="string" && r.ciphertext.length>=24 && r.ciphertext.length<=35_000_100 && isCanonicalBase64(r.ciphertext);
 }
 
 function serverRoot(base: string, allowLoopbackHttp: boolean): string {
@@ -44,6 +46,10 @@ export class TransportError extends Error {
   constructor(status: number) { super(`Jasync server returned HTTP ${status}`); this.status = status; }
 }
 
+export class QuotaError extends TransportError {
+  constructor(){super(429);this.name="QuotaError";this.message="La cuota de revisiones cifradas está llena; el operador debe revisarla.";}
+}
+
 /** Credentials remain in memory; only loopback can opt in to insecure HTTP. */
 export class Transport {
   private readonly root: string;
@@ -58,6 +64,7 @@ export class Transport {
     const headers: Record<string,string> = {Authorization: `Bearer ${this.token}`, Accept: "application/json"};
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const result = await this.request({url: `${this.root}/v1/vaults/${this.vault}/${endpoint}`,method,headers,body,throw:false});
+    if (result.status === 429 && result.text.trim() === "quota exceeded") throw new QuotaError();
     if (result.status < 200 || result.status >= 300) throw new TransportError(result.status);
     if(noContent) { if(result.status!==204) throw new Error("Invalid server response"); return null; }
     try { return JSON.parse(result.text); } catch { throw new Error("Invalid server response"); }
@@ -67,6 +74,16 @@ export class Transport {
     const result = await this.call("POST","operations",body);
     if (!result || typeof result !== "object" || !validCursor((result as {cursor?: unknown}).cursor) || (result as {cursor:string}).cursor === "0") throw new Error("Invalid server response");
     return (result as {cursor:string}).cursor;
+  }
+  async eventTicket():Promise<string>{
+    const result=await this.call("POST","ws-ticket");
+    if(!result || typeof result!=="object" || Array.isArray(result) || Object.keys(result).join(",")!=="ticket" || typeof (result as {ticket?:unknown}).ticket!=="string" || !/^[A-Za-z0-9_-]{43}$/.test((result as {ticket:string}).ticket))throw new Error("Invalid server response");
+    return (result as {ticket:string}).ticket;
+  }
+  eventURL():string{
+    const url=new URL(`${this.root}/v1/vaults/${this.vault}/events`);
+    url.protocol=url.protocol==="https:"?"wss:":"ws:";
+    return url.toString();
   }
   async storeRecovery(envelope:RecoveryEnvelope):Promise<void> {
     if(envelope.vaultId!==this.vault)throw new Error("Vault does not match");
@@ -84,21 +101,34 @@ export class Transport {
     const result = await this.call("GET",`changes?after=${after}`);
     if (!Array.isArray(result) || result.length > 1) throw new Error("Invalid server response");
     for (const item of result) {
-      if (!validRevision(item) || BigInt(item.cursor) <= BigInt(after)) throw new Error("Invalid server response");
+      if (!validRemoteRevision(item) || BigInt(item.cursor) <= BigInt(after)) throw new Error("Invalid server response");
     }
     return result as RemoteRevision[];
+  }
+  async snapshot(cut?:string,after?:string):Promise<SnapshotPage>{
+    if((cut!==undefined && !validCursor(cut)) || (after!==undefined && (!uuid.test(after) || cut===undefined)))throw new Error("Invalid snapshot request");
+    const query=new URLSearchParams();if(cut!==undefined)query.set("cut",cut);if(after!==undefined)query.set("after",after);
+    const encoded=query.toString(),result=await this.call("GET",`snapshot${encoded?`?${encoded}`:""}`);
+    if(!result || typeof result!=="object" || Array.isArray(result))throw new Error("Invalid server response");
+    const page=result as Record<string,unknown>;
+    if(Object.keys(page).sort().join(",")!=="cut,items,next_after" || !validCursor(page.cut) || (cut!==undefined && page.cut!==cut) || !Array.isArray(page.items) || page.items.length>1 || typeof page.next_after!=="string")throw new Error("Invalid server response");
+    for(const item of page.items){
+      if(!validRemoteRevision(item) || BigInt(item.cursor)>BigInt(page.cut) || (after!==undefined && item.file_id<=after) || page.next_after!==item.file_id)throw new Error("Invalid server response");
+    }
+    if(page.items.length===0 && page.next_after!=="")throw new Error("Invalid server response");
+    return {cut:page.cut,items:page.items as RemoteRevision[],nextAfter:page.next_after};
   }
   async revision(id:string):Promise<RemoteRevision> {
     if(!validCursor(id) || id==="0")throw new Error("Invalid revision");
     const result=await this.call("GET",`revisions/${id}`);
-    if(!validRevision(result) || result.cursor!==id)throw new Error("Invalid server response");
+    if(!validRemoteRevision(result) || result.cursor!==id)throw new Error("Invalid server response");
     return result;
   }
   async history(fileId:string,before="0"):Promise<RemoteRevision[]> {
     if(!uuid.test(fileId) || !validCursor(before))throw new Error("Invalid history request");
     const result=await this.call("GET",`files/${fileId}/revisions?before=${before}`);
     if(!Array.isArray(result) || result.length>1)throw new Error("Invalid server response");
-    for(const item of result)if(!validRevision(item) || item.file_id!==fileId || (before!=="0" && BigInt(item.cursor)>=BigInt(before)))throw new Error("Invalid server response");
+    for(const item of result)if(!validRemoteRevision(item) || item.file_id!==fileId || (before!=="0" && BigInt(item.cursor)>=BigInt(before)))throw new Error("Invalid server response");
     return result as RemoteRevision[];
   }
 }

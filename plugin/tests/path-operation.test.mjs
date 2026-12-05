@@ -1,0 +1,25 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { sealPathOperation,openPathOperation } from "../src/path-operation.ts";
+
+const vault="10000000-0000-4000-8000-000000000001",file="40000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
+const revision=op=>({cursor:"2",file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
+test("move and delete payloads authenticate file identity and base revision",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  for(const payload of [{version:3,type:"move",from:"a.md",path:"b.md",format:"markdown",content:"synthetic"},{version:3,type:"delete",path:"a.md"}]){
+    const op=await sealPathOperation(key,vault,file,"1",payload);
+    assert.ok(!op.ciphertext.includes(payload.path));
+    assert.deepEqual(await openPathOperation(key,vault,revision(op)),payload);
+    await assert.rejects(openPathOperation(key,vault,{...revision(op),base_revision:"2"}));
+    await assert.rejects(openPathOperation(key,vault,{...revision(op),kind:op.kind==="put"?"delete":"put"}));
+  }
+});
+test("path operations reject traversal, excluded paths, ambiguous type changes and missing bases",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const create=payload=>sealPathOperation(key,vault,file,"1",payload);
+  await assert.rejects(create({version:3,type:"delete",path:"../a.md"}));
+  await assert.rejects(create({version:3,type:"delete",path:".obsidian/a.md"}));
+  await assert.rejects(create({version:3,type:"move",from:"a.md",path:"b.pdf",format:"markdown",content:"x"}));
+  await assert.rejects(create({version:3,type:"move",from:"a.pdf",path:"b.pdf",format:"attachment",content:"AB=="}));
+  await assert.rejects(sealPathOperation(key,vault,file,"0",{version:3,type:"delete",path:"a.md"}));
+});

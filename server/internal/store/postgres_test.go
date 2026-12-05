@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"jasync/server/migrations"
 )
 
 func TestPostgresConcurrentWrites(t *testing.T) {
@@ -22,12 +23,8 @@ func TestPostgresConcurrentWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
-	schema, err := os.ReadFile("../../migrations/001_initial.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
 	// The caller must provide an isolated empty database; this test never drops data.
-	if _, err = conn.Exec(ctx, string(schema)); err != nil {
+	if err = migrations.Apply(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
 	vault := "10000000-0000-4000-8000-000000000001"
@@ -150,6 +147,83 @@ func TestPostgresConcurrentWrites(t *testing.T) {
 	changes, err = store.Changes(ctx, vault, device, 1, 1)
 	if err != nil || len(changes) != 1 || changes[0].Cursor != 2 {
 		t.Fatalf("second page: %+v %v", changes, err)
+	}
+	deleteOp := Operation{VaultID: vault, DeviceID: device, ID: "50000000-0000-4000-8000-000000000001", FileID: "60000000-0000-4000-8000-000000000001", Kind: "delete", ProtocolVersion: 1, Nonce: make([]byte, 12), Ciphertext: make([]byte, 16)}
+	if _, err := store.Apply(ctx, deleteOp); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("delete of absent file: %v", err)
+	}
+	created := deleteOp
+	created.Kind = "put"
+	created.ID = "50000000-0000-4000-8000-000000000002"
+	createdAt, err := store.Apply(ctx, created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleteOp.Base = createdAt
+	deletedAt, err := store.Apply(ctx, deleteOp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retry, err := store.Apply(ctx, deleteOp); err != nil || retry != deletedAt {
+		t.Fatalf("delete retry: %d %v", retry, err)
+	}
+	again := deleteOp
+	again.ID = "50000000-0000-4000-8000-000000000003"
+	again.Base = deletedAt
+	if _, err := store.Apply(ctx, again); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("duplicate deletion: %v", err)
+	}
+	restore := again
+	restore.ID = "50000000-0000-4000-8000-000000000004"
+	restore.Kind = "put"
+	if _, err := store.Apply(ctx, restore); err != nil {
+		t.Fatalf("restoration after tombstone: %v", err)
+	}
+	var used int64
+	if err := conn.QueryRow(ctx, `SELECT stored_ciphertext_bytes FROM vaults WHERE id=$1`, vault).Scan(&used); err != nil {
+		t.Fatal(err)
+	}
+	limited := Store{DB: conn, QuotaBytes: used + 16}
+	quotaOp := Operation{VaultID: vault, DeviceID: device, ID: "70000000-0000-4000-8000-000000000001", FileID: "80000000-0000-4000-8000-000000000001", Kind: "put", ProtocolVersion: 1, Nonce: make([]byte, 12), Ciphertext: make([]byte, 16)}
+	quotaCursor, err := limited.Apply(ctx, quotaOp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retry, err := limited.Apply(ctx, quotaOp); err != nil || retry != quotaCursor {
+		t.Fatalf("quota idempotent retry: %d %v", retry, err)
+	}
+	quotaOp.ID = "70000000-0000-4000-8000-000000000002"
+	quotaOp.FileID = "80000000-0000-4000-8000-000000000002"
+	if _, err := limited.Apply(ctx, quotaOp); !errors.Is(err, ErrQuota) {
+		t.Fatalf("quota not enforced: %v", err)
+	}
+	var after int64
+	if err := conn.QueryRow(ctx, `SELECT stored_ciphertext_bytes FROM vaults WHERE id=$1`, vault).Scan(&after); err != nil || after != used+16 {
+		t.Fatalf("quota accounting after rejection: %d %v", after, err)
+	}
+	quotaResults := make(chan error, 2)
+	for i := range connections {
+		go func(i int) {
+			op := quotaOp
+			op.ID = []string{"70000000-0000-4000-8000-000000000003", "70000000-0000-4000-8000-000000000004"}[i]
+			op.FileID = []string{"80000000-0000-4000-8000-000000000003", "80000000-0000-4000-8000-000000000004"}[i]
+			_, err := (Store{DB: connections[i], QuotaBytes: after + 16}).Apply(ctx, op)
+			quotaResults <- err
+		}(i)
+	}
+	accepted, rejected := 0, 0
+	for i := 0; i < 2; i++ {
+		err := <-quotaResults
+		if err == nil {
+			accepted++
+		} else if errors.Is(err, ErrQuota) {
+			rejected++
+		} else {
+			t.Fatal(err)
+		}
+	}
+	if accepted != 1 || rejected != 1 {
+		t.Fatalf("quota concurrent results: %d accepted, %d rejected", accepted, rejected)
 	}
 	if err := store.Revoke(ctx, vault, device); err != nil {
 		t.Fatal(err)

@@ -21,6 +21,12 @@ async function setup(){
   const add=approve=>enqueueLocalMarkdown(source,catalog,indexFor,journal,content,vault,"private.md",approve);
   return {content,indexFor,indexes,catalog,catalogKey,catalogStorage,queueStorage,journal,source,add,committer:new OutgoingIndexer(vault,device,content,indexFor,catalog)};
 }
+test("outgoing note rejects a decomposed Unicode collision",async()=>{
+  const s=await setup();
+  s.source.list=async()=>["caf\u00e9.md","cafe\u0301.md"];
+  await assert.rejects(enqueueLocalMarkdown(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,"caf\u00e9.md",true),/collision/);
+  assert.deepEqual(await s.journal.pending(),[]);
+});
 test("new notes require approval and encrypted pending work survives a lost acknowledgement",async()=>{
   const s=await setup();await assert.rejects(s.add(false),/confirmation/);const op=await s.add(true);
   assert.ok(!s.queueStorage.data.includes("private"));assert.ok(!s.catalogStorage.data.includes("private"));

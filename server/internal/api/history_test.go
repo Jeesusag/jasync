@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"jasync/server/internal/store"
+	"jasync/server/migrations"
 )
 
 func TestHistoryAndRestorePostgres(t *testing.T) {
@@ -30,6 +31,9 @@ func TestHistoryAndRestorePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
+	if err = migrations.Apply(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
 	v := "61000000-0000-4000-8000-000000000001"
 	d := "62000000-0000-4000-8000-000000000001"
 	f := "63000000-0000-4000-8000-000000000001"

@@ -1,7 +1,8 @@
 import { decryptMarkdownRevision } from "./apply-revision.ts";
-import { applyMarkdown,LocalConflict } from "./apply-markdown.ts";
+import { applyMarkdown,assertSafeMarkdownPath,LocalConflict } from "./apply-markdown.ts";
 import { collisionKey,validatePath } from "./paths.ts";
 import { validateIndexEntry } from "./encrypted-index.ts";
+import { excludedPath } from "./scan.ts";
 import type { MarkdownVault } from "./apply-markdown.ts";
 import type { EncryptedIndex } from "./encrypted-index.ts";
 import type { ApplyIntent,EncryptedApplyIntent } from "./apply-intent.ts";
@@ -22,7 +23,7 @@ export class IndexedMarkdownApplier {
   }
   private async applyOne(revision:RemoteRevision):Promise<void>{
     const payload=await decryptMarkdownRevision(await this.keyFor(revision.device_id),this.vaultId,revision);
-    validatePath(payload.path,this.configDir);if(!payload.path.toLowerCase().endsWith(".md"))throw new Error("Only Markdown is supported");
+    validatePath(payload.path,this.configDir);if(excludedPath(payload.path,this.configDir) || !payload.path.toLowerCase().endsWith(".md"))throw new Error("Path is excluded or unsupported");
     validateIndexEntry({fileId:revision.file_id,revision:revision.cursor,path:payload.path,content:payload.content},revision.file_id,this.configDir);
     if(this.catalog)await this.catalog.checkRemote(revision.file_id,payload.path);
     const index=await this.indexFor(revision.file_id),intents=await this.intentFor(revision.file_id);
@@ -40,6 +41,7 @@ export class IndexedMarkdownApplier {
     }
     const base=revision.base_revision==="0"?null:entry;
     if((revision.base_revision==="0" && entry!==null) || (revision.base_revision!=="0" && (!entry || entry.revision!==revision.base_revision)))throw new LocalConflict("Authenticated base unavailable");
+    if(base?.deleted)throw new LocalConflict("Deleted file requires explicit restoration");
     if(base && base.path!==payload.path)throw new LocalConflict("Remote move requires conflict handling");
     let intent=pending;
     if(!intent){
@@ -55,6 +57,7 @@ export class IndexedMarkdownApplier {
     } else if(intent.expected!==(base?.content??null))throw new LocalConflict("Apply base differs");
     if(intent.expected===null && this.vault.allPaths().includes(intent.path)){
       // Recovery after a possibly completed create; any other bytes remain untouched.
+      assertSafeMarkdownPath(this.vault,intent.path,this.configDir);
       const target=collisionKey(intent.path,this.configDir);
       for(const path of this.vault.allPaths()){if(path===intent.path)continue;let key:string;try{key=collisionKey(path,this.configDir);}catch{continue;}if(key===target)throw new LocalConflict("Path collision");}
       await this.vault.processText(intent.path,current=>{if(current!==intent!.desired)throw new LocalConflict("Created file changed locally");return current;});

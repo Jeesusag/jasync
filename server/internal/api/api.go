@@ -22,7 +22,14 @@ type Backend interface {
 	Changes(context.Context, string, string, int64, int) ([]store.Revision, error)
 }
 
-type API struct{ Backend Backend }
+type API struct {
+	Backend       Backend
+	Context       context.Context
+	AllowedOrigin string
+	events        *eventHub
+	authFailures  *pairingLimiter
+	authGate      chan struct{}
+}
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -30,15 +37,84 @@ const maxRequest = 36 * 1024 * 1024
 
 func (a API) Handler() http.Handler {
 	mux := http.NewServeMux()
+	bulk := newConcurrencyLimiter(4)
+	a.events = newEventHub(a.Context, a.AllowedOrigin)
+	a.authFailures = newPairingLimiter()
+	a.authFailures.limit = 60
+	a.authGate = make(chan struct{}, 16)
+	tickets := newPairingLimiter()
+	tickets.limit = 30
+	streams := newPairingLimiter()
+	streams.limit = 60
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("POST /v1/pair/redeem", newPairingLimiter().wrap(a.redeem))
-	mux.HandleFunc("POST /v1/vaults/{vault}/operations", a.write)
-	mux.HandleFunc("GET /v1/vaults/{vault}/changes", a.changes)
+	mux.HandleFunc("POST /v1/vaults/{vault}/ws-ticket", tickets.wrap(a.issueEventTicket))
+	mux.HandleFunc("GET /v1/vaults/{vault}/events", streams.wrap(a.eventStream))
+	mux.HandleFunc("POST /v1/vaults/{vault}/operations", bulk.wrap(a.write))
+	mux.HandleFunc("POST /v1/vaults/{vault}/operations/{operation}/cancel", a.cancelOperation)
+	mux.HandleFunc("GET /v1/vaults/{vault}/changes", bulk.wrap(a.changes))
+	mux.HandleFunc("GET /v1/vaults/{vault}/snapshot", bulk.wrap(a.snapshot))
 	mux.HandleFunc("GET /v1/vaults/{vault}/recovery", a.getRecovery)
 	mux.HandleFunc("PUT /v1/vaults/{vault}/recovery", a.setRecovery)
-	mux.HandleFunc("GET /v1/vaults/{vault}/revisions/{cursor}", a.revision)
-	mux.HandleFunc("GET /v1/vaults/{vault}/files/{file}/revisions", a.history)
+	mux.HandleFunc("GET /v1/vaults/{vault}/revisions/{cursor}", bulk.wrap(a.revision))
+	mux.HandleFunc("GET /v1/vaults/{vault}/files/{file}/revisions", bulk.wrap(a.history))
 	return mux
+}
+
+type snapshotBackend interface {
+	SnapshotPage(context.Context, string, string, *int64, *string) (int64, []store.Revision, error)
+}
+
+func (a API) snapshot(w http.ResponseWriter, r *http.Request) {
+	device, ok := a.device(w, r)
+	if !ok {
+		return
+	}
+	backend, ok := a.Backend.(snapshotBackend)
+	if !ok {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var cut *int64
+	if values, exists := r.URL.Query()["cut"]; exists {
+		if len(values) != 1 {
+			http.Error(w, "invalid cursor", http.StatusBadRequest)
+			return
+		}
+		value, err := parseCursor(values[0], true)
+		if err != nil {
+			http.Error(w, "invalid cursor", http.StatusBadRequest)
+			return
+		}
+		cut = &value
+	}
+	var after *string
+	if values, exists := r.URL.Query()["after"]; exists {
+		if len(values) != 1 || !uuidPattern.MatchString(values[0]) || cut == nil {
+			http.Error(w, "invalid file cursor", http.StatusBadRequest)
+			return
+		}
+		after = &values[0]
+	}
+	selected, items, err := backend.SnapshotPage(r.Context(), r.PathValue("vault"), device, cut, after)
+	if err != nil {
+		recoveryError(w, err)
+		return
+	}
+	if items == nil {
+		items = []store.Revision{}
+	}
+	next := ""
+	if len(items) > 0 {
+		next = items[len(items)-1].FileID
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(struct {
+		Cut   int64            `json:"cut,string"`
+		Items []store.Revision `json:"items"`
+		Next  string           `json:"next_after"`
+	}{selected, items, next})
 }
 
 type historyBackend interface {
@@ -261,20 +337,43 @@ func (a API) device(w http.ResponseWriter, r *http.Request) (string, bool) {
 		http.Error(w, "invalid vault", http.StatusBadRequest)
 		return "", false
 	}
+	if a.authFailures != nil && a.authFailures.blocked(r.RemoteAddr) {
+		w.Header().Set("Retry-After", "60")
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "too many requests", http.StatusTooManyRequests)
+		return "", false
+	}
+	if a.authGate != nil {
+		select {
+		case a.authGate <- struct{}{}:
+			defer func() { <-a.authGate }()
+		default:
+			w.Header().Set("Retry-After", "1")
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "too many requests", http.StatusTooManyRequests)
+			return "", false
+		}
+	}
+	unauthorized := func() {
+		if a.authFailures != nil {
+			a.authFailures.allow(r.RemoteAddr)
+		}
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}
 	header := r.Header.Get("Authorization")
 	if !strings.HasPrefix(header, "Bearer ") {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		unauthorized()
 		return "", false
 	}
 	token, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(header, "Bearer "))
 	if err != nil || len(token) != 32 {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		unauthorized()
 		return "", false
 	}
 	device, err := a.Backend.Authenticate(r.Context(), vault, token)
 	if err != nil {
 		if errors.Is(err, store.ErrUnauthorized) {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			unauthorized()
 		} else {
 			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		}
@@ -328,17 +427,56 @@ func (a API) write(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid request", http.StatusBadRequest)
 		case errors.Is(err, store.ErrUnauthorized):
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
-		case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrOperationReuse):
+		case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrOperationReuse), errors.Is(err, store.ErrCancelled):
 			http.Error(w, "conflict", http.StatusConflict)
+		case errors.Is(err, store.ErrQuota):
+			http.Error(w, "quota exceeded", http.StatusTooManyRequests)
 		default:
 			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		}
 		return
 	}
+	a.events.publish(op.VaultID)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		Cursor int64 `json:"cursor,string"`
 	}{cursor})
+}
+
+type cancelBackend interface {
+	CancelOperation(context.Context, string, string, string) error
+}
+
+func (a API) cancelOperation(w http.ResponseWriter, r *http.Request) {
+	device, ok := a.device(w, r)
+	if !ok {
+		return
+	}
+	opID := r.PathValue("operation")
+	if !uuidPattern.MatchString(opID) {
+		http.Error(w, "invalid operation", http.StatusBadRequest)
+		return
+	}
+	backend, ok := a.Backend.(cancelBackend)
+	if !ok {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if err := backend.CancelOperation(r.Context(), r.PathValue("vault"), device, opID); err != nil {
+		switch {
+		case errors.Is(err, store.ErrUnauthorized):
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		case errors.Is(err, store.ErrConflict):
+			http.Error(w, "already committed or unavailable", http.StatusConflict)
+		case errors.Is(err, store.ErrQuota):
+			http.Error(w, "cancellation quota exceeded", http.StatusTooManyRequests)
+		default:
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		}
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a API) changes(w http.ResponseWriter, r *http.Request) {

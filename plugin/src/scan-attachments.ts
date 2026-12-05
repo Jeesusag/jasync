@@ -1,0 +1,37 @@
+import { collisionKey,validatePath } from "./paths.ts";
+import { excludedPath } from "./scan.ts";
+import { maxAttachmentBytes } from "./attachment-payload.ts";
+import type { AttachmentSource } from "./local-attachment";
+import type { EncryptedCatalog } from "./catalog";
+import type { EncryptedIndex } from "./encrypted-index";
+import { encodeBase64 as b64 } from "./base64.ts";
+
+/** Missing attachments are reported, never interpreted as deletions. */
+export async function scanAttachments(source:AttachmentSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,configDir=".obsidian",pendingPaths:ReadonlySet<string>=new Set()):Promise<{newPaths:string[];modified:string[];missing:string[]}> {
+  const paths=await source.list(),entries=(await catalog.list()).filter(e=>!e.path.toLowerCase().endsWith(".md") && !pendingPaths.has(e.path));
+  if(paths.length>10000 || entries.length>10000)throw new Error("Vault scan limit exceeded");
+  const pendingKeys=new Map([...pendingPaths].map(path=>[collisionKey(path,configDir),path]));
+  const groups=new Map<string,string[]>();
+  for(const path of paths){
+    if(excludedPath(path,configDir) || path.toLowerCase().endsWith(".md"))continue;
+    validatePath(path,configDir);const key=collisionKey(path,configDir),pending=pendingKeys.get(key);
+    if(pending!==undefined){if(path!==pending)throw new Error("Attachment path collision");continue;}
+    const group=groups.get(key)??[];group.push(path);groups.set(key,group);
+  }
+  const tracked=new Map(entries.map(entry=>[collisionKey(entry.path,configDir),entry])),newPaths:string[]=[],modified:string[]=[],missing:string[]=[];
+  for(const [key,group] of groups){
+    if(group.length!==1)throw new Error("Attachment path collision");
+    const path=group[0],entry=tracked.get(key);if(entry && entry.path!==path)throw new Error("Attachment path collision");
+    if(!entry){newPaths.push(path);continue;}
+    const base=await (await indexFor(entry.fileId)).get();if(!base || base.path!==path)throw new Error("Attachment base unavailable");
+    if(base.deleted)throw new Error("Deleted attachment exists locally; review required");
+    const bytes=await source.readBinary(path);if(bytes.byteLength>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
+    if(b64(bytes)!==base.content)modified.push(path);
+  }
+  for(const entry of entries)if(!groups.has(collisionKey(entry.path,configDir))){
+    const base=await (await indexFor(entry.fileId)).get();
+    if(base && (base.fileId!==entry.fileId || base.path!==entry.path))throw new Error("Attachment base unavailable");
+    if(!base?.deleted)missing.push(entry.path);
+  }
+  return {newPaths,modified,missing};
+}

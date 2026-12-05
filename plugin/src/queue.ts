@@ -4,6 +4,8 @@
  * detect some torn writes but cannot guarantee filesystem durability. The
  * journal never stores plaintext, paths, credentials or keys.
  */
+import { isCanonicalBase64 } from "./base64.ts";
+
 export interface AtomicStorage {
   read(): Promise<string | null>;
   replace(contents: string): Promise<void>;
@@ -38,7 +40,7 @@ function validOperation(value: unknown): value is PendingOperation {
     (op.kind === "put" || op.kind === "delete") && op.protocolVersion === 1 &&
     typeof op.nonce === "string" && /^[A-Za-z0-9+/]{16}$/.test(op.nonce) &&
     typeof op.ciphertext === "string" && op.ciphertext.length >= 24 && op.ciphertext.length <= 35_000_100 &&
-    /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(op.ciphertext);
+    isCanonicalBase64(op.ciphertext);
 }
 
 function parse(contents: string | null): State {
@@ -86,17 +88,28 @@ export class OperationJournal {
   }
 
   enqueue(input: PendingOperation): Promise<void> {
+    return this.enqueueBatch([input]);
+  }
+
+  /** Persist a validated group together, so failure cannot enqueue only a prefix. */
+  enqueueBatch(inputs: readonly PendingOperation[]): Promise<void> {
     return this.run(async () => {
-      if (!validOperation(input)) throw new Error("Invalid encrypted operation");
-      const op = {...input};
-      const existing = this.state.pending.find(item => item.operationId === op.operationId);
-      if (existing) {
-        if (existing.fileId === op.fileId && existing.baseRevision === op.baseRevision && existing.kind === op.kind && existing.protocolVersion === op.protocolVersion && existing.nonce === op.nonce && existing.ciphertext === op.ciphertext) return;
-        throw new Error("Operation ID reused");
+      if(!inputs.length || inputs.length>10000)throw new Error("Invalid operation batch");
+      const pending=this.state.pending.map(op=>({...op}));let changed=false;
+      const byId=new Map(pending.map(op=>[op.operationId,op])),files=new Set(pending.map(op=>op.fileId));
+      for(const input of inputs){
+        if (!validOperation(input)) throw new Error("Invalid encrypted operation");
+        const op = {...input};
+        const existing = byId.get(op.operationId);
+        if (existing) {
+          if (existing.fileId === op.fileId && existing.baseRevision === op.baseRevision && existing.kind === op.kind && existing.protocolVersion === op.protocolVersion && existing.nonce === op.nonce && existing.ciphertext === op.ciphertext) continue;
+          throw new Error("Operation ID reused");
+        }
+        if (files.has(op.fileId)) throw new Error("File already has a pending operation");
+        if ((this.state.confirmed[op.fileId] ?? "0") !== op.baseRevision) throw new Error("Operation base is stale");
+        pending.push(op);byId.set(op.operationId,op);files.add(op.fileId);changed=true;
       }
-      if (this.state.pending.some(item => item.fileId === op.fileId)) throw new Error("File already has a pending operation");
-      if ((this.state.confirmed[op.fileId] ?? "0") !== op.baseRevision) throw new Error("Operation base is stale");
-      await this.persist({...this.state, pending: [...this.state.pending, op]});
+      if(changed)await this.persist({...this.state,pending});
     });
   }
 

@@ -26,3 +26,13 @@ test("remote adoption preserves identity and rejects collisions and moves",async
   await assert.rejects(catalog.checkRemote(other,"SYNTHETIC.md"));await assert.rejects(catalog.adopt(id,"moved.md"));
   assert.deepEqual(await catalog.list(),[{fileId:id,path:"synthetic.md"}]);
 });
+test("catalog relocation preserves identity, is replayable and rejects stale or colliding moves",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog"),storage=new Storage(),catalog=new EncryptedCatalog(storage,key,vault,device);
+  const a=await catalog.reserve("old.md"),b=await catalog.reserve("occupied.md");
+  await assert.rejects(catalog.relocate(a.fileId,"old.md","OCCUPIED.md"),/collision/);
+  await catalog.relocate(a.fileId,"old.md","new.md");
+  await catalog.relocate(a.fileId,"old.md","new.md");
+  await assert.rejects(catalog.relocate(a.fileId,"old.md","other.md"),/changed/);
+  assert.deepEqual(await new EncryptedCatalog(storage,key,vault,device).list(),[{...a,path:"new.md"},b]);
+  assert.ok(!storage.data.includes("new.md"));
+});

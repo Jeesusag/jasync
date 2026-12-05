@@ -12,3 +12,5 @@ vaults/
 *.exe
 *.test
 .obsidian/
+__pycache__/
+*.py[cod]

@@ -1,7 +1,7 @@
 import { App,Modal,Notice,PluginSettingTab,Setting } from "obsidian";
 import type JasyncPlugin from "./main";
 
-/** Pairing only; sync remains deliberately disabled until the engine is complete. */
+/** Device linking, recovery and experimental synchronization settings. */
 export class PairingSettings extends PluginSettingTab {
   private readonly plugin:JasyncPlugin;
   constructor(app:App,plugin:JasyncPlugin){super(app,plugin);this.plugin=plugin;}
@@ -10,7 +10,7 @@ export class PairingSettings extends PluginSettingTab {
     new Setting(containerEl).setName("Jasync experimental").setHeading();
     if(this.plugin.linkCorrupt){containerEl.createEl("p",{text:"La configuración está dañada o es incompatible. No se modificará automáticamente."});return;}
     if(this.plugin.deviceLink){
-      containerEl.createEl("p",{text:`Dispositivo vinculado a la bóveda ${this.plugin.deviceLink.vaultId}. Hay un comando manual experimental para Markdown de prueba.`});
+      containerEl.createEl("p",{text:`Dispositivo vinculado a la bóveda ${this.plugin.deviceLink.vaultId}. Hay sincronización experimental manual y automática para bóvedas de prueba.`});
       this.recoveryControls();return;
     }
     containerEl.createEl("p",{text:"Solo para pruebas sintéticas. La vinculación no activa la sincronización ni configura la clave de cifrado."});
@@ -32,10 +32,13 @@ export class PairingSettings extends PluginSettingTab {
     container.createEl("p",{text:"La clave desbloqueada solo permanece en memoria. No utilices datos reales."});
     if(session.isUnlocked){
       container.createEl("p",{text:"Clave desbloqueada en esta sesión."});
-      new Setting(container).setName("Sincronización automática de prueba").setDesc(this.plugin.autoPaused?"Pausada por un error. Ejecuta una sincronización manual después de revisar el problema.":"Envía notas Markdown nuevas o modificadas y aplica cambios remotos mientras Obsidian está activo. No admite borrados, movimientos ni adjuntos.").addButton(button=>button.setButtonText(this.plugin.autoSync?"Desactivar":"Activar").onClick(()=>{
+      new Setting(container).setName("Adjuntos experimentales").setDesc("Solo bóvedas de prueba y dispositivos actualizados. Se envían adjuntos y se reciben archivos nuevos; los reemplazos remotos se detienen para revisión. Desactivar puede impedir procesar revisiones ya enviadas.").addButton(button=>button.setButtonText(this.plugin.attachmentsEnabled?"Desactivar":"Activar").onClick(()=>{
+        void this.plugin.setAttachmentsEnabled(!this.plugin.attachmentsEnabled).then(()=>this.display()).catch(()=>new Notice("Jasync: no se pudo cambiar la opción de adjuntos."));
+      }));
+      new Setting(container).setName("Sincronización automática de prueba").setDesc(this.plugin.autoPaused?"Pausada por un error. Ejecuta una sincronización manual después de revisar el problema.":"Sincroniza mientras Obsidian está activo. Los movimientos, borrados y reemplazos binarios remotos requieren revisión manual; los adjuntos se activan aparte.").addButton(button=>button.setButtonText(this.plugin.autoSync?"Desactivar":"Activar").onClick(()=>{
         if(this.plugin.autoSync){void this.plugin.setAutoSync(false).then(()=>this.display()).catch(()=>new Notice("Jasync: no se pudo guardar la configuración."));return;}
         const confirm=new Modal(this.app);confirm.titleEl.setText("Activar sincronización automática de prueba");
-        confirm.contentEl.createEl("p",{text:"Las notas Markdown nuevas o modificadas se enviarán automáticamente al servidor vinculado y se aplicarán cambios remotos. Usa solo una bóveda de prueba."});
+        confirm.contentEl.createEl("p",{text:this.plugin.attachmentsEnabled?"Las notas y los adjuntos nuevos o modificados se enviarán automáticamente al servidor vinculado. Los cambios remotos se aplicarán o quedarán para revisión. Usa solo una bóveda de prueba.":"Las notas Markdown nuevas o modificadas se enviarán automáticamente al servidor vinculado y se aplicarán cambios remotos. Los adjuntos están desactivados. Usa solo una bóveda de prueba."});
         new Setting(confirm.contentEl).addButton(b=>b.setButtonText("Activar").setCta().onClick(()=>{confirm.close();void this.plugin.setAutoSync(true).then(()=>this.display()).catch(()=>new Notice("Jasync: no se pudo guardar la configuración."));})).addButton(b=>b.setButtonText("Cancelar").onClick(()=>confirm.close()));confirm.open();
       }));
       new Setting(container).setName("Prueba de intercambio sintético").setDesc("Crea una nota de prueba; nunca modifica otras rutas.").addButton(button=>button.setButtonText("Ejecutar prueba").onClick(()=>{
@@ -43,7 +46,7 @@ export class PairingSettings extends PluginSettingTab {
         void this.plugin.syntheticProbe().then(path=>{new Notice(`Jasync: nota sintética recuperada: ${path}`,10000);button.setDisabled(false);})
           .catch(()=>{new Notice("Jasync: no se pudo completar la prueba sintética; los datos pendientes se conservan para revisión.",10000);button.setDisabled(false);});
       }));
-      new Setting(container).addButton(button=>button.setButtonText("Bloquear clave").onClick(()=>{if(this.plugin.isSyncRunning){new Notice("Jasync: espera a que termine la sincronización.");return;}session.lock();this.plugin.renderStatus();this.display();}));
+      new Setting(container).addButton(button=>button.setButtonText("Bloquear clave").onClick(()=>{if(this.plugin.isSyncRunning){new Notice("Jasync: espera a que termine la sincronización.");return;}this.plugin.stopNotifications();session.lock();this.plugin.renderStatus();this.display();}));
       return;
     }
     const pending=session.pendingCode;

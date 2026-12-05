@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"jasync/server/internal/store"
+	"jasync/server/migrations"
 )
 
 func TestBootstrapAndInvitation(t *testing.T) {
@@ -25,11 +26,7 @@ func TestBootstrapAndInvitation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
-	schema, err := os.ReadFile("../../migrations/001_initial.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = conn.Exec(ctx, string(schema)); err != nil {
+	if err = migrations.Apply(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
 	db := store.Store{DB: conn}
@@ -130,5 +127,50 @@ func TestMigrateCommand(t *testing.T) {
 	}
 	if _, err = os.Stat(output); err != nil {
 		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var credential struct {
+		Vault  string `json:"vault_id"`
+		Device string `json:"device_id"`
+		Token  string `json:"token"`
+	}
+	if err := json.Unmarshal(raw, &credential); err != nil {
+		t.Fatal(err)
+	}
+	token, err := base64.RawURLEncoding.DecodeString(credential.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped, err := pgx.Connect(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scoped.Close(ctx)
+	db := store.Store{DB: scoped}
+	if _, err := db.Authenticate(ctx, credential.Vault, token); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"devices", "-vault", credential.Vault}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"revoke", "-vault", credential.Vault, "-device", credential.Device}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Authenticate(ctx, credential.Vault, token); err == nil {
+		t.Fatal("revoked credential accepted")
+	}
+	if err := run([]string{"revoke", "-vault", credential.Vault, "-device", credential.Device}); err == nil {
+		t.Fatal("repeated revocation unexpectedly succeeded")
+	}
+}
+
+func TestAdminRejectsInvalidDeviceArguments(t *testing.T) {
+	for _, args := range [][]string{{"devices"}, {"devices", "-vault", "invalid"}, {"revoke", "-vault", "invalid", "-device", "invalid"}, {"migrate", "-device", "unexpected"}} {
+		if err := run(args); err == nil {
+			t.Fatalf("invalid arguments accepted: %v", args)
+		}
 	}
 }

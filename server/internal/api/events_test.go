@@ -1,0 +1,166 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"jasync/server/internal/store"
+)
+
+func TestEventTicketsExpireAreSingleUseAndBoundToVault(t *testing.T) {
+	now := time.Unix(1000, 0)
+	hub := newEventHub(context.Background(), "")
+	hub.now = func() time.Time { return now }
+	hub.capacity = 1
+	ticket, err := hub.issue(vault, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.issue(vault, device); err == nil {
+		t.Fatal("unbounded tickets")
+	}
+	if _, ok := hub.consume(ticket, "10000000-0000-4000-8000-000000000002"); ok {
+		t.Fatal("cross-vault ticket accepted")
+	}
+	if _, ok := hub.consume(ticket, vault); ok {
+		t.Fatal("consumed ticket replayed")
+	}
+	ticket, err = hub.issue(vault, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(30 * time.Second)
+	if _, ok := hub.consume(ticket, vault); ok {
+		t.Fatal("expired ticket accepted")
+	}
+}
+
+type eventTestBackend struct {
+	mu     sync.Mutex
+	active bool
+}
+
+func (b *eventTestBackend) Authenticate(_ context.Context, v string, token []byte) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if v != vault || len(token) != 32 || !b.active {
+		return "", store.ErrUnauthorized
+	}
+	return device, nil
+}
+func (b *eventTestBackend) DeviceActive(_ context.Context, v, d string) (bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.active && v == vault && d == device, nil
+}
+func (b *eventTestBackend) Apply(_ context.Context, _ store.Operation) (int64, error) { return 1, nil }
+func (b *eventTestBackend) Changes(_ context.Context, _, _ string, _ int64, _ int) ([]store.Revision, error) {
+	return nil, nil
+}
+
+func TestWebSocketHintsAndRevocation(t *testing.T) {
+	backend := &eventTestBackend{active: true}
+	server := httptest.NewServer((API{Backend: backend}).Handler())
+	defer server.Close()
+	token := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	request, err := http.NewRequest("POST", server.URL+"/v1/vaults/"+vault+"/ws-ticket", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	err = json.NewDecoder(response.Body).Decode(&ticket)
+	response.Body.Close()
+	if err != nil || response.StatusCode != 200 || len(ticket.Ticket) != 43 {
+		t.Fatalf("ticket response: %d %v", response.StatusCode, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	address := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/vaults/" + vault + "/events"
+	conn, _, err := websocket.Dial(ctx, address, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if err = wsjson.Write(ctx, conn, map[string]string{"ticket": ticket.Ticket}); err != nil {
+		t.Fatal(err)
+	}
+	var message map[string]string
+	if err = wsjson.Read(ctx, conn, &message); err != nil || message["type"] != "ready" {
+		t.Fatalf("ready: %v %v", message, err)
+	}
+	replay, _, err := websocket.Dial(ctx, address, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = wsjson.Write(ctx, replay, map[string]string{"ticket": ticket.Ticket}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = replay.Read(ctx)
+	replay.CloseNow()
+	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("ticket replay not rejected: %v", err)
+	}
+	body := `{"operation_id":"30000000-0000-4000-8000-000000000001","file_id":"40000000-0000-4000-8000-000000000001","base_revision":"0","kind":"put","protocol_version":1,"nonce":"AAAAAAAAAAAAAAAA","ciphertext":"AAAAAAAAAAAAAAAAAAAAAA=="}`
+	write, err := http.NewRequest("POST", server.URL+"/v1/vaults/"+vault+"/operations", bytes.NewBufferString(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write.Header.Set("Authorization", "Bearer "+token)
+	res, err := http.DefaultClient.Do(write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("write status %d", res.StatusCode)
+	}
+	message = nil
+	if err = wsjson.Read(ctx, conn, &message); err != nil || len(message) != 1 || message["type"] != "changed" {
+		t.Fatalf("hint: %v %v", message, err)
+	}
+	backend.mu.Lock()
+	backend.active = false
+	backend.mu.Unlock()
+	_, _, err = conn.Read(ctx)
+	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("revoked connection not closed: %v", err)
+	}
+}
+
+func TestWebSocketOriginMustMatchConfiguredOrigin(t *testing.T) {
+	backend := &eventTestBackend{active: true}
+	origin := "https://allowed.example"
+	server := httptest.NewServer(CORS((API{Backend: backend, AllowedOrigin: origin}).Handler(), origin))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	address := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/vaults/" + vault + "/events"
+	options := &websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{"https://evil.example"}}}
+	_, response, err := websocket.Dial(ctx, address, options)
+	if err == nil || response == nil || response.StatusCode != http.StatusForbidden {
+		t.Fatalf("untrusted origin accepted: %v", err)
+	}
+	options.HTTPHeader.Set("Origin", origin)
+	conn, _, err := websocket.Dial(ctx, address, options)
+	if err != nil {
+		t.Fatalf("configured origin rejected: %v", err)
+	}
+	conn.CloseNow()
+}

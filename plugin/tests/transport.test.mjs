@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Transport, TransportError, redeemPairing } from "../src/transport.ts";
+import { QuotaError,Transport, TransportError, redeemPairing } from "../src/transport.ts";
 
 const vault="10000000-0000-4000-8000-000000000001", token="A".repeat(43);
 const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
@@ -17,6 +17,12 @@ test("requires TLS outside explicit loopback tests and rejects errors",async()=>
   assert.throws(()=>new Transport("https://user:pass@example.test",vault,token,request));
   const t=new Transport("http://127.0.0.1:8787",vault,token,request,true);
   await assert.rejects(t.submit(op),error=>error instanceof TransportError && error.status===409 && !error.message.includes("sensitive"));
+});
+test("distinguishes quota exhaustion from temporary request limits",async()=>{
+  const quota=new Transport("https://example.test",vault,token,async()=>({status:429,text:"quota exceeded\n"}));
+  await assert.rejects(quota.submit(op),QuotaError);
+  const temporary=new Transport("https://example.test",vault,token,async()=>({status:429,text:"too many requests\n"}));
+  await assert.rejects(temporary.submit(op),error=>error instanceof TransportError && !(error instanceof QuotaError));
 });
 test("rejects invalid revision pages and nonmonotonic cursors",async()=>{
   const revision={cursor:"1",file_id:op.fileId,operation_id:op.operationId,device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:op.nonce,ciphertext:op.ciphertext};
@@ -42,4 +48,24 @@ test("stores and fetches only an encrypted recovery envelope",async()=>{
   await t.storeRecovery(envelope);assert.equal(saved.vault_id,vault);assert.equal(saved.ciphertext,envelope.ciphertext);
   assert.deepEqual(await t.recovery(),envelope);
   await assert.rejects(t.storeRecovery({...envelope,vaultId:"10000000-0000-4000-8000-000000000002"}));
+});
+test("WebSocket ticket is authenticated and never included in its URL",async()=>{
+  let request;const ticket="B".repeat(43);
+  const t=new Transport("https://example.test/base",vault,token,async r=>{request=r;return {status:200,text:JSON.stringify({ticket})};});
+  assert.equal(await t.eventTicket(),ticket);assert.equal(request.headers.Authorization,`Bearer ${token}`);
+  assert.equal(t.eventURL(),`wss://example.test/base/v1/vaults/${vault}/events`);
+  assert.ok(!t.eventURL().includes(ticket));assert.ok(!t.eventURL().includes(token));
+  const invalid=new Transport("https://example.test",vault,token,async()=>({status:200,text:'{"ticket":"bad"}'}));
+  await assert.rejects(invalid.eventTicket());
+});
+test("snapshot validates its stable cut, file order and continuation",async()=>{
+  const revision={cursor:"2",file_id:op.fileId,operation_id:op.operationId,device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:op.nonce,ciphertext:op.ciphertext};
+  let response={cut:"2",items:[revision],next_after:op.fileId};
+  const t=new Transport("https://example.test",vault,token,async()=>({status:200,text:JSON.stringify(response)}));
+  assert.equal((await t.snapshot()).nextAfter,op.fileId);
+  await assert.rejects(t.snapshot(undefined,op.fileId));
+  await assert.rejects(t.snapshot("1"));
+  response={cut:"2",items:[revision],next_after:""};await assert.rejects(t.snapshot());
+  response={cut:"2",items:[revision],next_after:op.fileId};await assert.rejects(t.snapshot("2",op.fileId));
+  response={cut:"2",items:[],next_after:""};assert.deepEqual(await t.snapshot("2",op.fileId),{cut:"2",items:[],nextAfter:""});
 });

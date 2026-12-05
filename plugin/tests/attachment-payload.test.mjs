@@ -1,0 +1,35 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { decodeAttachment, decryptAttachment, encodeAttachment, maxAttachmentBytes } from "../src/attachment-payload.ts";
+import { open, seal } from "../src/crypto.ts";
+
+const context={vaultId:"10000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",operationId:"30000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
+test("binary payload round-trips every byte through authenticated encryption",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const bytes=Uint8Array.from({length:1024},(_,i)=>i%256);
+  const plain=encodeAttachment("images/ficticia.png",bytes);
+  const envelope=await seal(key,context,plain);plain.fill(0);
+  const opened=await open(key,context,envelope);
+  const restored=decodeAttachment(opened);opened.fill(0);
+  assert.equal(restored.path,"images/ficticia.png");assert.deepEqual(restored.bytes,bytes);
+  envelope.ciphertext[0]^=1;
+  await assert.rejects(open(key,context,envelope));
+});
+test("attachment revision validates its encrypted operation context",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const bytes=Uint8Array.of(0,1,128,255), envelope=await seal(key,context,encodeAttachment("a.pdf",bytes));
+  const encode=bytes=>btoa(Array.from(bytes,x=>String.fromCharCode(x)).join(""));
+  const revision={cursor:"1",file_id:context.fileId,operation_id:context.operationId,device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:encode(envelope.nonce),ciphertext:encode(envelope.ciphertext)};
+  assert.deepEqual((await decryptAttachment(key,context.vaultId,revision)).bytes,bytes);
+  await assert.rejects(decryptAttachment(key,context.vaultId,{...revision,file_id:"40000000-0000-4000-8000-000000000002"}));
+  await assert.rejects(decryptAttachment(key,context.vaultId,{...revision,kind:"delete"}));
+});
+test("rejects oversize, excluded, malformed and noncanonical payloads",()=>{
+  assert.throws(()=>encodeAttachment("large.pdf",new Uint8Array(maxAttachmentBytes+1)),/size limit/);
+  assert.throws(()=>encodeAttachment(".obsidian/private.pdf",new Uint8Array()));
+  assert.throws(()=>encodeAttachment("notes.md",new Uint8Array()));
+  const payload=value=>new TextEncoder().encode(JSON.stringify(value));
+  assert.throws(()=>decodeAttachment(payload({version:2,type:"attachment",path:"x.pdf",content:"AA"})));
+  assert.throws(()=>decodeAttachment(payload({version:2,type:"attachment",path:"../x.pdf",content:""})));
+  assert.throws(()=>decodeAttachment(payload({version:2,type:"attachment",path:"x.pdf",content:"",extra:true})));
+});

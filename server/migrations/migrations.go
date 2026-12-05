@@ -18,6 +18,12 @@ var initial string
 //go:embed 002_recovery.sql
 var recovery string
 
+//go:embed 003_ciphertext_quota.sql
+var ciphertextQuota string
+
+//go:embed 004_cancelled_operations.sql
+var cancelledOperations string
+
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
@@ -40,7 +46,7 @@ func Apply(ctx context.Context, db DB) error {
 	}
 	if !ledger {
 		var occupied bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname=ANY($1))`, []string{"vaults", "devices", "pairing_codes", "revisions", "files", "operations", "vault_recovery_envelopes"}).Scan(&occupied)
+		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname=ANY($1))`, []string{"vaults", "devices", "pairing_codes", "revisions", "files", "operations", "vault_recovery_envelopes", "cancelled_operations"}).Scan(&occupied)
 		if err != nil {
 			return err
 		}
@@ -55,7 +61,7 @@ func Apply(ctx context.Context, db DB) error {
 	if err = tx.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil {
 		return err
 	}
-	versions := []string{initial, recovery}
+	versions := []string{initial, recovery, ciphertextQuota, cancelledOperations}
 	if count > len(versions) {
 		return errors.New("unknown migration history")
 	}

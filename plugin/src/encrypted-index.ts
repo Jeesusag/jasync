@@ -1,21 +1,21 @@
 import { validatePath } from "./paths.ts";
 import type { AtomicStorage } from "./queue";
 import { importVaultRoot,deriveDeviceKey } from "./key-derivation.ts";
+import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
 
-export type IndexEntry={fileId:string;revision:string;path:string;content:string};
+export type IndexEntry={fileId:string;revision:string;path:string;content:string;deleted?:true};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const cursor=/^[1-9][0-9]{0,18}$/;
 const enc=new TextEncoder();
 
-function b64(bytes:Uint8Array):string { let raw="";for(let i=0;i<bytes.length;i+=0x8000)raw+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(raw); }
 function unb64(value:unknown,length?:number):Uint8Array<ArrayBuffer>{
   if(typeof value!=="string" || value.length>35_000_100)throw new Error("Invalid index envelope");
-  let raw:string;try{raw=atob(value);}catch{throw new Error("Invalid index envelope");}
-  if(btoa(raw)!==value || (length!==undefined && raw.length!==length))throw new Error("Invalid index envelope");
-  return Uint8Array.from(raw,c=>c.charCodeAt(0));
+  let bytes:Uint8Array<ArrayBuffer>;try{bytes=decodeBase64(value,26250075);}catch{throw new Error("Invalid index envelope");}
+  if(length!==undefined && bytes.length!==length)throw new Error("Invalid index envelope");return bytes;
 }
 export function validateIndexEntry(entry:IndexEntry,fileId:string,configDir:string):void{
-  if(!entry || Object.keys(entry).sort().join(",")!=="content,fileId,path,revision" || entry.fileId!==fileId || !uuid.test(fileId) || typeof entry.revision!=="string" || !cursor.test(entry.revision) || BigInt(entry.revision)>9223372036854775807n || typeof entry.path!=="string" || typeof entry.content!=="string")throw new Error("Invalid index entry");
+  const fields=entry && Object.keys(entry).sort().join(",");
+  if(!entry || (fields!=="content,fileId,path,revision" && fields!=="content,deleted,fileId,path,revision") || ("deleted" in entry && entry.deleted!==true) || entry.fileId!==fileId || !uuid.test(fileId) || typeof entry.revision!=="string" || !cursor.test(entry.revision) || BigInt(entry.revision)>9223372036854775807n || typeof entry.path!=="string" || typeof entry.content!=="string")throw new Error("Invalid index entry");
   validatePath(entry.path,configDir);
   if(enc.encode(entry.content).byteLength>25*1024*1024)throw new Error("Index entry too large");
   if(enc.encode(JSON.stringify(entry)).byteLength>25*1024*1024+2048)throw new Error("Encoded index entry too large");

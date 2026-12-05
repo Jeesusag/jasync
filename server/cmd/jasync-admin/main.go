@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -19,6 +20,36 @@ import (
 	"jasync/server/internal/store"
 	"jasync/server/migrations"
 )
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+type deviceRecord struct {
+	ID        string     `json:"device_id"`
+	RevokedAt *time.Time `json:"revoked_at"`
+}
+
+func listDevices(ctx context.Context, db *pgxpool.Pool, vault string) ([]deviceRecord, error) {
+	rows, err := db.Query(ctx, `SELECT id::text, revoked_at FROM devices WHERE vault_id=$1 ORDER BY id LIMIT 10001`, vault)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	devices := make([]deviceRecord, 0)
+	for rows.Next() {
+		var device deviceRecord
+		if err := rows.Scan(&device.ID, &device.RevokedAt); err != nil {
+			return nil, err
+		}
+		devices = append(devices, device)
+		if len(devices) > 10000 {
+			return nil, errors.New("device listing limit exceeded")
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return devices, nil
+}
 
 func newUUID() (string, error) {
 	id := make([]byte, 16)
@@ -113,21 +144,44 @@ func invite(ctx context.Context, db store.Store, output, vault, device string) e
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: jasync-admin migrate|init|invite [options]")
+		return errors.New("usage: jasync-admin migrate|init|invite|devices|revoke [options]")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	output := flags.String("out", "", "new credential file")
 	vault := flags.String("vault", "", "vault UUID")
 	device := flags.String("issuer", "", "authorized issuer UUID")
+	target := flags.String("device", "", "device UUID to revoke")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
 		return errors.New("unexpected argument")
 	}
-	if args[0] != "init" && args[0] != "invite" && args[0] != "migrate" {
+	if args[0] != "init" && args[0] != "invite" && args[0] != "migrate" && args[0] != "devices" && args[0] != "revoke" {
 		return errors.New("unknown command")
+	}
+	switch args[0] {
+	case "migrate":
+		if *output != "" || *vault != "" || *device != "" || *target != "" {
+			return errors.New("migrate takes no options")
+		}
+	case "init":
+		if *vault != "" || *device != "" || *target != "" || !strings.HasSuffix(*output, ".jasync-secret.json") {
+			return errors.New("init requires only a new secret output file")
+		}
+	case "invite":
+		if !uuidPattern.MatchString(*vault) || !uuidPattern.MatchString(*device) || *target != "" || !strings.HasSuffix(*output, ".jasync-secret.json") {
+			return errors.New("invite requires a vault, issuer and new secret output file")
+		}
+	case "devices":
+		if !uuidPattern.MatchString(*vault) || *output != "" || *device != "" || *target != "" {
+			return errors.New("devices requires only a vault UUID")
+		}
+	case "revoke":
+		if !uuidPattern.MatchString(*vault) || !uuidPattern.MatchString(*target) || *output != "" || *device != "" {
+			return errors.New("revoke requires a vault and device UUID")
+		}
 	}
 	url, err := config.Secret("JASYNC_DATABASE_URL")
 	if err != nil {
@@ -145,9 +199,6 @@ func run(args []string) error {
 	}
 	db := store.Store{DB: pool}
 	if args[0] == "migrate" {
-		if *output != "" || *vault != "" || *device != "" {
-			return errors.New("migrate takes no options")
-		}
 		if err := migrations.Apply(ctx, pool); err != nil {
 			return fmt.Errorf("migration failed: %w", err)
 		}
@@ -155,6 +206,19 @@ func run(args []string) error {
 	}
 	if args[0] == "init" {
 		return initialize(ctx, db, *output)
+	}
+	if args[0] == "devices" {
+		devices, err := listDevices(ctx, pool, *vault)
+		if err != nil {
+			return errors.New("could not list devices")
+		}
+		return json.NewEncoder(os.Stdout).Encode(devices)
+	}
+	if args[0] == "revoke" {
+		if err := db.Revoke(ctx, *vault, *target); err != nil {
+			return errors.New("device not found, already revoked, or database unavailable")
+		}
+		return nil
 	}
 	return invite(ctx, db, *output, *vault, *device)
 }
@@ -164,5 +228,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "jasync-admin:", err)
 		os.Exit(1)
 	}
-	fmt.Println("Completed. This tool is experimental; keep any generated file private.")
+	if len(os.Args) < 2 || os.Args[1] != "devices" {
+		fmt.Println("Completed. This tool is experimental; keep any generated file private.")
+	}
 }

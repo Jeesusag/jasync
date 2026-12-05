@@ -1,0 +1,131 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
+import { EncryptedCatalog } from "../src/catalog.ts";
+import { EncryptedIndex } from "../src/encrypted-index.ts";
+import { OperationJournal } from "../src/queue.ts";
+import { enqueueFolderMove,enqueuePathChange } from "../src/local-path-operation.ts";
+import { openPathOperation } from "../src/path-operation.ts";
+import { OutgoingIndexer } from "../src/outgoing-indexer.ts";
+import { Uploader } from "../src/upload.ts";
+import { IndexedPathApplier } from "../src/indexed-path-applier.ts";
+import { seal } from "../src/crypto.ts";
+
+const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
+class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
+async function setup(){
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32)));
+  const [content,indexKey,catalogKey]=await Promise.all(["content","index","catalog"].map(p=>deriveDeviceKey(root,vault,device,p)));
+  const store=new Storage(),catalogStorage=new Storage(),catalog=new EncryptedCatalog(catalogStorage,catalogKey,vault,device),entry=await catalog.reserve("old.md"),index=new EncryptedIndex(new Storage(),indexKey,vault,entry.fileId),journal=await OperationJournal.load(store);
+  await index.put({fileId:entry.fileId,revision:"1",path:"old.md",content:"base"},null);await journal.advanceBase(entry.fileId,"1");
+  const source={paths:["new.md"],content:"base",async listPaths(){return this.paths;},async readContent(){return this.content;}};
+  const enqueue=change=>enqueuePathChange(source,catalog,async()=>index,journal,content,vault,change);
+  return {entry,index,indexKey,store,catalog,catalogKey,catalogStorage,journal,source,content,enqueue};
+}
+const revision=op=>({cursor:"2",file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:1,nonce:op.nonce,ciphertext:op.ciphertext});
+test("explicit move retains identity and encrypts its paths in the durable queue",async()=>{
+  const s=await setup(),op=await s.enqueue({type:"move",from:"old.md",to:"new.md"});
+  assert.equal(op.fileId,s.entry.fileId);assert.equal(op.baseRevision,"1");assert.equal(op.kind,"put");
+  assert.ok(!s.store.data.includes("old.md") && !s.store.data.includes("new.md"));
+  assert.deepEqual(await openPathOperation(s.content,vault,revision(op)),{version:3,type:"move",from:"old.md",path:"new.md",format:"markdown",content:"base"});
+  assert.deepEqual(await (await OperationJournal.load(s.store)).pending(),[op]);
+  assert.deepEqual(await s.catalog.list(),[s.entry]);
+});
+test("explicit delete requires an absent tracked file and never follows from a scan alone",async()=>{
+  const s=await setup();s.source.paths=["old.md"];
+  await assert.rejects(s.enqueue({type:"delete",path:"old.md"}),/still exists/);
+  s.source.paths=[];const op=await s.enqueue({type:"delete",path:"old.md"});
+  assert.equal(op.kind,"delete");assert.deepEqual(await openPathOperation(s.content,vault,revision(op)),{version:3,type:"delete",path:"old.md"});
+  assert.equal((await s.index.get()).content,"base");
+});
+test("ambiguous and edited move destinations are rejected without enqueueing",async()=>{
+  const s=await setup();s.source.content="human edit";
+  await assert.rejects(s.enqueue({type:"move",from:"old.md",to:"new.md"}),/changed/);
+  s.source.content="base";s.source.paths=["new.md","NEW.md"];
+  await assert.rejects(s.enqueue({type:"move",from:"old.md",to:"new.md"}),/collision/);
+  assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[s.entry]);
+});
+test("case-only moves accept the exact destination but reject collisions and recover remotely",async()=>{
+  const s=await setup();s.source.paths=["OLD.md","old.md"];
+  await assert.rejects(s.enqueue({type:"move",from:"old.md",to:"OLD.md"}),/still exists|collision/);
+  s.source.paths=["OLD.md"];
+  const op=await s.enqueue({type:"move",from:"old.md",to:"OLD.md"});
+  const applier=new IndexedPathApplier(s.source,vault,async()=>s.content,async()=>s.index,s.catalog);
+  s.source.paths=["old.md"];await assert.rejects(applier.apply(revision(op)),/requires review/);
+  s.source.paths=["OLD.md","old.md"];await assert.rejects(applier.apply(revision(op)),/requires review|collision/);
+  s.source.paths=["OLD.md"];s.catalogStorage.fail=true;
+  await assert.rejects(applier.apply(revision(op)),/disk full/);
+  s.catalogStorage.fail=false;const catalog=new EncryptedCatalog(s.catalogStorage,s.catalogKey,vault,device);
+  await new IndexedPathApplier(s.source,vault,async()=>s.content,async()=>s.index,catalog).apply(revision(op));
+  assert.deepEqual(await catalog.list(),[{fileId:s.entry.fileId,path:"OLD.md"}]);
+});
+test("folder move queues every validated descendant together and leaves no prefix on failure",async()=>{
+  const s=await setup(),indices=new Map();
+  for(const path of ["folder/a.md","folder/sub/b.md"]){
+    const entry=await s.catalog.reserve(path),index=new EncryptedIndex(new Storage(),s.indexKey,vault,entry.fileId);
+    await index.put({fileId:entry.fileId,revision:"1",path,content:"base"},null);await s.journal.advanceBase(entry.fileId,"1");indices.set(entry.fileId,index);
+  }
+  s.source.paths=["renamed/a.md"];
+  const run=()=>enqueueFolderMove(s.source,s.catalog,async id=>indices.get(id),s.journal,s.content,vault,"folder","renamed");
+  await assert.rejects(run(),/destination unavailable/);assert.deepEqual(await s.journal.pending(),[]);
+  s.source.paths.push("renamed/sub/b.md");s.store.fail=true;
+  await assert.rejects(run(),/disk full/);s.store.fail=false;
+  assert.deepEqual(await (await OperationJournal.load(s.store)).pending(),[]);
+  const journal=await OperationJournal.load(s.store);
+  assert.equal(await enqueueFolderMove(s.source,s.catalog,async id=>indices.get(id),journal,s.content,vault,"folder","renamed"),2);
+  assert.equal((await (await OperationJournal.load(s.store)).pending()).length,2);
+});
+test("confirmed move recovers if catalog persistence fails after the index advances",async()=>{
+  const s=await setup(),op=await s.enqueue({type:"move",from:"old.md",to:"new.md"});
+  const committer=new OutgoingIndexer(vault,device,s.content,async()=>s.index,s.catalog);
+  s.catalogStorage.fail=true;
+  await assert.rejects(new Uploader(s.journal,{submit:async()=>"2"},committer).flush(),/disk full/);
+  assert.equal((await s.index.get()).path,"new.md");assert.deepEqual(await s.journal.pending(),[op]);
+  s.catalogStorage.fail=false;
+  const catalog=new EncryptedCatalog(s.catalogStorage,s.catalogKey,vault,device);
+  const recovered=new OutgoingIndexer(vault,device,s.content,async()=>s.index,catalog);
+  await new Uploader(s.journal,{submit:async()=>"2"},recovered).flush();
+  assert.deepEqual(await catalog.list(),[{fileId:s.entry.fileId,path:"new.md"}]);
+  assert.deepEqual(await s.journal.pending(),[]);
+});
+test("confirmed delete retains the base content as an indexed tombstone",async()=>{
+  const s=await setup();s.source.paths=[];
+  await s.enqueue({type:"delete",path:"old.md"});
+  const committer=new OutgoingIndexer(vault,device,s.content,async()=>s.index,s.catalog);
+  await new Uploader(s.journal,{submit:async()=>"2"},committer).flush();
+  assert.deepEqual(await s.index.get(),{fileId:s.entry.fileId,revision:"2",path:"old.md",content:"base",deleted:true});
+  assert.deepEqual(await s.journal.pending(),[]);
+});
+test("ordinary put cannot silently resurrect a confirmed tombstone",async()=>{
+  const s=await setup();s.source.paths=[];await s.enqueue({type:"delete",path:"old.md"});
+  const committer=new OutgoingIndexer(vault,device,s.content,async()=>s.index,s.catalog);
+  await new Uploader(s.journal,{submit:async()=>"2"},committer).flush();
+  const operationId=crypto.randomUUID(),envelope=await seal(s.content,{vaultId:vault,fileId:s.entry.fileId,operationId,baseRevision:"2",kind:"put"},new TextEncoder().encode(JSON.stringify({version:1,path:"old.md",content:"unexpected"})));
+  const b64=bytes=>btoa(Array.from(bytes,x=>String.fromCharCode(x)).join(""));
+  await s.journal.enqueue({operationId,fileId:s.entry.fileId,baseRevision:"2",kind:"put",protocolVersion:1,nonce:b64(envelope.nonce),ciphertext:b64(envelope.ciphertext)});
+  let sends=0;await assert.rejects(new Uploader(s.journal,{submit:async()=>{sends++;return "3";}},committer).flush(),/explicit restoration/);
+  assert.equal(sends,0);assert.equal((await s.index.get()).deleted,true);
+});
+test("remote move waits for explicit local resolution and recovers after catalog failure",async()=>{
+  const s=await setup(),op=await s.enqueue({type:"move",from:"old.md",to:"new.md"}),rev=revision(op);
+  const applier=catalog=>new IndexedPathApplier(s.source,vault,async()=>s.content,async()=>s.index,catalog);
+  s.source.paths=["old.md","new.md"];await assert.rejects(applier(s.catalog).apply(rev),/requires review/);
+  assert.equal((await s.index.get()).path,"old.md");
+  s.source.paths=["new.md"];s.source.content="human edit";
+  await assert.rejects(applier(s.catalog).apply(rev),/changed locally/);assert.equal((await s.index.get()).path,"old.md");
+  s.source.content="base";s.catalogStorage.fail=true;
+  await assert.rejects(applier(s.catalog).apply(rev),/disk full/);assert.equal((await s.index.get()).path,"new.md");
+  s.catalogStorage.fail=false;const catalog=new EncryptedCatalog(s.catalogStorage,s.catalogKey,vault,device);
+  await applier(catalog).apply(rev);assert.deepEqual(await catalog.list(),[{fileId:s.entry.fileId,path:"new.md"}]);
+  await s.index.put({fileId:s.entry.fileId,revision:"3",path:"new.md",content:"later edit"},"2");
+  await applier(catalog).apply(rev);assert.equal((await s.index.get()).content,"later edit");
+});
+test("remote delete never removes a local file and only records a tombstone after review",async()=>{
+  const s=await setup();s.source.paths=[];const op=await s.enqueue({type:"delete",path:"old.md"}),applier=new IndexedPathApplier(s.source,vault,async()=>s.content,async()=>s.index,s.catalog);
+  s.source.paths=["old.md"];await assert.rejects(applier.apply(revision(op)),/requires review/);
+  assert.equal((await s.index.get()).deleted,undefined);
+  s.source.paths=[];await applier.apply(revision(op));await applier.apply(revision(op));
+  assert.equal((await s.index.get()).deleted,true);assert.equal((await s.index.get()).content,"base");
+  s.catalogStorage.data=null;
+  await assert.rejects(applier.apply(revision(op)),/Catalog path changed/);
+});

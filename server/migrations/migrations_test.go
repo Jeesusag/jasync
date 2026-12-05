@@ -57,7 +57,7 @@ func TestMigrationsPostgres(t *testing.T) {
 		}
 	}
 	var count int
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 2 {
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 4 {
 		t.Fatalf("ledger count %d: %v", count, err)
 	}
 	if _, err = conn.Exec(ctx, `UPDATE jasync_schema_migrations SET checksum=decode(repeat('00',32),'hex') WHERE version=1`); err != nil {
@@ -103,13 +103,29 @@ func TestMigrationsPostgres(t *testing.T) {
 	if _, err = conn.Exec(ctx, `INSERT INTO vaults(id) VALUES('10000000-0000-4000-8000-000000000001')`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = conn.Exec(ctx, `INSERT INTO devices(id,vault_id,token_hash) VALUES('20000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',decode(repeat('00',32),'hex'))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `INSERT INTO revisions(vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext) VALUES('10000000-0000-4000-8000-000000000001',1,'30000000-0000-4000-8000-000000000001',0,'20000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001','put',1,decode(repeat('00',12),'hex'),decode(repeat('00',16),'hex'))`); err != nil {
+		t.Fatal(err)
+	}
 	if err = Apply(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
 	if err = conn.QueryRow(ctx, `SELECT count(*) FROM vaults`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("upgrade lost data: %v", err)
 	}
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 2 {
+	var stored int64
+	if err = conn.QueryRow(ctx, `SELECT stored_ciphertext_bytes FROM vaults WHERE id='10000000-0000-4000-8000-000000000001'`).Scan(&stored); err != nil || stored != 16 {
+		t.Fatalf("upgrade ciphertext accounting: %d %v", stored, err)
+	}
+	if _, err = conn.Exec(ctx, `INSERT INTO revisions(vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext) VALUES('10000000-0000-4000-8000-000000000001',2,'30000000-0000-4000-8000-000000000001',1,'20000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000002','put',1,decode(repeat('00',12),'hex'),decode(repeat('00',16),'hex'))`); err != nil {
+		t.Fatal(err)
+	}
+	if err = conn.QueryRow(ctx, `SELECT stored_ciphertext_bytes FROM vaults WHERE id='10000000-0000-4000-8000-000000000001'`).Scan(&stored); err != nil || stored != 32 {
+		t.Fatalf("post-upgrade ciphertext accounting: %d %v", stored, err)
+	}
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 4 {
 		t.Fatalf("upgrade ledger: %v", err)
 	}
 }

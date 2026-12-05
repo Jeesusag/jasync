@@ -1,0 +1,50 @@
+import { excludedPath } from "./scan.ts";
+import { validatePath } from "./paths.ts";
+import { open } from "./crypto.ts";
+import type { RemoteRevision } from "./transport";
+import { decodeBase64,encodeBase64 } from "./base64.ts";
+
+// The API limits the complete encrypted plaintext to 25 MiB. Base64 expands
+// binary input, and JSON and the path also consume space. This conservative
+// experimental limit is not a mobile memory or performance guarantee.
+export const maxAttachmentBytes = 16 * 1024 * 1024;
+const maxPlaintextBytes = 25 * 1024 * 1024;
+const encoder = new TextEncoder();
+
+function validateAttachmentPath(path: string, configDir: string): void {
+  validatePath(path, configDir);
+  if (excludedPath(path, configDir) || path.toLowerCase().endsWith(".md")) throw new Error("Attachment path is excluded or unsupported");
+}
+
+/** Serialize bytes for encryption; never truncate an attachment. */
+export function encodeAttachment(path: string, bytes: Uint8Array, configDir = ".obsidian"): Uint8Array<ArrayBuffer> {
+  validateAttachmentPath(path, configDir);
+  if (bytes.byteLength > maxAttachmentBytes) throw new Error("Attachment exceeds size limit");
+  const plain = encoder.encode(JSON.stringify({version: 2, type: "attachment", path, content: encodeBase64(bytes)}));
+  if (plain.byteLength > maxPlaintextBytes) throw new Error("Encoded attachment exceeds size limit");
+  return plain;
+}
+
+/** Parse only after the caller has authenticated and decrypted the envelope. */
+export function decodeAttachment(plain: Uint8Array, configDir = ".obsidian"): {path: string; bytes: Uint8Array<ArrayBuffer>} {
+  if (plain.byteLength > maxPlaintextBytes) throw new Error("Encoded attachment exceeds size limit");
+  let value: unknown;
+  try { value = JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(plain)); }
+  catch { throw new Error("Invalid attachment payload"); }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid attachment payload");
+  const payload = value as Record<string, unknown>;
+  if (Object.keys(payload).sort().join(",") !== "content,path,type,version" || payload.version !== 2 || payload.type !== "attachment" || typeof payload.path !== "string" || typeof payload.content !== "string" || payload.content.length > Math.ceil(maxAttachmentBytes / 3) * 4) throw new Error("Invalid attachment payload");
+  validateAttachmentPath(payload.path, configDir);
+  let bytes:Uint8Array<ArrayBuffer>;
+  try{bytes=decodeBase64(payload.content,maxAttachmentBytes,true);}catch{throw new Error("Invalid attachment encoding");}
+  return {path: payload.path, bytes};
+}
+
+/** Authenticate the entire revision and its context before exposing any bytes. */
+export async function decryptAttachment(key: CryptoKey, vaultId: string, revision: RemoteRevision, configDir = ".obsidian"): Promise<{path: string; bytes: Uint8Array<ArrayBuffer>}> {
+  if (revision.kind !== "put" || revision.protocol_version !== 1) throw new Error("Unsupported attachment revision");
+  let nonce:Uint8Array<ArrayBuffer>,ciphertext:Uint8Array<ArrayBuffer>;
+  try{nonce=decodeBase64(revision.nonce,12);ciphertext=decodeBase64(revision.ciphertext,maxPlaintextBytes+16);}catch{throw new Error("Invalid encrypted payload");}
+  const plain = await open(key, {vaultId, fileId: revision.file_id, operationId: revision.operation_id, baseRevision: revision.base_revision, kind: revision.kind}, {version: 1, nonce, ciphertext});
+  try { return decodeAttachment(plain, configDir); } finally { plain.fill(0); }
+}

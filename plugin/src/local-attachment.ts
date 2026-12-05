@@ -1,0 +1,52 @@
+import { encodeAttachment } from "./attachment-payload.ts";
+import { collisionKey, validatePath } from "./paths.ts";
+import { seal } from "./crypto.ts";
+import type { EncryptedCatalog } from "./catalog";
+import type { EncryptedIndex } from "./encrypted-index";
+import type { OperationJournal, PendingOperation } from "./queue";
+import { encodeBase64 as b64 } from "./base64.ts";
+
+export interface AttachmentSource {
+  list(): Promise<string[]>;
+  readBinary(path: string): Promise<Uint8Array<ArrayBuffer>>;
+}
+
+/** Persist an attachment revision before updating the catalog. */
+export async function enqueueAttachment(source:AttachmentSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian"):Promise<PendingOperation|null>{
+  validatePath(path,configDir);
+  const target=collisionKey(path,configDir),paths=await source.list();let matches=0;
+  for(const existing of paths){
+    let candidate:string;try{candidate=collisionKey(existing.normalize("NFC"),configDir);}catch{continue;}
+    if(candidate===target){if(existing!==path)throw new Error("Path collision");matches++;}
+  }
+  if(matches!==1)throw new Error("File unavailable or ambiguous");
+  const entry=(await catalog.list()).find(item=>collisionKey(item.path,configDir)===target);
+  if(entry && entry.path!==path)throw new Error("Catalog path collision");
+  if(!entry && !approveNew)throw new Error("Initial upload requires confirmation");
+  const fileId=entry?.fileId??crypto.randomUUID(),operationId=crypto.randomUUID();
+  if((await journal.pending()).some(item=>item.fileId===fileId))throw new Error("File already has a pending operation");
+  await catalog.checkRemote(fileId,path);
+  const base=await (await indexFor(fileId)).get();
+  if(entry && (!base || base.path!==path))throw new Error("Authenticated base unavailable");
+  if(base?.deleted)throw new Error("Deleted file requires explicit restoration");
+  if(!entry && base)throw new Error("Unexpected existing index");
+  const bytes=await source.readBinary(path);
+  const plain=encodeAttachment(path,bytes,configDir);
+  if(base && base.content===b64(bytes)){plain.fill(0);return null;}
+  let operation:PendingOperation;
+  try{
+    const baseRevision=base?.revision??"0";
+    const envelope=await seal(key,{vaultId,fileId,operationId,baseRevision,kind:"put"},plain);
+    operation={operationId,fileId,baseRevision,kind:"put",protocolVersion:1,nonce:b64(envelope.nonce),ciphertext:b64(envelope.ciphertext)};
+  }finally{plain.fill(0);}
+  await journal.enqueue(operation);
+  await catalog.adopt(fileId,path);
+  return operation;
+}
+
+/** Compatibility wrapper for callers that require a newly reserved path. */
+export async function enqueueNewAttachment(source:AttachmentSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian"):Promise<PendingOperation>{
+  if((await catalog.list()).some(item=>collisionKey(item.path,configDir)===collisionKey(path,configDir)))throw new Error("Existing attachment requires reconciliation");
+  const operation=await enqueueAttachment(source,catalog,indexFor,journal,key,vaultId,path,approveNew,configDir);
+  if(!operation)throw new Error("Unexpected unchanged attachment");return operation;
+}

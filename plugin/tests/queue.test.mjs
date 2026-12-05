@@ -40,3 +40,14 @@ test("concurrent changes serialize without discarding entries", async () => {
   await Promise.all([q.enqueue(op),q.enqueue(other)]);
   assert.equal((await (await OperationJournal.load(storage)).pending()).length,2);
 });
+
+test("batch validates every operation before persistence and recovers from failed writes",async()=>{
+  const storage=new MemoryStorage(),q=await OperationJournal.load(storage);
+  const other={...op,operationId:"30000000-0000-4000-8000-000000000002",fileId:"40000000-0000-4000-8000-000000000002"};
+  await assert.rejects(q.enqueueBatch([op,{...other,baseRevision:"1"}]),/stale/);
+  assert.deepEqual(await q.pending(),[]);assert.equal(storage.data,null);
+  storage.fail=true;await assert.rejects(q.enqueueBatch([op,other]),/disk full/);
+  storage.fail=false;const recovered=await OperationJournal.load(storage);assert.deepEqual(await recovered.pending(),[]);
+  await recovered.enqueueBatch([op,other]);await recovered.enqueueBatch([op,other]);
+  assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[op,other]);
+});

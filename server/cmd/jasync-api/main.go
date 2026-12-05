@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -17,6 +18,17 @@ import (
 	"jasync/server/internal/config"
 	"jasync/server/internal/store"
 )
+
+func quotaBytes(raw string) (int64, error) {
+	if raw == "" {
+		return store.DefaultQuotaBytes, nil
+	}
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || value < 1 || strconv.FormatInt(value, 10) != raw {
+		return 0, errors.New("invalid ciphertext quota")
+	}
+	return value, nil
+}
 
 func main() {
 	if err := run(); err != nil {
@@ -27,6 +39,10 @@ func main() {
 
 func run() error {
 	url, err := config.Secret("JASYNC_DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	quota, err := quotaBytes(os.Getenv("JASYNC_VAULT_QUOTA_BYTES"))
 	if err != nil {
 		return err
 	}
@@ -48,7 +64,8 @@ func run() error {
 		address = "0.0.0.0:8787"
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/", (api.API{Backend: store.Store{DB: pool}}).Handler())
+	origin := os.Getenv("JASYNC_ALLOWED_ORIGIN")
+	mux.Handle("/", (api.API{Backend: store.Store{DB: pool, QuotaBytes: quota}, Context: ctx, AllowedOrigin: origin}).Handler())
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		probe, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
@@ -58,7 +75,7 @@ func run() error {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	server := &http.Server{Addr: address, Handler: api.CORS(mux, os.Getenv("JASYNC_ALLOWED_ORIGIN")), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+	server := &http.Server{Addr: address, Handler: api.CORS(mux, origin), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	errs := make(chan error, 1)
 	go func() { errs <- server.ListenAndServe() }()
 	log.Print("Experimental API started; synthetic data only")

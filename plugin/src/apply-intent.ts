@@ -1,20 +1,19 @@
 import { validatePath } from "./paths.ts";
 import type { AtomicStorage } from "./queue";
+import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
 
 export type ApplyIntent={fileId:string;revision:string;baseRevision:string;path:string;expected:string|null;desired:string};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const decimal=/^(0|[1-9][0-9]{0,18})$/;
 const encoder=new TextEncoder();
 const limit=25*1024*1024;
-function b64(bytes:Uint8Array):string{let raw="";for(let i=0;i<bytes.length;i+=0x8000)raw+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(raw);}
 function decode(value:unknown,limitBytes:number):Uint8Array<ArrayBuffer>{
   if(typeof value!=="string" || value.length>Math.ceil(limitBytes/3)*4)throw new Error("Invalid intent envelope");
-  let raw:string;try{raw=atob(value);}catch{throw new Error("Invalid intent envelope");}
-  if(raw.length>limitBytes || btoa(raw)!==value)throw new Error("Invalid intent envelope");return Uint8Array.from(raw,c=>c.charCodeAt(0));
+  try{return decodeBase64(value,limitBytes);}catch{throw new Error("Invalid intent envelope");}
 }
 function check(intent:ApplyIntent,fileId:string,configDir:string):void {
   if(!intent || typeof intent!=="object" || Array.isArray(intent) || Object.keys(intent).sort().join(",")!=="baseRevision,desired,expected,fileId,path,revision" || intent.fileId!==fileId || typeof intent.path!=="string" || typeof intent.desired!=="string" || (intent.expected!==null && typeof intent.expected!=="string") || typeof intent.revision!=="string" || !decimal.test(intent.revision) || typeof intent.baseRevision!=="string" || !decimal.test(intent.baseRevision) || BigInt(intent.revision)>9223372036854775807n || BigInt(intent.revision)<=BigInt(intent.baseRevision) || (intent.baseRevision==="0")!==(intent.expected===null))throw new Error("Invalid apply intent");
-  validatePath(intent.path,configDir);if(!intent.path.toLowerCase().endsWith(".md"))throw new Error("Only Markdown is supported");
+  validatePath(intent.path,configDir);
   if(encoder.encode(intent.desired).byteLength>limit || (intent.expected!==null && encoder.encode(intent.expected).byteLength>limit))throw new Error("Apply intent too large");
 }
 

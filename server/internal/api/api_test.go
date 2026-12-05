@@ -16,8 +16,49 @@ const vault = "10000000-0000-4000-8000-000000000001"
 const device = "20000000-0000-4000-8000-000000000001"
 
 type fakeBackend struct {
-	op      store.Operation
-	revoked bool
+	op       store.Operation
+	revoked  bool
+	applyErr error
+}
+
+type cancelTestBackend struct {
+	fakeBackend
+	err       error
+	operation string
+}
+
+func (b *cancelTestBackend) CancelOperation(_ context.Context, _, _, operation string) error {
+	b.operation = operation
+	return b.err
+}
+
+func TestCancelOperationEndpoint(t *testing.T) {
+	b := &cancelTestBackend{}
+	h := (API{Backend: b}).Handler()
+	id := "30000000-0000-4000-8000-000000000001"
+	token := make([]byte, 32)
+	token[0] = 42
+	request := func(id, auth string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/v1/vaults/"+vault+"/operations/"+id+"/cancel", nil)
+		r.Header.Set("Authorization", auth)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	valid := "Bearer " + base64.RawURLEncoding.EncodeToString(token)
+	if w := request(id, ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated cancellation: %d", w.Code)
+	}
+	if w := request("invalid", valid); w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid operation id: %d", w.Code)
+	}
+	if w := request(id, valid); w.Code != http.StatusNoContent || b.operation != id {
+		t.Fatalf("valid cancellation: %d", w.Code)
+	}
+	b.err = store.ErrConflict
+	if w := request(id, valid); w.Code != http.StatusConflict {
+		t.Fatalf("committed operation: %d", w.Code)
+	}
 }
 
 func (f *fakeBackend) Authenticate(_ context.Context, v string, token []byte) (string, error) {
@@ -28,10 +69,28 @@ func (f *fakeBackend) Authenticate(_ context.Context, v string, token []byte) (s
 }
 func (f *fakeBackend) Apply(_ context.Context, op store.Operation) (int64, error) {
 	f.op = op
+	if f.applyErr != nil {
+		return 0, f.applyErr
+	}
 	if f.revoked {
 		return 0, store.ErrUnauthorized
 	}
 	return 7, nil
+}
+
+func TestQuotaResponseIsDistinctFromTransientRateLimit(t *testing.T) {
+	fake := &fakeBackend{applyErr: store.ErrQuota}
+	handler := (API{Backend: fake}).Handler()
+	token := make([]byte, 32)
+	token[0] = 42
+	body := `{"operation_id":"30000000-0000-4000-8000-000000000001","file_id":"40000000-0000-4000-8000-000000000001","base_revision":"0","kind":"put","protocol_version":1,"nonce":"AAAAAAAAAAAAAAAA","ciphertext":"AAAAAAAAAAAAAAAAAAAAAA=="}`
+	r := httptest.NewRequest(http.MethodPost, "/v1/vaults/"+vault+"/operations", strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusTooManyRequests || strings.TrimSpace(w.Body.String()) != "quota exceeded" || w.Header().Get("Retry-After") != "" {
+		t.Fatalf("quota response: %d %q", w.Code, w.Body.String())
+	}
 }
 func (f *fakeBackend) Changes(_ context.Context, v, d string, after int64, limit int) ([]store.Revision, error) {
 	if f.revoked || v != vault || d != device {
@@ -71,6 +130,38 @@ func TestAuthenticationAndDeviceIdentity(t *testing.T) {
 	fake.revoked = true
 	if w := request(auth, body); w.Code != http.StatusUnauthorized {
 		t.Fatalf("revoked token: %d", w.Code)
+	}
+}
+
+func TestAuthenticationFailuresAreBoundedWithoutChargingSuccesses(t *testing.T) {
+	handler := (API{Backend: &fakeBackend{}}).Handler()
+	token := make([]byte, 32)
+	token[0] = 42
+	request := func(remote, auth string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/changes?after=0", nil)
+		r.RemoteAddr = remote
+		r.Header.Set("Authorization", auth)
+		r.Header.Set("X-Forwarded-For", "198.51.100.2")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	valid := "Bearer " + base64.RawURLEncoding.EncodeToString(token)
+	for i := 0; i < 100; i++ {
+		if w := request("192.0.2.10:1000", valid); w.Code != http.StatusOK {
+			t.Fatalf("valid request %d: %d", i, w.Code)
+		}
+	}
+	for i := 0; i < 60; i++ {
+		if w := request("192.0.2.10:1000", "Bearer invalid"); w.Code != http.StatusUnauthorized {
+			t.Fatalf("invalid request %d: %d", i, w.Code)
+		}
+	}
+	if w := request("192.0.2.10:2000", valid); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("shared address must be limited: %d", w.Code)
+	}
+	if w := request("192.0.2.11:1000", valid); w.Code != http.StatusOK {
+		t.Fatalf("other address should remain available: %d", w.Code)
 	}
 }
 
