@@ -13,6 +13,7 @@ import type { SyncEngineOptions } from "./sync-engine";
 import { preserveLocalConflict } from "./resolve-conflict";
 import { retryableSyncError } from "./retry";
 import { listNoteHistory,restoreLocalMarkdown } from "./restore-local";
+import { excludedPath } from "./scan";
 
 const deviceID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function validLink(value:unknown):value is DeviceLink {
@@ -205,7 +206,7 @@ export default class JasyncPlugin extends Plugin {
     this.syncRunning=true;this.statusMessage="Sincronizando";this.renderStatus();
     try{
       await syncMarkdown(this.syncOptions());
-      this.autoPaused=false;this.lastSyncAt=new Date();this.statusMessage="Sincronización completada";
+      this.autoPaused=false;this.lastSyncAt=new Date();this.statusMessage="Markdown sincronizado";
     }catch(error){this.statusMessage="Requiere atención";throw error;}
     finally{this.syncRunning=false;this.renderStatus();}
   }
@@ -245,8 +246,9 @@ export default class JasyncPlugin extends Plugin {
     if(this.syncRunning){new Notice("Jasync: sincronización en curso.");return;}
     const directory=`${this.app.vault.configDir}/plugins/jasync`,prefix=`out-${this.deviceLink.deviceId.replace(/-/g,"")}`;
     const pending=await (await OperationJournal.load(new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix))).pending();
+    const unsupported=this.app.vault.getFiles().filter(file=>!excludedPath(file.path,this.app.vault.configDir) && !file.path.toLowerCase().endsWith(".md")).length;
     const when=this.lastSyncAt?this.lastSyncAt.toLocaleString():"sin confirmación en esta sesión";
-    new Notice(`Jasync: ${pending.length} operación(es) en cola; puede haber cambios aún no explorados. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."}`,12000);
+    new Notice(`Jasync: ${pending.length} operación(es) en cola; puede haber cambios aún no explorados. ${unsupported} archivo(s) no Markdown no se sincronizan. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."}`,12000);
   }
 
   async setAutoSync(enabled:boolean):Promise<void>{
