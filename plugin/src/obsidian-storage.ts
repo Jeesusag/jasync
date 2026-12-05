@@ -40,6 +40,7 @@ export class ObsidianJournalStorage implements AtomicStorage {
       records.push({index, record});
     }
     if (records.length === 2 && (records[0].record.sequence === records[1].record.sequence || Math.abs(records[0].record.sequence - records[1].record.sequence) !== 1)) throw new Error("Inconsistent journal slots; manual recovery required");
+    if (records.length === 1 && records[0].record.sequence > 1) throw new Error("Journal slot is missing; manual recovery required");
     return records.sort((a, b) => b.record.sequence - a.record.sequence);
   }
 
@@ -48,14 +49,26 @@ export class ObsidianJournalStorage implements AtomicStorage {
     return records.length ? records[0].record.payload : null;
   }
 
-  async replace(payload: string): Promise<void> {
-    const records = await this.slots();
-    const sequence = (records[0]?.record.sequence ?? 0) + 1;
+  private async write(index:number,sequence:number,payload:string):Promise<void>{
     if (!Number.isSafeInteger(sequence)) throw new Error("Journal sequence exhausted");
-    const index = records.length === 0 ? 0 : 1 - records[0].index;
     const record: RecordFile = {version: 1, sequence, payload, checksum: await checksum(sequence, payload)};
     const text = JSON.stringify(record);
     await this.adapter.write(this.paths[index], text);
     if (await this.adapter.read(this.paths[index]) !== text) throw new Error("Journal write verification failed");
+  }
+
+  async replace(payload: string): Promise<void> {
+    let records = await this.slots();
+    if(records.length===0){
+      // Both initial slots contain the same payload; losing the second one
+      // cannot silently roll a committed operation back to an empty journal.
+      await this.write(0,1,payload);await this.write(1,2,payload);return;
+    }
+    if(records.length===1){
+      // Upgrade an older one-slot journal before recording a new state.
+      await this.write(1-records[0].index,2,records[0].record.payload);
+      records=await this.slots();
+    }
+    await this.write(1-records[0].index,records[0].record.sequence+1,payload);
   }
 }

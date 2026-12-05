@@ -1,6 +1,6 @@
 # Docker experimental
 
-No utilizar con notas reales ni exponer a Internet. La sincronización del complemento, la recuperación de claves y controles de seguridad todavía están incompletos. La API no proporciona TLS ni límites de tasa. El puerto se publica solo en `127.0.0.1`; no cambiar el enlace a una interfaz pública.
+No utilizar con notas reales ni exponer a Internet. La sincronización del complemento, la recuperación de claves y controles de seguridad todavía están incompletos. La API no proporciona TLS; solo limita intentos de vinculación en memoria, por dirección de conexión, y necesita límites adicionales en el proxy. El puerto se publica solo en `127.0.0.1`; no cambiar el enlace a una interfaz pública.
 
 `compose.yaml` contiene PostgreSQL, una migración y la API. PostgreSQL no publica puertos y su volumen es exclusivo del proyecto; la API usa un usuario sin privilegios root y sistema de archivos de solo lectura. `JASYNC_CONTAINER=1` hace que la API escuche dentro del contenedor; la publicación Compose limita el acceso desde el host a loopback. Un proxy o cambio manual de puertos puede exponerla, por lo que no se debe hacer en esta etapa.
 

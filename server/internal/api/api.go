@@ -31,7 +31,7 @@ const maxRequest = 36 * 1024 * 1024
 func (a API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	mux.HandleFunc("POST /v1/pair/redeem", a.redeem)
+	mux.HandleFunc("POST /v1/pair/redeem", newPairingLimiter().wrap(a.redeem))
 	mux.HandleFunc("POST /v1/vaults/{vault}/operations", a.write)
 	mux.HandleFunc("GET /v1/vaults/{vault}/changes", a.changes)
 	mux.HandleFunc("GET /v1/vaults/{vault}/recovery", a.getRecovery)
