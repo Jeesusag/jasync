@@ -33,6 +33,7 @@ import { FolderOutgoingCommitter } from "../src/folder-outgoing-committer.ts";
 import { MixedOutgoingCommitter } from "../src/mixed-outgoing-committer.ts";
 import { applyPendingFolderReview } from "../src/review-pending-folder.ts";
 import { inspectFolderSnapshot } from "../src/folder-snapshot-history.ts";
+import { FolderSnapshotApplier } from "../src/folder-snapshot-applier.ts";
 import { ObservedPathJournal } from "../src/observed-path-journal.ts";
 import { LockedPathGuard } from "../src/locked-path-guard.ts";
 
@@ -324,6 +325,14 @@ for(let pages=0;pages<1000 && folderPage.items.length;pages++){
 assert.ok(latestFolder,"folder missing from server snapshot");
 const snapshotFolder=await inspectFolderSnapshot(vault,latestFolder,async id=>{if(id!==writerId)throw new Error("unexpected writer");return key;},cursor=>transport.revision(cursor),()=>true);
 assert.equal(snapshotFolder.folderId,folderId);assert.equal(snapshotFolder.path,"renamed-empty");assert.equal(snapshotFolder.deleted,false);assert.equal(snapshotFolder.revision,folderBase);
+const recoveredFolderIndex=new EncryptedFolderIndex(new MemoryStorage(),folderIndexKey,vault,folderId);
+const recoveredFolderCatalog=new EncryptedCatalog(new MemoryStorage(),folderCatalogKey,vault,writerId,".obsidian",true);
+const recoveredFolderView={async listEntries(){return [{path:"renamed-empty",kind:"folder"}];}};
+const recoveredFolder=new FolderSnapshotApplier({vaultId:vault,source:recoveredFolderView,catalog:recoveredFolderCatalog,indexFor:async()=>recoveredFolderIndex,keyFor:async id=>{if(id!==writerId)throw new Error("unexpected writer");return key;},readRevision:cursor=>transport.revision(cursor),isActive:()=>true});
+await recoveredFolder.applyReviewed(latestFolder,snapshotFolder.proof);
+await recoveredFolder.applyReviewed(latestFolder,snapshotFolder.proof);
+assert.equal((await recoveredFolderIndex.get()).revision,folderBase);
+assert.deepEqual(await recoveredFolderCatalog.list(),[{fileId:folderId,path:"renamed-empty",kind:"folder"}]);
 // Exercise the experimental local queue and catalog with server
 // revisions. The folder view remains synthetic and no real paths are touched.
 const localFolderCatalogStorage=new MemoryStorage(),localFolderCatalog=new EncryptedCatalog(localFolderCatalogStorage,folderCatalogKey,vault,writerId,".obsidian",true);
