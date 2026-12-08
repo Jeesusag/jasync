@@ -1,12 +1,14 @@
 # ADR 005: barrera de compatibilidad para formatos cifrados
 
-Estado: diseño pendiente de implementación y auditoría. No autoriza activar carpetas ni otros formatos nuevos.
+Estado: implementación parcial y pendiente de auditoría. No autoriza activar carpetas ni otros formatos nuevos.
 
 Avance parcial: la migración 007 y una API autenticada registran y consultan declaraciones de soporte de carpeta por dispositivo activo, con estado desconocido por defecto. Se serializan con la vinculación y revocación bajo el bloqueo de bóveda. El complemento actual declara que no admite carpetas completas y verifica su propio estado cuando el servidor anuncia estas capacidades; también dispone de un lector estricto del inventario, aún no conectado a una transición. El inventario es informativo: no comprueba ejecutables, no establece una barrera de downgrade y no activa el formato.
 
 Un comando experimental muestra las declaraciones y distingue al dispositivo actual. La presentación aclara que son datos sujetos a cambios y no activa el formato; se probó con un adaptador simulado, no en Obsidian real.
 
 Un ensayo con dos restauraciones sintéticas conservó declaraciones `false`, desconocida y `true` de un dispositivo revocado, y verificó el inventario con un rol restringido. La recuperación operativa y los cambios de servicio en la infraestructura elegida no se han validado.
+
+La barrera experimental de la base impide la entrada de dispositivos no declarados tras la activación. Las rutas actuales de revisiones, snapshot, historial y cancelación rechazan el modo activado dentro de la misma transacción que bloquea la bóveda; las señales de eventos antiguas dejan de autorizarse. Las capacidades devuelven `revision_protocol: 0` en ese modo. Una prueba controlada comprobó que una lectura y una escritura antiguas que esperan a la activación son rechazadas. Todavía no existen las rutas nuevas de revisiones ni una transición operativa completa: activar ahora la barrera detendría la sincronización. Una instancia antigua en ejecución que ignore estas comprobaciones sigue siendo un riesgo y debe detenerse durante la actualización.
 
 ## Problema
 

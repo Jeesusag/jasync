@@ -21,7 +21,8 @@ func (s Store) SnapshotPage(ctx context.Context, vaultID, deviceID string, cut *
 	}
 	defer tx.Rollback(ctx)
 	var current int64
-	err = tx.QueryRow(ctx, `SELECT cursor FROM vaults WHERE id=$1 FOR UPDATE`, vaultID).Scan(&current)
+	var folderEnabled bool
+	err = tx.QueryRow(ctx, `SELECT cursor,folder_v4_enabled FROM vaults WHERE id=$1 FOR UPDATE`, vaultID).Scan(&current, &folderEnabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil, ErrUnauthorized
 	}
@@ -34,6 +35,9 @@ func (s Store) SnapshotPage(ctx context.Context, vaultID, deviceID string, cut *
 	}
 	if !active {
 		return 0, nil, ErrUnauthorized
+	}
+	if folderEnabled {
+		return 0, nil, ErrFolderMode
 	}
 	selected := current
 	if cut != nil {

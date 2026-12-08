@@ -85,4 +85,21 @@ func TestFolderPairingHTTPWithEnabledFence(t *testing.T) {
 	if modeResponse.Code != http.StatusOK || modeResponse.Body.String() != "{\"folder_v4_enabled\":true}\n" {
 		t.Fatalf("enabled mode HTTP read: %d", modeResponse.Code)
 	}
+	capRequest := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/capabilities", nil)
+	capRequest.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(credential))
+	capResponse := httptest.NewRecorder()
+	h.ServeHTTP(capResponse, capRequest)
+	var advertised struct {
+		RevisionProtocol int `json:"revision_protocol"`
+	}
+	if capResponse.Code != http.StatusOK || json.Unmarshal(capResponse.Body.Bytes(), &advertised) != nil || advertised.RevisionProtocol != 0 {
+		t.Fatalf("legacy protocol advertised after activation: %d", capResponse.Code)
+	}
+	changes := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/changes?after=0", nil)
+	changes.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(credential))
+	blocked := httptest.NewRecorder()
+	h.ServeHTTP(blocked, changes)
+	if blocked.Code == http.StatusOK {
+		t.Fatal("legacy changes allowed after activation")
+	}
 }

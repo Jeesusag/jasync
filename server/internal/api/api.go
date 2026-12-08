@@ -78,7 +78,8 @@ func (a API) Handler() http.Handler {
 // This advertises only guarantees implemented by this server process. It
 // cannot establish that every instance behind a proxy runs the same version.
 func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.device(w, r); !ok {
+	device, ok := a.device(w, r)
+	if !ok {
 		return
 	}
 	cancellation := 0
@@ -106,8 +107,17 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 		deviceReadback = 1
 	}
 	folderMode := 0
-	if _, ok := a.Backend.(folderModeBackend); ok {
+	revisionProtocol := 1
+	if backend, ok := a.Backend.(folderModeBackend); ok {
 		folderMode = 1
+		enabled, err := backend.FolderV4Mode(r.Context(), r.PathValue("vault"), device)
+		if err != nil {
+			recoveryError(w, err)
+			return
+		}
+		if enabled {
+			revisionProtocol = 0
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
@@ -121,7 +131,7 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 		DeviceCapabilities       int `json:"device_capabilities"`
 		DeviceCapabilityReadback int `json:"device_capability_readback"`
 		FolderModeReadback       int `json:"folder_mode_readback"`
-	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: 1, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices, DeviceCapabilityReadback: deviceReadback, FolderModeReadback: folderMode})
+	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: revisionProtocol, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices, DeviceCapabilityReadback: deviceReadback, FolderModeReadback: folderMode})
 }
 
 type snapshotBackend interface {

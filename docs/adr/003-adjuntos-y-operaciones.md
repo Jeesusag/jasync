@@ -49,4 +49,4 @@ Por defecto la revisión de carpeta espera mientras exista cualquier operación 
 
 Antes de activar este formato faltan negociación entre versiones; integración y conciliación de índices y lápidas de carpetas; creación, movimiento y borrado recuperables para carpetas y descendientes; instantáneas y colisiones entre archivos y carpetas; captura de eventos sin conexión; compatibilidad con clientes antiguos y pruebas de interrupción. No generar entradas de carpeta en una bóveda operativa mientras esos componentes no estén terminados y validados.
 
-La barrera de compatibilidad propuesta y sus carreras pendientes se describen en [ADR 005](005-negociacion-formatos.md); sigue siendo un diseño, no una negociación implementada.
+La barrera de compatibilidad parcialmente implementada y sus carreras pendientes se describen en [ADR 005](005-negociacion-formatos.md); la negociación completa todavía no está disponible.

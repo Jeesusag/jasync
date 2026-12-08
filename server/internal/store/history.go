@@ -17,7 +17,7 @@ func (s Store) Revision(ctx context.Context, vaultID, deviceID string, cursor in
 		return Revision{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = lockActiveDevice(ctx, tx, vaultID, deviceID); err != nil {
+	if err = lockLegacyDevice(ctx, tx, vaultID, deviceID); err != nil {
 		return Revision{}, err
 	}
 	var r Revision
@@ -45,7 +45,7 @@ func (s Store) History(ctx context.Context, vaultID, deviceID, fileID string, be
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if err = lockActiveDevice(ctx, tx, vaultID, deviceID); err != nil {
+	if err = lockLegacyDevice(ctx, tx, vaultID, deviceID); err != nil {
 		return nil, err
 	}
 	rows, err := tx.Query(ctx, `SELECT cursor,file_id::text,operation_id::text,device_id::text,base_cursor,kind,protocol_version,nonce,ciphertext FROM revisions WHERE vault_id=$1 AND file_id=$2 AND ($3=0 OR cursor<$3) ORDER BY cursor DESC LIMIT 1`, vaultID, fileID, before)

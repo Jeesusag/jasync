@@ -37,6 +37,22 @@ func lockActiveDevice(ctx context.Context, tx pgx.Tx, vaultID, deviceID string) 
 	return nil
 }
 
+// lockLegacyDevice makes the mode check under the vault lock; a preflight
+// outside the transaction would race with activation and subsequent writes.
+func lockLegacyDevice(ctx context.Context, tx pgx.Tx, vaultID, deviceID string) error {
+	if err := lockActiveDevice(ctx, tx, vaultID, deviceID); err != nil {
+		return err
+	}
+	var enabled bool
+	if err := tx.QueryRow(ctx, `SELECT folder_v4_enabled FROM vaults WHERE id=$1`, vaultID).Scan(&enabled); err != nil {
+		return err
+	}
+	if enabled {
+		return ErrFolderMode
+	}
+	return nil
+}
+
 // SetRecovery is write-once. Rotation or replacement requires a future protocol.
 func (s Store) SetRecovery(ctx context.Context, vaultID, deviceID string, e RecoveryEnvelope) error {
 	if e.Version != 1 || e.KDF != RecoveryKDF || len(e.Salt) != 16 || len(e.Nonce) != 12 || len(e.Ciphertext) != 48 {

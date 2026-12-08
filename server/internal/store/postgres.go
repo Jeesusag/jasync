@@ -1,5 +1,5 @@
-// Package store contains the experimental PostgreSQL revision store.
-// It is not yet connected to an authenticated API or a production client.
+// Package store contains the experimental PostgreSQL revision store used by
+// the authenticated API. It is not ready for production use.
 package store
 
 import (
@@ -20,6 +20,7 @@ var (
 	ErrInvalid        = errors.New("invalid operation")
 	ErrQuota          = errors.New("encrypted revision quota exceeded")
 	ErrCancelled      = errors.New("operation cancelled")
+	ErrFolderMode     = errors.New("legacy revision protocol unavailable for folder-enabled vault")
 )
 
 const DefaultQuotaBytes int64 = 2 * 1024 * 1024 * 1024
@@ -73,7 +74,7 @@ func (s Store) Authenticate(ctx context.Context, vaultID string, token []byte) (
 // DeviceActive is used to recheck a WebSocket ticket after revocation.
 func (s Store) DeviceActive(ctx context.Context, vaultID, deviceID string) (bool, error) {
 	var active bool
-	err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL)`, vaultID, deviceID).Scan(&active)
+	err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices d JOIN vaults v ON v.id=d.vault_id WHERE d.vault_id=$1 AND d.id=$2 AND d.revoked_at IS NULL AND NOT v.folder_v4_enabled)`, vaultID, deviceID).Scan(&active)
 	return active, err
 }
 
@@ -88,7 +89,8 @@ func (s Store) Changes(ctx context.Context, vaultID, deviceID string, after int6
 	}
 	defer tx.Rollback(ctx)
 	var cursor int64
-	if err = tx.QueryRow(ctx, `SELECT cursor FROM vaults WHERE id=$1 FOR UPDATE`, vaultID).Scan(&cursor); err != nil {
+	var folderEnabled bool
+	if err = tx.QueryRow(ctx, `SELECT cursor,folder_v4_enabled FROM vaults WHERE id=$1 FOR UPDATE`, vaultID).Scan(&cursor, &folderEnabled); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrUnauthorized
 		}
@@ -100,6 +102,9 @@ func (s Store) Changes(ctx context.Context, vaultID, deviceID string, after int6
 	}
 	if !authorized {
 		return nil, ErrUnauthorized
+	}
+	if folderEnabled {
+		return nil, ErrFolderMode
 	}
 	if after > cursor {
 		return nil, ErrInvalid
@@ -165,7 +170,8 @@ func (s Store) Apply(ctx context.Context, op Operation) (int64, error) {
 		return 0, err
 	}
 	var cursor, storedBytes int64
-	if err = tx.QueryRow(ctx, `SELECT cursor,stored_ciphertext_bytes FROM vaults WHERE id=$1 FOR UPDATE`, op.VaultID).Scan(&cursor, &storedBytes); err != nil {
+	var folderEnabled bool
+	if err = tx.QueryRow(ctx, `SELECT cursor,stored_ciphertext_bytes,folder_v4_enabled FROM vaults WHERE id=$1 FOR UPDATE`, op.VaultID).Scan(&cursor, &storedBytes, &folderEnabled); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, ErrUnauthorized
 		}
@@ -177,6 +183,9 @@ func (s Store) Apply(ctx context.Context, op Operation) (int64, error) {
 	}
 	if !authorized {
 		return 0, ErrUnauthorized
+	}
+	if folderEnabled {
+		return 0, ErrFolderMode
 	}
 	want := digest(op)
 	var priorHash []byte

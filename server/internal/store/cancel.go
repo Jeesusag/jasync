@@ -20,7 +20,7 @@ func (s Store) CancelOperation(ctx context.Context, vaultID, deviceID, operation
 	if err = migrations.VerifyForWrite(ctx, tx); err != nil {
 		return err
 	}
-	if err = lockActiveDevice(ctx, tx, vaultID, deviceID); err != nil {
+	if err = lockLegacyDevice(ctx, tx, vaultID, deviceID); err != nil {
 		return err
 	}
 	var committed bool
@@ -65,7 +65,7 @@ func (s Store) VerifyCancellation(ctx context.Context, vaultID, deviceID, operat
 	if err = migrations.VerifyForWrite(ctx, tx); err != nil {
 		return err
 	}
-	if err = lockActiveDevice(ctx, tx, vaultID, deviceID); err != nil {
+	if err = lockLegacyDevice(ctx, tx, vaultID, deviceID); err != nil {
 		return err
 	}
 	var valid bool
