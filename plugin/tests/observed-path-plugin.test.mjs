@@ -1,0 +1,78 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+
+const stub=`
+export class TFile {constructor(path){this.path=path;}}
+export class TFolder {constructor(path){this.path=path;}}
+globalThis.__jasyncTestFile=TFile;
+export class Plugin {
+  constructor(app){this.app=app;}
+  addStatusBarItem(){return {setText(){}};} addSettingTab(){} addCommand(){}
+  registerEvent(){} registerDomEvent(){} registerInterval(){} async loadData(){return null;}
+}
+export class App {} export class Modal {} export class Notice {} export class Setting {}
+export class PluginSettingTab {constructor(app,plugin){this.app=app;this.plugin=plugin;}}
+`;
+const bundled=await build({entryPoints:[new URL("../src/main.ts",import.meta.url).pathname],bundle:true,write:false,platform:"node",format:"cjs",plugins:[{name:"mock-obsidian",setup(builder){
+  builder.onResolve({filter:/^obsidian$/},()=>({path:"mock",namespace:"mock-obsidian"}));
+  builder.onLoad({filter:/.*/,namespace:"mock-obsidian"},()=>({contents:stub,loader:"js"}));
+}}]});
+const moduleObject={exports:{}};new Function("module","exports",bundled.outputFiles[0].text)(moduleObject,moduleObject.exports);
+const Plugin=moduleObject.exports.default;
+
+async function setup(){
+  const oldWindow=globalThis.window,oldDocument=globalThis.document;
+  const timers=[];globalThis.window={setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){},setInterval:()=>1};
+  globalThis.document={visibilityState:"visible"};
+  const files=new Map(),handlers=new Map();let fail=false;
+  const adapter={exists:async path=>files.has(path),read:async path=>{if(!files.has(path))throw new Error("missing");return files.get(path);},write:async(path,value)=>{if(fail)throw new Error("disk full");files.set(path,value);}};
+  const app={vault:{adapter,configDir:".obsidian",on:(name,fn)=>{handlers.set(name,fn);return {};},getFiles:()=>[]},workspace:{onLayoutReady:fn=>fn()},secretStorage:{getSecret:()=>"A".repeat(43)}};
+  const plugin=new Plugin(app);await plugin.onload();
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const session={isUnlocked:true,deviceKey:async()=>key,lock(){this.isUnlocked=false;}};plugin.keySession=session;
+  plugin.deviceLink={serverUrl:"https://example.test",vaultId:"10000000-0000-4000-8000-000000000001",deviceId:"20000000-0000-4000-8000-000000000001",secretId:"jasync-20000000000040008000000000000001"};
+  return {plugin,session,handlers,files,runTimer:()=>{const fn=timers.shift();if(!fn)throw new Error("missing timer");fn();},failWrites:value=>{fail=value;},restore:()=>{globalThis.window=oldWindow;globalThis.document=oldDocument;}};
+}
+
+test("Obsidian rename capture persists encrypted event and reloads it after locking",async()=>{
+  const s=await setup();try{
+    s.handlers.get("rename")(new globalThis.__jasyncTestFile("after.md"),"before.md");await s.plugin.observedWrites;
+    assert.equal((await s.plugin.observedWorker.snapshot()).events.length,1);
+    for(const value of s.files.values())assert.ok(!value.includes("before.md"));
+    s.plugin.lockKeySession();assert.equal(s.session.isUnlocked,false);assert.equal(s.plugin.observedMoves.length,0);
+    s.session.isUnlocked=true;await s.plugin.loadObservedPaths();
+    assert.deepEqual(s.plugin.observedMoves.map(({type,from,to})=>({type,from,to})),[{type:"move",from:"before.md",to:"after.md"}]);
+  }finally{s.restore();}
+});
+
+test("captured untracked move is removed only after the worker verifies it",async()=>{
+  const s=await setup();try{
+    s.handlers.get("rename")(new globalThis.__jasyncTestFile("after.md"),"before.md");await s.plugin.observedWrites;
+    await new Promise(resolve=>setImmediate(resolve));s.runTimer();
+    for(let i=0;i<100 && s.plugin.syncRunning;i++)await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(s.plugin.syncRunning,false);assert.equal(s.plugin.observedMoves.length,0);
+    assert.equal((await s.plugin.observedWorker.snapshot()).events.length,0);
+  }finally{s.restore();}
+});
+
+test("failed capture stays visible and blocks synchronization and locking",async()=>{
+  const s=await setup();try{
+    s.failWrites(true);s.handlers.get("delete")(new globalThis.__jasyncTestFile("lost.md"));
+    await assert.rejects(s.plugin.observedWrites,/disk full/);assert.equal(s.plugin.observedFault,true);
+    assert.equal(s.plugin.observedMoves[0].path,"lost.md");assert.throws(()=>s.plugin.lockKeySession(),/pendientes/);
+    await assert.rejects(s.plugin.syncTestVault(),/disk full|requiere recuperación/);
+  }finally{s.restore();}
+});
+
+test("events captured while reopening follow recovered events and invalidate older sync sessions",async()=>{
+  const s=await setup();try{
+    s.handlers.get("rename")(new globalThis.__jasyncTestFile("after.md"),"before.md");await s.plugin.observedWrites;
+    s.plugin.lockKeySession();s.session.isUnlocked=true;
+    const oldOptions=s.plugin.syncOptions();assert.equal(oldOptions.isActive(),true);
+    s.handlers.get("delete")(new globalThis.__jasyncTestFile("other.md"));assert.equal(oldOptions.isActive(),false);
+    await s.plugin.observedWrites;
+    assert.deepEqual(s.plugin.observedMoves.map(event=>event.type),["move","delete"]);
+    assert.deepEqual((await s.plugin.observedWorker.snapshot()).events.map(item=>item.event.type),["move","delete"]);
+  }finally{s.restore();}
+});

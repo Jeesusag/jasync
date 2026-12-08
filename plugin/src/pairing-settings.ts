@@ -46,7 +46,7 @@ export class PairingSettings extends PluginSettingTab {
         void this.plugin.syntheticProbe().then(path=>{new Notice(`Jasync: nota sintética recuperada: ${path}`,10000);button.setDisabled(false);})
           .catch(()=>{new Notice("Jasync: no se pudo completar la prueba sintética; los datos pendientes se conservan para revisión.",10000);button.setDisabled(false);});
       }));
-      new Setting(container).addButton(button=>button.setButtonText("Bloquear clave").onClick(()=>{if(this.plugin.isSyncRunning){new Notice("Jasync: espera a que termine la sincronización.");return;}this.plugin.stopNotifications();session.lock();this.plugin.renderStatus();this.display();}));
+      new Setting(container).addButton(button=>button.setButtonText("Bloquear clave").onClick(()=>{try{this.plugin.lockKeySession();this.display();}catch{new Notice("Jasync: espera a que terminen los cambios de ruta o revisa el almacenamiento.",10000);}}));
       return;
     }
     const pending=session.pendingCode;

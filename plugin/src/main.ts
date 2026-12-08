@@ -27,8 +27,9 @@ import { prepareSnapshotReview } from "./snapshot-review";
 import { prepareInitialQueuedReview } from "./initial-queue-review";
 import { prepareInitialCollisionReview } from "./initial-collision-review";
 import { resolveInitialCollision } from "./initial-collision-resolve";
-import { attemptObservedPath } from "./observed-path-buffer";
 import type { ObservedPathEvent } from "./observed-path-buffer";
+import { ObservedPathJournal } from "./observed-path-journal";
+import { ObservedPathWorker } from "./observed-path-worker";
 
 const deviceID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function validLink(value:unknown):value is DeviceLink {
@@ -83,6 +84,12 @@ export default class JasyncPlugin extends Plugin {
   private statusMessage="Sin sincronizar";
   private observedMoves:ObservedPathEvent[]=[];
   private observedBlocked=false;
+  private observedFault=false;
+  private observedWorker:ObservedPathWorker|null=null;
+  private observedLoad:Promise<void>|null=null;
+  private observedWrites:Promise<void>=Promise.resolve();
+  private observedSaving=0;
+  private observedGeneration=0;
   private moveTimer:number|null=null;
   private notifications:LiveNotifications|null=null;
 
@@ -104,7 +111,8 @@ export default class JasyncPlugin extends Plugin {
       void this.showSyncStatus().catch(()=>new Notice("Jasync: no se pudo leer el estado local; no se han descartado cambios.",10000));
     }});
     this.addCommand({id:"retry-observed-path-experimental",name:"Reintentar cambio de ruta observado",callback:()=>{
-      if(!this.observedMoves.length){new Notice("Jasync: no hay cambios observados en memoria.");return;}
+      if(this.observedFault){new Notice("Jasync: el diario de rutas requiere recuperación; conserva los archivos y revisa el almacenamiento.",12000);return;}
+      if(!this.observedMoves.length){new Notice("Jasync: no hay cambios observados pendientes.");return;}
       this.observedBlocked=false;this.scheduleObservedMoves(0);
       new Notice("Jasync: se reintentará el cambio observado; si requiere revisión, la sincronización permanecerá pausada.",10000);
     }});
@@ -112,15 +120,13 @@ export default class JasyncPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("modify",()=>this.scheduleAutoSync()));
     this.registerEvent(this.app.vault.on("delete",file=>{
       if((file instanceof TFile || file instanceof TFolder) && this.alive && this.layoutReady && this.deviceLink && this.keySession.isUnlocked){
-        if(this.observedMoves.length>=1000){this.autoPaused=true;this.renderStatus();new Notice("Jasync: demasiados cambios de ruta pendientes; revisa la bóveda antes de continuar.",12000);}
-        else{this.observedMoves.push({type:file instanceof TFolder?"folder-delete":"delete",path:file.path});this.scheduleObservedMoves();}
+        this.captureObservedPath({type:file instanceof TFolder?"folder-delete":"delete",path:file.path});
       }
       this.scheduleAutoSync();
     }));
     this.registerEvent(this.app.vault.on("rename",(file,oldPath)=>{
       if((file instanceof TFile || file instanceof TFolder) && this.alive && this.layoutReady && this.deviceLink && this.keySession.isUnlocked){
-        if(this.observedMoves.length>=1000){this.autoPaused=true;this.renderStatus();new Notice("Jasync: demasiados movimientos pendientes; revisa la bóveda antes de continuar.",12000);}
-        else{this.observedMoves.push({type:file instanceof TFolder?"folder-move":"move",from:oldPath,to:file.path});this.scheduleObservedMoves();}
+        this.captureObservedPath({type:file instanceof TFolder?"folder-move":"move",from:oldPath,to:file.path});
       }
       this.scheduleAutoSync();
     }));
@@ -360,6 +366,8 @@ export default class JasyncPlugin extends Plugin {
     if(!this.keySession.isUnlocked || !this.deviceLink)throw new Error("Vincula el dispositivo y desbloquea la clave primero");
     this.syncRunning=true;this.statusMessage="Sincronizando";this.renderStatus();
     try{
+      await this.loadObservedPaths();await this.observedWrites;
+      if(this.observedFault)throw new Error("El diario de rutas requiere recuperación");
       await syncMarkdown(this.syncOptions());
       this.autoPaused=this.observedBlocked;this.lastSyncAt=new Date();this.statusMessage=this.observedMoves.length?"Cambios de ruta pendientes":"Ciclo de prueba completado";
     }catch(error){this.statusMessage="Requiere atención";throw error;}
@@ -368,11 +376,12 @@ export default class JasyncPlugin extends Plugin {
 
   private syncOptions():SyncEngineOptions{
     const link=this.deviceLink;if(!link)throw new Error("Device not linked");
+    const observedGeneration=this.observedGeneration;
     const vault=new ObsidianMarkdownVault(this.app.vault),directory=`${this.app.vault.configDir}/plugins/jasync`;
     const source={list:()=>vault.listBinary(),readBinary:(path:string)=>vault.readBinary(path)};
     const binary=this.attachmentsEnabled?{source,vault:new GuardedBinaryVault(source,vault),reviewOnly:true}:undefined;
     const deferredPaths=this.observedMoves.filter(move=>move.deferred || this.observedBlocked).map(move=>"from" in move?{from:move.from,to:move.to,folder:move.type==="folder-move"}:{from:move.path,folder:move.type==="folder-delete"});
-    return {vaultId:link.vaultId,deviceId:link.deviceId,configDir:this.app.vault.configDir,source:vault,vault,binary,deferredPaths,storage:prefix=>new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix),transport:this.recoveryTransport(),deviceKey:(id,purpose)=>this.keySession.deviceKey(id,purpose),isActive:()=>this.alive && this.keySession.isUnlocked,approveNew:true};
+    return {vaultId:link.vaultId,deviceId:link.deviceId,configDir:this.app.vault.configDir,source:vault,vault,binary,deferredPaths,storage:prefix=>new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix),transport:this.recoveryTransport(),deviceKey:(id,purpose)=>this.keySession.deviceKey(id,purpose),isActive:()=>this.alive && this.keySession.isUnlocked && observedGeneration===this.observedGeneration,approveNew:true};
   }
 
   async resolveTestConflict():Promise<string>{
@@ -391,7 +400,12 @@ export default class JasyncPlugin extends Plugin {
     this.syncRunning=true;try{return await restoreLocalMarkdown(this.syncOptions(),path,revision);}finally{this.syncRunning=false;}
   }
 
-  get isSyncRunning():boolean{return this.syncRunning;}
+  get isSyncRunning():boolean{return this.syncRunning || this.observedSaving>0 || this.observedLoad!==null || this.observedFault;}
+
+  lockKeySession():void{
+    if(this.isSyncRunning)throw new Error("Hay cambios de ruta o almacenamiento pendientes de revisión");
+    this.stopNotifications();this.observedWorker=null;this.observedMoves=[];this.keySession.lock();this.renderStatus();
+  }
 
   renderStatus():void{
     if(!this.statusItem)return;
@@ -438,6 +452,42 @@ export default class JasyncPlugin extends Plugin {
     this.attachmentsEnabled=enabled;this.autoPaused=false;if(enabled)this.scheduleAutoSync();
   }
 
+  private observedStorageFailure():void{
+    if(!this.observedFault)new Notice("Jasync: no se pudo guardar o recuperar el diario de rutas. Conserva los archivos y revisa el almacenamiento antes de continuar.",15000);
+    this.observedFault=true;this.observedBlocked=true;this.autoPaused=true;this.statusMessage="Diario de rutas requiere revisión";this.stopNotifications();this.renderStatus();
+  }
+
+  private loadObservedPaths():Promise<void>{
+    if(this.observedWorker)return Promise.resolve();
+    if(this.observedLoad)return this.observedLoad;
+    const task=(async()=>{
+      const link=this.deviceLink;if(!link || !this.keySession.isUnlocked || !this.alive)throw new Error("Observed path session unavailable");
+      const key=await this.keySession.deviceKey(link.deviceId,"intent");
+      if(!this.alive || !this.keySession.isUnlocked || this.deviceLink!==link)throw new Error("Observed path session closed");
+      const directory=`${this.app.vault.configDir}/plugins/jasync`,suffix=link.deviceId.replace(/-/g,"");
+      const raw=new ObsidianJournalStorage(this.app.vault.adapter,directory,`observed-${suffix}`);
+      const check=()=>{if(!this.alive || !this.keySession.isUnlocked || this.deviceLink!==link)throw new Error("Observed path session closed");};
+      const storage={read:async()=>{check();const value=await raw.read();check();return value;},replace:async(value:string)=>{check();await raw.replace(value);check();}};
+      const journal=new ObservedPathJournal(storage,key,link.vaultId,link.deviceId);
+      const worker=new ObservedPathWorker(journal,move=>move.type==="move"?recordObservedMove(this.syncOptions(),move.from,move.to):move.type==="delete"?recordObservedDelete(this.syncOptions(),move.path):"from" in move?recordObservedFolderChange(this.syncOptions(),{type:"folder-move",from:move.from,to:move.to}):recordObservedFolderChange(this.syncOptions(),{type:"folder-delete",path:move.path}));
+      const state=await worker.snapshot();check();
+      if(state.overflowed)throw new Error("Observed path overflow requires manual recovery");
+      this.observedMoves.unshift(...state.events.map(item=>item.event));this.observedWorker=worker;
+    })();
+    this.observedLoad=task.then(()=>{this.observedLoad=null;},error=>{this.observedLoad=null;this.observedStorageFailure();throw error;});
+    return this.observedLoad;
+  }
+
+  private captureObservedPath(event:ObservedPathEvent):void{
+    this.observedGeneration++;this.observedMoves.push(event);this.observedSaving++;
+    const task=this.observedWrites.then(async()=>{
+      await this.loadObservedPaths();
+      if(!this.observedWorker || !await this.observedWorker.record(event))throw new Error("Observed path journal overflow");
+    });
+    this.observedWrites=task.catch(error=>{this.observedStorageFailure();throw error;}).finally(()=>{this.observedSaving--;});
+    void this.observedWrites.then(()=>this.scheduleObservedMoves(),()=>undefined);
+  }
+
   private scheduleObservedMoves(delay=250):void{
     if(!this.alive || this.observedBlocked || this.moveTimer!==null || !this.observedMoves.length)return;
     this.moveTimer=window.setTimeout(()=>{
@@ -447,10 +497,11 @@ export default class JasyncPlugin extends Plugin {
       if(!this.layoutReady || !this.deviceLink || !this.keySession.isUnlocked)return;
       this.syncRunning=true;
       let deferred=false;
-      const action=attemptObservedPath(this.observedMoves,move=>move.type==="move"?recordObservedMove(this.syncOptions(),move.from,move.to):move.type==="delete"?recordObservedDelete(this.syncOptions(),move.path):"from" in move?recordObservedFolderChange(this.syncOptions(),{type:"folder-move",from:move.from,to:move.to}):recordObservedFolderChange(this.syncOptions(),{type:"folder-delete",path:move.path}));
+      const action=(async()=>{await this.loadObservedPaths();await this.observedWrites;if(!this.observedWorker)throw new Error("Observed path journal unavailable");return this.observedWorker.process();})();
       void action.then(result=>{
+        if(result==="recorded" || result==="untracked")this.observedMoves.shift();
         if(result==="recorded"){this.statusMessage="Cambio de ruta en cola";this.renderStatus();}
-        if(result==="deferred")deferred=true;
+        if(result==="deferred"){if(this.observedMoves[0])this.observedMoves[0].deferred=true;deferred=true;}
         if(result==="review"){
           this.observedBlocked=true;this.autoPaused=true;this.statusMessage="Cambio de ruta requiere revisión";this.renderStatus();
           new Notice("Jasync: un cambio de ruta requiere revisión y sigue en memoria. Resuelve el problema y reinténtalo antes de sincronizar.",12000);
@@ -463,7 +514,7 @@ export default class JasyncPlugin extends Plugin {
   }
 
   scheduleAutoSync(delay=1500):void{
-    if(this.alive && this.layoutReady && this.keySession.isUnlocked)this.scheduleObservedMoves();
+    if(this.alive && this.layoutReady && this.keySession.isUnlocked && !this.observedFault)void this.loadObservedPaths().then(()=>this.scheduleObservedMoves(),()=>undefined);
     if(!this.alive || !this.layoutReady || !this.autoSync || this.autoPaused || this.observedBlocked || !this.keySession.isUnlocked){this.stopNotifications();return;}
     if(document.visibilityState==="visible" && navigator.onLine!==false)this.ensureNotifications();else this.stopNotifications();
     // Keep an existing timer, including the longer retry delay after outages.
@@ -479,5 +530,5 @@ export default class JasyncPlugin extends Plugin {
     },delay);
   }
 
-  onunload():void { this.alive=false;this.stopNotifications();if(this.autoTimer!==null)window.clearTimeout(this.autoTimer);if(this.moveTimer!==null)window.clearTimeout(this.moveTimer);this.observedMoves=[];this.keySession.lock(); }
+  onunload():void { this.alive=false;this.stopNotifications();if(this.autoTimer!==null)window.clearTimeout(this.autoTimer);if(this.moveTimer!==null)window.clearTimeout(this.moveTimer);this.observedWorker=null;this.observedMoves=[];this.keySession.lock(); }
 }
