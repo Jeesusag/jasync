@@ -3,6 +3,18 @@ import assert from "node:assert/strict";
 import { scanMarkdown } from "../src/scan.ts";
 
 const id="40000000-0000-4000-8000-000000000001",id2="40000000-0000-4000-8000-000000000002";
+test("tracked folders are not scanned as notes and block a file with the same portable path",async()=>{
+  const catalog={list:async()=>[{fileId:id,path:"Notes.md",kind:"folder"}]},index=async()=>{throw new Error("folder index must not be opened as a file");};
+  const empty=await scanMarkdown({list:async()=>[],readText:async()=>""},catalog,index,true);
+  assert.deepEqual(empty.missing,[]);assert.deepEqual(empty.blocked,[]);
+  const collision=await scanMarkdown({list:async()=>["notes.md"],readText:async()=>{throw new Error("must not read");}},catalog,index,true);
+  assert.deepEqual(collision.newPaths,[]);assert.deepEqual(collision.blocked,[{path:"notes.md",reason:"path-collision"}]);
+});
+test("a note inside a tracked folder uses its file index",async()=>{
+  const catalog={list:async()=>[{fileId:id,path:"notes",kind:"folder"},{fileId:id2,path:"notes/a.md"}]};
+  const result=await scanMarkdown({list:async()=>["notes/a.md"],readText:async()=>"base"},catalog,async fileId=>({get:async()=>{assert.equal(fileId,id2);return {fileId,revision:"1",path:"notes/a.md",content:"base"};}}),true);
+  assert.deepEqual(result.unchanged,[{fileId:id2,path:"notes/a.md"}]);assert.deepEqual(result.missing,[]);assert.deepEqual(result.blocked,[]);
+});
 test("scan distinguishes changes from missing files without deleting",async()=>{
   const catalog={list:async()=>[{fileId:id,path:"note.md"},{fileId:id2,path:"missing.md"}]};
   const source={list:async()=>["note.md","new.md",".obsidian/private.md",".git/secret.md"],readText:async()=>"local edit"};

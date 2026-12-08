@@ -1,0 +1,28 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { findInitialQueuedCollisionV2,checkInitialQueuedPathsV2 } from "../src/preflight-initial.ts";
+import { sealFolderOperationV2 } from "../src/folder-operation.ts";
+import { sealPendingEnvelope } from "../src/pending-envelope.ts";
+
+const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001",remoteId="40000000-0000-4000-8000-000000000001",localId="40000000-0000-4000-8000-000000000002";
+const pending=[{fileId:localId,baseRevision:"0"}],catalog=path=>({list:async()=>[{fileId:localId,path}]}),check=()=>{};
+const revision=op=>({cursor:"1",file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,payload_format:op.payloadFormat,nonce:op.nonce,ciphertext:op.ciphertext});
+const source=item=>({snapshot:async(cut,after)=>after?{cut,items:[],nextAfter:""}:{cut:"1",items:[item],nextAfter:item.file_id},revision:async()=>{throw new Error("unexpected history");}});
+
+test("v2 initial inventory detects a remote folder colliding with a queued creation",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),op=await sealFolderOperationV2(key,vault,device,remoteId,"0",{version:4,type:"folder",action:"create",path:"Notes"}),r=revision(op);
+  const collision=await findInitialQueuedCollisionV2(vault,".obsidian",pending,catalog("notes"),source(r),async()=>key,check);
+  assert.equal(collision.localFileId,localId);assert.equal(collision.kind,"folder");assert.equal(collision.path,"Notes");
+  await assert.rejects(checkInitialQueuedPathsV2(vault,".obsidian",pending,catalog("notes"),source(r),async()=>key,check),/colisión inicial/);
+  assert.equal(await findInitialQueuedCollisionV2(vault,".obsidian",pending,catalog("other"),source(r),async()=>key,check),null);
+  await assert.rejects(findInitialQueuedCollisionV2(vault,".obsidian",pending,catalog("notes"),source({...r,device_id:crypto.randomUUID()}),async()=>key,check));
+});
+
+test("v2 initial inventory authenticates file contents before comparing paths",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),operationId=crypto.randomUUID();
+  const op=await sealPendingEnvelope(key,{vaultId:vault,fileId:remoteId,operationId,baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"note.md","content":"synthetic"}'),{deviceId:device,payloadFormat:1}),r=revision(op);
+  const found=await findInitialQueuedCollisionV2(vault,".obsidian",pending,catalog("NOTE.md"),source(r),async()=>key,check);
+  assert.equal(found.path,"note.md");assert.equal(found.kind,"file");
+  await assert.rejects(findInitialQueuedCollisionV2(vault,".obsidian",pending,catalog("note.md"),source({...r,payload_format:2}),async()=>key,check));
+  assert.equal(await findInitialQueuedCollisionV2(vault,".obsidian",[{fileId:remoteId,baseRevision:"0"}],{list:async()=>[{fileId:remoteId,path:"note.md"}]},source(r),async()=>key,check),null);
+});

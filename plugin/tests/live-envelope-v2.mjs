@@ -27,6 +27,9 @@ import { FolderSnapshotApplier } from "../src/folder-snapshot-applier.ts";
 import { SnapshotApplier } from "../src/snapshot-applier.ts";
 import { bootstrapSnapshotV2,snapshotPendingV2 } from "../src/snapshot-bootstrap.ts";
 import { EncryptedApplyIntent } from "../src/apply-intent.ts";
+import { scanMarkdown } from "../src/scan.ts";
+import { scanAttachments } from "../src/scan-attachments.ts";
+import { checkInitialQueuedPathsV2 } from "../src/preflight-initial.ts";
 
 const { JASYNC_LIVE_VAULT:vault, JASYNC_LIVE_DEVICE:device, JASYNC_LIVE_TOKEN:token, JASYNC_LIVE_URL:url } = process.env;
 const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
@@ -132,3 +135,11 @@ await bootstrapSnapshotV2(snapshotJournal,snapshotDownloads,snapshotOutgoing,tra
 assert.equal(snapshotDownloads.snapshot().cursor,"5");assert.equal(snapshotPendingV2(snapshotJournal.data),false);
 assert.equal(receiverFiles.get("renamed.md"),"synthetic note");assert.deepEqual(receiverFiles.get("synthetic.bin"),Uint8Array.of(1,2,3));
 assert.equal((await receiverCatalog.list()).length,3);
+const noteScan=await scanMarkdown({list:async()=>["renamed.md"],readText:async path=>receiverFiles.get(path)},{list:async()=>(await receiverCatalog.list()).filter(entry=>entry.kind==="folder" || entry.path.toLowerCase().endsWith(".md"))},receiverIndex,true);
+assert.deepEqual(noteScan.missing,[]);assert.deepEqual(noteScan.blocked,[]);assert.deepEqual(noteScan.unchanged.map(entry=>entry.path),["renamed.md"]);
+assert.deepEqual(await scanAttachments({list:async()=>["synthetic.bin"],readBinary:async path=>receiverFiles.get(path)},receiverCatalog,receiverIndex),{newPaths:[],modified:[],missing:[]});
+const collisionCatalog=new EncryptedCatalog(empty(),catalogKey,vault,device,".obsidian",true),collisionQueue=await OperationJournal.load(empty()),collisionId=crypto.randomUUID();
+const collisionOp=await sealFolderOperationV2(key,vault,device,collisionId,"0",{version:4,type:"folder",action:"create",path:"synthetic-renamed"});
+await collisionCatalog.adoptFolder(collisionId,"synthetic-renamed");await collisionQueue.enqueue(collisionOp);
+await assert.rejects(checkInitialQueuedPathsV2(vault,".obsidian",await collisionQueue.pending(),collisionCatalog,transport,async()=>key,()=>{}),/colisión inicial/);
+assert.deepEqual(await collisionQueue.pending(),[collisionOp]);

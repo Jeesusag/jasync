@@ -8,13 +8,15 @@ import { encodeBase64 as b64 } from "./base64.ts";
 
 /** Missing attachments are reported, never interpreted as deletions. */
 export async function scanAttachments(source:AttachmentSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,configDir=".obsidian",pendingPaths:ReadonlySet<string>=new Set()):Promise<{newPaths:string[];modified:string[];missing:string[]}> {
-  const paths=await source.list(),entries=(await catalog.list()).filter(e=>!e.path.toLowerCase().endsWith(".md") && !pendingPaths.has(e.path));
-  if(paths.length>10000 || entries.length>10000)throw new Error("Vault scan limit exceeded");
+  const paths=await source.list(),allEntries=await catalog.list(),entries=allEntries.filter(e=>e.kind!=="folder" && !e.path.toLowerCase().endsWith(".md") && !pendingPaths.has(e.path));
+  if(paths.length>10000 || allEntries.length>10000)throw new Error("Vault scan limit exceeded");
+  const folderKeys=new Set(allEntries.filter(entry=>entry.kind==="folder").map(entry=>collisionKey(entry.path,configDir)));
   const pendingKeys=new Map([...pendingPaths].map(path=>[collisionKey(path,configDir),path]));
   const groups=new Map<string,string[]>();
   for(const path of paths){
     if(excludedPath(path,configDir) || path.toLowerCase().endsWith(".md"))continue;
     validatePath(path,configDir);const key=collisionKey(path,configDir),pending=pendingKeys.get(key);
+    if(folderKeys.has(key))throw new Error("Attachment path collision");
     if(pending!==undefined){if(path!==pending)throw new Error("Attachment path collision");continue;}
     const group=groups.get(key)??[];group.push(path);groups.set(key,group);
   }
