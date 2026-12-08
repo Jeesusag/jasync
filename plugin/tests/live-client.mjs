@@ -32,6 +32,7 @@ import { enqueueReviewedFolderOperation } from "../src/local-folder-operation.ts
 import { FolderOutgoingCommitter } from "../src/folder-outgoing-committer.ts";
 import { MixedOutgoingCommitter } from "../src/mixed-outgoing-committer.ts";
 import { applyPendingFolderReview } from "../src/review-pending-folder.ts";
+import { inspectFolderSnapshot } from "../src/folder-snapshot-history.ts";
 import { ObservedPathJournal } from "../src/observed-path-journal.ts";
 import { LockedPathGuard } from "../src/locked-path-guard.ts";
 
@@ -315,6 +316,14 @@ for(const value of [
   const review=await previewFolderRevision(key,vault,stored);await folderApplier.applyReviewed(stored,review.proof);await folderApplier.applyReviewed(stored,review.proof);
   const state=await folderIndex.get();assert.equal(state.revision,cursor);assert.equal(state.path,value.path);assert.equal(!!state.deleted,value.action==="delete");folderBase=cursor;
 }
+let folderPage=await transport.snapshot(),latestFolder;
+for(let pages=0;pages<1000 && folderPage.items.length;pages++){
+  if(folderPage.items[0].file_id===folderId){latestFolder=folderPage.items[0];break;}
+  folderPage=await transport.snapshot(folderPage.cut,folderPage.nextAfter);
+}
+assert.ok(latestFolder,"folder missing from server snapshot");
+const snapshotFolder=await inspectFolderSnapshot(vault,latestFolder,async id=>{if(id!==writerId)throw new Error("unexpected writer");return key;},cursor=>transport.revision(cursor),()=>true);
+assert.equal(snapshotFolder.folderId,folderId);assert.equal(snapshotFolder.path,"renamed-empty");assert.equal(snapshotFolder.deleted,false);assert.equal(snapshotFolder.revision,folderBase);
 // Exercise the experimental local queue and catalog with server
 // revisions. The folder view remains synthetic and no real paths are touched.
 const localFolderCatalogStorage=new MemoryStorage(),localFolderCatalog=new EncryptedCatalog(localFolderCatalogStorage,folderCatalogKey,vault,writerId,".obsidian",true);
