@@ -36,9 +36,15 @@ def main() -> None:
                 raise RuntimeError(f"pg_dump failed with exit status {result.returncode}; no backup was published")
             output.flush()
             os.fsync(output.fileno())
-            output.seek(0)
-            if output.read(5) != b"PGDMP":
+        # Validate the archive table of contents before publishing it. This
+        # catches malformed/truncated metadata but is not a restore test.
+        with open(temporary, "rb", buffering=0) as check:
+            if check.read(5) != b"PGDMP":
                 raise RuntimeError("invalid PostgreSQL archive")
+            check.seek(0)
+            listed = subprocess.run(["docker", "compose", "-p", args.project, "-f", str(compose), "exec", "-T", "db", "pg_restore", "--list"], stdin=check, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False)
+            if listed.returncode != 0:
+                raise RuntimeError(f"archive inspection failed with exit status {listed.returncode}; no backup was published")
         # Linking in the same directory is atomic and fails if the destination
         # appears concurrently. It never follows or overwrites that destination.
         os.link(temporary, destination)

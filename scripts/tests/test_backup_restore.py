@@ -28,8 +28,11 @@ class BackupRestoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             destination = Path(folder) / "backup.dump"
             def dump(command, **kwargs):
-                self.assertIn("pg_dump", command)
-                kwargs["stdout"].write(b"PGDMPsynthetic")
+                if "pg_dump" in command:
+                    kwargs["stdout"].write(b"PGDMPsynthetic")
+                else:
+                    self.assertIn("--list", command)
+                    self.assertEqual(os.read(kwargs["stdin"].fileno(), 100), b"PGDMPsynthetic")
                 return mock.Mock(returncode=0)
             with mock.patch.object(sys, "argv", ["backup", "--output", str(destination)]), mock.patch.object(backup.subprocess, "run", side_effect=dump), contextlib.redirect_stdout(io.StringIO()):
                 backup.main()
@@ -51,8 +54,9 @@ class BackupRestoreTests(unittest.TestCase):
                 self.assertFalse(destination.exists())
                 self.assertEqual(list(Path(folder).iterdir()), [])
             def racing(command, **kwargs):
-                kwargs["stdout"].write(b"PGDMPsynthetic")
-                destination.write_bytes(b"existing")
+                if "pg_dump" in command:
+                    kwargs["stdout"].write(b"PGDMPsynthetic")
+                    destination.write_bytes(b"existing")
                 return mock.Mock(returncode=0)
             with mock.patch.object(sys, "argv", ["backup", "--output", str(destination)]), mock.patch.object(backup.subprocess, "run", side_effect=racing):
                 with self.assertRaises(FileExistsError):
@@ -64,11 +68,31 @@ class BackupRestoreTests(unittest.TestCase):
             archive = Path(folder) / "backup.dump"
             archive.write_bytes(b"PGDMPsynthetic")
             arguments = ["restore", "--backup", str(archive), "--target-database", "jasync_restore_test"]
-            with mock.patch.object(sys, "argv", arguments), mock.patch.object(restore.subprocess, "run", return_value=mock.Mock(returncode=1)) as run:
+            with mock.patch.object(sys, "argv", arguments), mock.patch.object(restore.subprocess, "run", side_effect=[mock.Mock(returncode=0), mock.Mock(returncode=1)]) as run:
                 with self.assertRaisesRegex(RuntimeError, "createdb failed"):
                     restore.main()
-                self.assertEqual(run.call_count, 1)
+                self.assertEqual(run.call_count, 2)
                 self.assertIn("createdb", run.call_args.args[0])
+
+    def test_invalid_archive_index_does_not_publish_or_create_database(self):
+        with tempfile.TemporaryDirectory() as folder:
+            destination = Path(folder) / "backup.dump"
+            def corrupt_dump(command, **kwargs):
+                if "pg_dump" in command:
+                    kwargs["stdout"].write(b"PGDMPbroken")
+                    return mock.Mock(returncode=0)
+                return mock.Mock(returncode=1)
+            with mock.patch.object(sys, "argv", ["backup", "--output", str(destination)]), mock.patch.object(backup.subprocess, "run", side_effect=corrupt_dump):
+                with self.assertRaisesRegex(RuntimeError, "archive inspection failed"):
+                    backup.main()
+            self.assertFalse(destination.exists())
+            self.assertEqual(list(Path(folder).iterdir()), [])
+            destination.write_bytes(b"PGDMPbroken")
+            with mock.patch.object(sys, "argv", ["restore", "--backup", str(destination), "--target-database", "jasync_restore_test"]), mock.patch.object(restore.subprocess, "run", return_value=mock.Mock(returncode=1)) as run:
+                with self.assertRaisesRegex(RuntimeError, "no database was created"):
+                    restore.main()
+                self.assertEqual(run.call_count, 1)
+                self.assertIn("--list", run.call_args.args[0])
 
     def test_restore_passes_complete_archive_to_child_process(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -80,6 +104,29 @@ class BackupRestoreTests(unittest.TestCase):
                 return mock.Mock(returncode=0)
             with mock.patch.object(sys, "argv", ["restore", "--backup", str(archive), "--target-database", "jasync_restore_test"]), mock.patch.object(restore.subprocess, "run", side_effect=invoke), contextlib.redirect_stdout(io.StringIO()):
                 restore.main()
+
+    def test_restore_detects_archive_changes_before_creation_and_during_restore(self):
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / "backup.dump"
+            archive.write_bytes(b"PGDMPsynthetic")
+            arguments = ["restore", "--backup", str(archive), "--target-database", "jasync_restore_test"]
+            def change_during_inspection(command, **kwargs):
+                self.assertIn("--list", command)
+                archive.write_bytes(b"PGDMPchanged-before-create")
+                return mock.Mock(returncode=0)
+            with mock.patch.object(sys, "argv", arguments), mock.patch.object(restore.subprocess, "run", side_effect=change_during_inspection) as run:
+                with self.assertRaisesRegex(RuntimeError, "no database was created"):
+                    restore.main()
+                self.assertEqual(run.call_count, 1)
+            archive.write_bytes(b"PGDMPsynthetic")
+            def change_during_restore(command, **kwargs):
+                if "pg_restore" in command and "--list" not in command:
+                    archive.write_bytes(b"PGDMPchanged-during-restore")
+                return mock.Mock(returncode=0)
+            with mock.patch.object(sys, "argv", arguments), mock.patch.object(restore.subprocess, "run", side_effect=change_during_restore) as run:
+                with self.assertRaisesRegex(RuntimeError, "left for inspection"):
+                    restore.main()
+                self.assertEqual(run.call_count, 3)
 
     def test_restore_rejects_invalid_name_and_archive_before_database_changes(self):
         with tempfile.TemporaryDirectory() as folder:
