@@ -8,6 +8,7 @@ import { OperationJournal } from "../src/queue.ts";
 import { TransportError } from "../src/transport.ts";
 import { prepareSnapshotReview } from "../src/snapshot-review.ts";
 import { prepareInitialQueuedReview } from "../src/initial-queue-review.ts";
+import { prepareInitialCollisionReview } from "../src/initial-collision-review.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000002"];
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -144,6 +145,39 @@ test("first-use offline creation is not uploaded over a colliding server path",a
   await assert.rejects(syncMarkdown(b.options),/ya existe en el servidor/);
   assert.equal(revisions.length,before);assert.equal(b.vault.files.get("same.md"),"local offline");
   assert.deepEqual(await (await OperationJournal.load(b.options.storage(`out-${suffix}`))).pending(),pending);
+});
+
+test("initial collision review exports both authenticated versions and keeps later edits and queue",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients;
+  a.vault.files.set("Same.md","remote");await syncMarkdown(a.options);
+  b.transport.offline=true;b.vault.files.set("same.md","queued");await assert.rejects(syncMarkdown(b.options),TransportError);
+  b.vault.files.set("same.md","later edit");b.transport.offline=false;
+  const suffix=devices[1].replaceAll("-",""),storage=b.options.storage(`out-${suffix}`),pending=await (await OperationJournal.load(storage)).pending();
+  const review=await prepareInitialCollisionReview(b.options,"same.md");
+  assert.equal(review.remotePath,"Same.md");assert.equal(review.deleted,false);
+  assert.equal(b.vault.files.get(review.queuedCopy),"queued");assert.equal(b.vault.files.get(review.remoteCopy),"remote");
+  assert.equal(b.vault.files.get("same.md"),"later edit");assert.equal(revisions.length,1);
+  assert.deepEqual(await prepareInitialCollisionReview(b.options,"same.md"),review);
+  b.vault.files.set(review.remoteCopy,"tampered");await assert.rejects(prepareInitialCollisionReview(b.options,"same.md"),/verification failed/);
+  assert.deepEqual(await (await OperationJournal.load(storage)).pending(),pending);
+});
+
+test("initial collision review authenticates the historical base of a deleted attachment",async()=>{
+  const {clients}=await setup(),[a,b]=clients;
+  a.vault.files.set("file.bin",Uint8Array.of(0,255));await syncMarkdown(a.options);
+  a.vault.files.delete("file.bin");await enqueueExplicitPathChange(a.options,{type:"delete",path:"file.bin"});await syncMarkdown(a.options);
+  b.transport.offline=true;b.vault.files.set("file.bin",Uint8Array.of(4));await assert.rejects(syncMarkdown(b.options),TransportError);b.transport.offline=false;
+  const review=await prepareInitialCollisionReview(b.options,"file.bin");assert.equal(review.deleted,true);
+  assert.deepEqual(b.vault.files.get(review.remoteCopy),Uint8Array.of(0,255));assert.deepEqual(b.vault.files.get(review.queuedCopy),Uint8Array.of(4));
+});
+
+test("initial collision review refuses tampered server bytes before creating copies",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients;
+  a.vault.files.set("same.md","remote");await syncMarkdown(a.options);
+  b.transport.offline=true;b.vault.files.set("same.md","local");await assert.rejects(syncMarkdown(b.options),TransportError);b.transport.offline=false;
+  revisions[0]={...revisions[0],ciphertext:revisions[0].ciphertext.slice(0,-4)+"AAAA"};
+  await assert.rejects(prepareInitialCollisionReview(b.options,"same.md"));
+  assert.deepEqual(b.vault.allPaths(),["same.md"]);assert.equal(b.vault.files.get("same.md"),"local");
 });
 
 test("sync recovers a cancellation before touching snapshot, files or queued operations",async()=>{

@@ -25,6 +25,7 @@ import { enqueueDeletedRestore,prepareDeletedRestore } from "./restore-deleted";
 import { LiveNotifications } from "./live-notifications";
 import { prepareSnapshotReview } from "./snapshot-review";
 import { prepareInitialQueuedReview } from "./initial-queue-review";
+import { prepareInitialCollisionReview } from "./initial-collision-review";
 
 const deviceID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function validLink(value:unknown):value is DeviceLink {
@@ -154,6 +155,19 @@ export default class JasyncPlugin extends Plugin {
         this.syncRunning=true;button.setDisabled(true);
         void prepareInitialQueuedReview(this.syncOptions(),path).then(copy=>{modal.close();new Notice(`Jasync: copia de la operación en ${copy}. La cola y el archivo actual se conservaron.`,15000);})
           .catch((error:unknown)=>new Notice(`Jasync: no se preparó la copia. ${error instanceof Error?error.message:"Error desconocido"}`,12000))
+          .finally(()=>{this.syncRunning=false;button.setDisabled(false);});
+      })).addButton(button=>button.setButtonText("Cerrar").onClick(()=>modal.close()));modal.open();
+    }});
+    this.addCommand({id:"review-initial-collision-experimental",name:"Preparar versiones de colisión inicial",callback:()=>{
+      const modal=new Modal(this.app);modal.titleEl.setText("Revisar colisión inicial");
+      modal.contentEl.createEl("p",{text:"Prepara copias autenticadas de la creación en cola y de la revisión del servidor. El archivo actual puede contener ediciones posteriores; la operación no se cancela y la colisión sigue pendiente."});
+      let path="";new Setting(modal.contentEl).setName("Ruta local original").addText(input=>input.onChange(value=>{path=value.trim();}));
+      const result=modal.contentEl.createEl("p");
+      new Setting(modal.contentEl).addButton(button=>button.setButtonText("Preparar copias").onClick(()=>{
+        if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+        this.syncRunning=true;button.setDisabled(true);
+        void prepareInitialCollisionReview(this.syncOptions(),path).then(review=>{result.setText(`Creación en cola: ${review.queuedCopy}. ${review.deleted?"Base anterior de la ruta borrada":"Revisión remota"}: ${review.remoteCopy}, ruta ${review.remotePath}. Conserva también el archivo actual; no se ha resuelto la colisión.`);})
+          .catch((error:unknown)=>{result.setText(`No se completó la revisión. ${error instanceof Error?error.message:"Error desconocido"}`);})
           .finally(()=>{this.syncRunning=false;button.setDisabled(false);});
       })).addButton(button=>button.setButtonText("Cerrar").onClick(()=>modal.close()));modal.open();
     }});
