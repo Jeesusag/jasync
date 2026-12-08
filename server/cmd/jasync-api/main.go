@@ -17,6 +17,7 @@ import (
 	"jasync/server/internal/api"
 	"jasync/server/internal/config"
 	"jasync/server/internal/store"
+	"jasync/server/migrations"
 )
 
 func quotaBytes(raw string) (int64, error) {
@@ -58,6 +59,12 @@ func run() error {
 	done()
 	if err != nil {
 		return errors.New("database unavailable")
+	}
+	schemaCtx, schemaDone := context.WithTimeout(ctx, 5*time.Second)
+	err = migrations.Verify(schemaCtx, pool)
+	schemaDone()
+	if err != nil {
+		return errors.New("database schema is not current or cannot be verified")
 	}
 	address := "127.0.0.1:8787"
 	if os.Getenv("JASYNC_CONTAINER") == "1" {

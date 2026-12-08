@@ -3,9 +3,12 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"jasync/server/migrations"
 )
@@ -75,5 +78,64 @@ func TestCancellationAndDelayedSubmissionAreSerialized(t *testing.T) {
 	}
 	if retried, err := s.Apply(ctx, committed); err != nil || retried != first {
 		t.Fatalf("committed operation retry: %d %v", retried, err)
+	}
+
+	// Model an old writer that began before cancellation and never checks the
+	// cancelled_operations table. The unique disposition must still stop it.
+	staleID := "a3000000-0000-4000-8000-000000000004"
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	var before int
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM cancelled_operations WHERE vault_id=$1`, v).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.CancelOperation(ctx, v, d, staleID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO revisions(vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext) VALUES($1,100,$2,0,$3,$4,'put',1,$5,$6)`, v, "a4000000-0000-4000-8000-000000000004", d, staleID, make([]byte, 12), make([]byte, 16))
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || (pgErr.Code != "23505" && pgErr.Code != "40001") {
+		t.Fatalf("stale writer was not fenced: %v", err)
+	}
+	if err = tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM revisions WHERE vault_id=$1 AND operation_id=$2`, v, staleID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("cancelled revision persisted: %d %v", count, err)
+	}
+
+	// A historical revision without an operations row still blocks cancellation.
+	rawID := "a3000000-0000-4000-8000-000000000005"
+	_, err = pool.Exec(ctx, `INSERT INTO revisions(vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext) VALUES($1,101,$2,0,$3,$4,'put',1,$5,$6)`, v, "a4000000-0000-4000-8000-000000000005", d, rawID, make([]byte, 12), make([]byte, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.CancelOperation(ctx, v, d, rawID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("historical revision accepted cancellation: %v", err)
+	}
+	// Race a legacy writer against cancellation. The losing transaction must
+	// fail; both dispositions for the same ID must never commit.
+	for i := 0; i < 10; i++ {
+		id := fmt.Sprintf("a3000000-0000-4000-8000-%012d", 100+i)
+		file := fmt.Sprintf("a4000000-0000-4000-8000-%012d", 100+i)
+		start := make(chan struct{})
+		inserted := make(chan error, 1)
+		cancelled := make(chan error, 1)
+		go func() {
+			<-start
+			_, err := pool.Exec(ctx, `INSERT INTO revisions(vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext) VALUES($1,$2,$3,0,$4,$5,'put',1,$6,$7)`, v, 200+i, file, d, id, make([]byte, 12), make([]byte, 16))
+			inserted <- err
+		}()
+		go func() { <-start; cancelled <- s.CancelOperation(ctx, v, d, id) }()
+		close(start)
+		writeErr, cancelErr := <-inserted, <-cancelled
+		var conflict *pgconn.PgError
+		if !(writeErr == nil && errors.Is(cancelErr, ErrConflict)) && !(cancelErr == nil && errors.As(writeErr, &conflict) && conflict.Code == "23505") {
+			t.Fatalf("legacy race: write=%v cancel=%v", writeErr, cancelErr)
+		}
 	}
 }

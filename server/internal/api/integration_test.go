@@ -9,12 +9,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/argon2"
 	"jasync/server/internal/store"
 	"jasync/server/migrations"
@@ -51,6 +53,10 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 		if _, err = conn.Exec(ctx, `INSERT INTO devices(id,vault_id,token_hash) VALUES($1,$2,$3)`, id, v, hash[:]); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Retain a synthetic cancellation so restore exercises its database fence.
+	if err = (store.Store{DB: conn}).CancelOperation(ctx, v, d1, "44000000-0000-4000-8000-000000000099"); err != nil {
+		t.Fatal(err)
 	}
 	code, err := (store.Store{DB: conn}).IssuePairing(ctx, v, d1)
 	if err != nil {
@@ -218,6 +224,27 @@ func TestRestoredSyntheticRevision(t *testing.T) {
 		t.Fatalf("revision count %d: %v", count, err)
 	}
 	if err = conn.QueryRow(ctx, `SELECT nonce,ciphertext FROM revisions WHERE vault_id=$1 AND operation_id=$2`, v, op).Scan(&nonce, &ciphertext); err != nil {
+		t.Fatal(err)
+	}
+	var disposition string
+	if err = conn.QueryRow(ctx, `SELECT disposition FROM operation_dispositions WHERE vault_id=$1 AND operation_id=$2`, v, op).Scan(&disposition); err != nil || disposition != "revision" {
+		t.Fatalf("revision fence missing: %s %v", disposition, err)
+	}
+	cancelled := "44000000-0000-4000-8000-000000000099"
+	if err = conn.QueryRow(ctx, `SELECT disposition FROM operation_dispositions WHERE vault_id=$1 AND operation_id=$2`, v, cancelled).Scan(&disposition); err != nil || disposition != "cancelled" {
+		t.Fatalf("cancellation fence missing: %s %v", disposition, err)
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO revisions(vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext) VALUES($1,99,$2,0,$3,$4,'put',1,$5,$6)`, v, f, "22000000-0000-4000-8000-000000000001", cancelled, make([]byte, 12), make([]byte, 16))
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		tx.Rollback(ctx)
+		t.Fatalf("restored cancellation trigger did not block revision: %v", err)
+	}
+	if err = tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var salt, recoveryNonce, wrapped []byte

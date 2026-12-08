@@ -24,8 +24,47 @@ var ciphertextQuota string
 //go:embed 004_cancelled_operations.sql
 var cancelledOperations string
 
+//go:embed 005_operation_dispositions.sql
+var operationDispositions string
+
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
+}
+
+func migrationVersions() []string {
+	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions}
+}
+
+// Verify is read-only: a server must not advertise features against an
+// absent, older, modified or newer migration history. It never applies DDL.
+func Verify(ctx context.Context, db DB) error {
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(745491231407)`); err != nil {
+		return err
+	}
+	versions := migrationVersions()
+	var count int
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil {
+		return err
+	}
+	if count != len(versions) {
+		return errors.New("database migration history is not current")
+	}
+	for index, sql := range versions {
+		digest := sha256.Sum256([]byte(strings.ReplaceAll(sql, "\r\n", "\n")))
+		var stored []byte
+		if err = tx.QueryRow(ctx, `SELECT checksum FROM jasync_schema_migrations WHERE version=$1`, index+1).Scan(&stored); err != nil {
+			return err
+		}
+		if !bytes.Equal(stored, digest[:]) {
+			return errors.New("database migration history does not match binary")
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 // Apply refuses unmanaged existing Jasync tables instead of adopting them.
@@ -46,7 +85,7 @@ func Apply(ctx context.Context, db DB) error {
 	}
 	if !ledger {
 		var occupied bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname=ANY($1))`, []string{"vaults", "devices", "pairing_codes", "revisions", "files", "operations", "vault_recovery_envelopes", "cancelled_operations"}).Scan(&occupied)
+		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname=ANY($1))`, []string{"vaults", "devices", "pairing_codes", "revisions", "files", "operations", "vault_recovery_envelopes", "cancelled_operations", "operation_dispositions"}).Scan(&occupied)
 		if err != nil {
 			return err
 		}
@@ -61,7 +100,7 @@ func Apply(ctx context.Context, db DB) error {
 	if err = tx.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil {
 		return err
 	}
-	versions := []string{initial, recovery, ciphertextQuota, cancelledOperations}
+	versions := migrationVersions()
 	if count > len(versions) {
 		return errors.New("unknown migration history")
 	}

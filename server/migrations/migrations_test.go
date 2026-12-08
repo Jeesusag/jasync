@@ -56,12 +56,18 @@ func TestMigrationsPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err = Verify(ctx, conn); err != nil {
+		t.Fatalf("current schema rejected: %v", err)
+	}
 	var count int
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 4 {
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 5 {
 		t.Fatalf("ledger count %d: %v", count, err)
 	}
 	if _, err = conn.Exec(ctx, `UPDATE jasync_schema_migrations SET checksum=decode(repeat('00',32),'hex') WHERE version=1`); err != nil {
 		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err == nil {
+		t.Fatal("modified migration checksum verified")
 	}
 	if err = Apply(ctx, conn); err == nil {
 		t.Fatal("modified migration checksum accepted")
@@ -100,6 +106,9 @@ func TestMigrationsPostgres(t *testing.T) {
 	if _, err = conn.Exec(ctx, `INSERT INTO jasync_schema_migrations(version,checksum) VALUES(1,$1)`, digest[:]); err != nil {
 		t.Fatal(err)
 	}
+	if err = Verify(ctx, conn); err == nil {
+		t.Fatal("older schema verified as current")
+	}
 	if _, err = conn.Exec(ctx, `INSERT INTO vaults(id) VALUES('10000000-0000-4000-8000-000000000001')`); err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +120,9 @@ func TestMigrationsPostgres(t *testing.T) {
 	}
 	if err = Apply(ctx, conn); err != nil {
 		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err != nil {
+		t.Fatalf("upgraded schema not verified: %v", err)
 	}
 	if err = conn.QueryRow(ctx, `SELECT count(*) FROM vaults`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("upgrade lost data: %v", err)
@@ -125,7 +137,68 @@ func TestMigrationsPostgres(t *testing.T) {
 	if err = conn.QueryRow(ctx, `SELECT stored_ciphertext_bytes FROM vaults WHERE id='10000000-0000-4000-8000-000000000001'`).Scan(&stored); err != nil || stored != 32 {
 		t.Fatalf("post-upgrade ciphertext accounting: %d %v", stored, err)
 	}
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 4 {
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 5 {
 		t.Fatalf("upgrade ledger: %v", err)
+	}
+}
+
+func TestDispositionMigrationRejectsExistingContradiction(t *testing.T) {
+	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	name := make([]byte, 8)
+	if _, err = rand.Read(name); err != nil {
+		t.Fatal(err)
+	}
+	schema := "jasync_contradiction_" + hex.EncodeToString(name)
+	if _, err = conn.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `SELECT set_config('search_path',$1,false)`, schema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `CREATE TABLE jasync_schema_migrations(version integer PRIMARY KEY,checksum bytea NOT NULL CHECK(octet_length(checksum)=32),applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
+		t.Fatal(err)
+	}
+	for i, sql := range []string{initial, recovery, ciphertextQuota, cancelledOperations} {
+		canonical := strings.ReplaceAll(sql, "\r\n", "\n")
+		if _, err = conn.Exec(ctx, canonical); err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256([]byte(canonical))
+		if _, err = conn.Exec(ctx, `INSERT INTO jasync_schema_migrations(version,checksum) VALUES($1,$2)`, i+1, digest[:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v, d, op := "10000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000001", "40000000-0000-4000-8000-000000000001"
+	if _, err = conn.Exec(ctx, `INSERT INTO vaults(id) VALUES($1)`, v); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `INSERT INTO devices(id,vault_id,token_hash) VALUES($1,$2,$3)`, d, v, make([]byte, 32)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `INSERT INTO revisions(vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext) VALUES($1,1,$2,0,$3,$4,'put',1,$5,$6)`, v, "30000000-0000-4000-8000-000000000001", d, op, make([]byte, 12), make([]byte, 16)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `INSERT INTO cancelled_operations(vault_id,operation_id,device_id) VALUES($1,$2,$3)`, v, op, d); err != nil {
+		t.Fatal(err)
+	}
+	if err = Apply(ctx, conn); err == nil {
+		t.Fatal("contradictory history was accepted")
+	}
+	var count int
+	var exists bool
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 4 {
+		t.Fatalf("migration ledger changed: %d %v", count, err)
+	}
+	if err = conn.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_class WHERE oid=to_regclass('operation_dispositions'))`).Scan(&exists); err != nil || exists {
+		t.Fatalf("partial migration remained: %v %v", exists, err)
 	}
 }

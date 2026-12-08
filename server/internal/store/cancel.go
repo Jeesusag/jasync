@@ -20,7 +20,7 @@ func (s Store) CancelOperation(ctx context.Context, vaultID, deviceID, operation
 		return err
 	}
 	var committed bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM operations WHERE vault_id=$1 AND id=$2)`, vaultID, operationID).Scan(&committed); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM operations WHERE vault_id=$1 AND id=$2) OR EXISTS(SELECT 1 FROM revisions WHERE vault_id=$1 AND operation_id=$2)`, vaultID, operationID).Scan(&committed); err != nil {
 		return err
 	}
 	if committed {
