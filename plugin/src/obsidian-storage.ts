@@ -1,11 +1,22 @@
 import type { DataAdapter } from "obsidian";
 import type { AtomicStorage } from "./queue";
+import { sha256 } from "@noble/hashes/sha2.js";
 
 type RecordFile = {version: 1; sequence: number; payload: string; checksum: string};
 
 async function checksum(sequence: number, payload: string): Promise<string> {
-  const bytes = new TextEncoder().encode(JSON.stringify(["jasync-journal", 1, sequence, payload]));
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  // Hash precisely the original JSON representation without allocating a
+  // second UTF-8 buffer for the entire potentially large encrypted journal.
+  const hash=sha256.create(),encoder=new TextEncoder(),chunkSize=65536;
+  hash.update(encoder.encode(`["jasync-journal",1,${sequence},"`));
+  for(let start=0;start<payload.length;){
+    let end=Math.min(start+chunkSize,payload.length);
+    // JSON.stringify must see surrogate pairs together, including at chunk edges.
+    if(end<payload.length && /[\uD800-\uDBFF]/.test(payload[end-1]) && /[\uDC00-\uDFFF]/.test(payload[end]))end--;
+    hash.update(encoder.encode(JSON.stringify(payload.slice(start,end)).slice(1,-1)));start=end;
+  }
+  hash.update(encoder.encode('"]'));
+  const digest=hash.digest();
   return Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
 }
 

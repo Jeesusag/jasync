@@ -11,6 +11,19 @@ class Adapter {
   async read(path) { if (!this.files.has(path)) throw new Error("missing"); return this.files.get(path); }
   async write(path, value) { if (this.fail) { this.files.set(path, value.slice(0, 8)); throw new Error("interrupted"); } this.files.set(path, value); }
 }
+test("incremental checksums match legacy Web Crypto JSON encoding",async()=>{
+  const payloads=["",'quotes \" slash \\ newline\n nul\0',"a".repeat(65535)+"😀"+"b".repeat(65536),"\ud800x\udc00", "é漢字"];
+  for(const payload of payloads){
+    const adapter=new Adapter(),storage=new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
+    await storage.replace(payload);
+    for(const text of adapter.files.values()){
+      const record=JSON.parse(text),bytes=new TextEncoder().encode(JSON.stringify(["jasync-journal",1,record.sequence,payload]));
+      const expected=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+      assert.equal(record.checksum,expected);
+    }
+    assert.equal(await new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync").read(),payload);
+  }
+});
 test("journal survives adapter reconstruction and stores no plaintext paths", async () => {
   const adapter = new Adapter(); const storage = () => new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
   const queue = await OperationJournal.load(storage()); await queue.enqueue(op);
