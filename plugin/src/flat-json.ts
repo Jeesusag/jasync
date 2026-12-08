@@ -7,7 +7,21 @@ export function parseFlatJson(text:string):unknown{
   let i=0;const whitespace=()=>{while(i<text.length && (text[i]===" " || text[i]==="\n" || text[i]==="\r" || text[i]==="\t"))i++;};
   const stringEnd=()=>{
     if(text[i++]!=='"')throw new Error("Invalid revision payload");
-    while(i<text.length){const ch=text[i++];if(ch==='"')return;if(ch==="\\")i++;}
+    // Skip ordinary text in native regexp code; large attachments can contain
+    // tens of megabytes without an escape. JSON.parse already checked grammar.
+    const special=/["\\]/g;special.lastIndex=i;let windowStart=i,escapes=0;
+    for(let match=special.exec(text);match;match=special.exec(text)){
+      if(match[0]==='"'){i=special.lastIndex;return;}
+      special.lastIndex++;
+      if(++escapes===128){
+        if(special.lastIndex-windowStart<4096){
+          i=special.lastIndex;
+          while(i<text.length){const ch=text[i++];if(ch==='"')return;if(ch==="\\")i++;}
+          throw new Error("Invalid revision payload");
+        }
+        windowStart=special.lastIndex;escapes=0;
+      }
+    }
     throw new Error("Invalid revision payload");
   };
   whitespace();if(text[i++]!=="{")throw new Error("Invalid revision payload");whitespace();
