@@ -28,19 +28,33 @@ services:
       db: {condition: service_healthy}
     restart: "no"
     networks: [private]
+  grant-api:
+    image: ${JASYNC_IMAGE:-jasync-server:0.1.0-alpha}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    entrypoint: ["/jasync-admin", "grant-api", "-role", "${JASYNC_API_DB_ROLE:-jasync_api}"]
+    environment:
+      JASYNC_DATABASE_URL_FILE: /run/secrets/database_url
+    secrets: [database_url]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    restart: "no"
+    networks: [private]
   api:
     image: ${JASYNC_IMAGE:-jasync-server:0.1.0-alpha}
     build:
       context: .
       dockerfile: docker/Dockerfile
     environment:
-      JASYNC_DATABASE_URL_FILE: /run/secrets/database_url
+      JASYNC_DATABASE_URL_FILE: /run/secrets/api_database_url
+      JASYNC_API_DB_ROLE: ${JASYNC_API_DB_ROLE:-jasync_api}
       JASYNC_CONTAINER: "1"
       JASYNC_ALLOWED_ORIGIN: ${JASYNC_ALLOWED_ORIGIN:-}
       JASYNC_VAULT_QUOTA_BYTES: ${JASYNC_VAULT_QUOTA_BYTES:-2147483648}
-    secrets: [database_url]
+    secrets: [api_database_url]
     depends_on:
-      migrate: {condition: service_completed_successfully}
+      grant-api: {condition: service_completed_successfully}
     ports:
       - "127.0.0.1:${JASYNC_API_PORT:-8787}:8787"
     read_only: true
@@ -62,3 +76,5 @@ secrets:
     file: ${JASYNC_PG_PASSWORD_FILE:?Set JASYNC_PG_PASSWORD_FILE}
   database_url:
     file: ${JASYNC_DB_URL_FILE:?Set JASYNC_DB_URL_FILE}
+  api_database_url:
+    file: ${JASYNC_API_DB_URL_FILE:?Set JASYNC_API_DB_URL_FILE}

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"jasync/server/internal/api"
 	"jasync/server/internal/config"
+	"jasync/server/internal/dbrole"
 	"jasync/server/internal/store"
 	"jasync/server/migrations"
 )
@@ -78,6 +79,16 @@ func run() error {
 	if err != nil {
 		return errors.New("database schema is not current or cannot be verified")
 	}
+	apiRole := os.Getenv("JASYNC_API_DB_ROLE")
+	if os.Getenv("JASYNC_CONTAINER") == "1" && apiRole == "" {
+		return errors.New("database API role must be configured")
+	}
+	roleCtx, roleDone := context.WithTimeout(ctx, 5*time.Second)
+	err = dbrole.VerifyCurrent(roleCtx, pool, apiRole)
+	roleDone()
+	if err != nil {
+		return errors.New("database API role is unsafe or incomplete")
+	}
 	address := "127.0.0.1:8787"
 	if os.Getenv("JASYNC_CONTAINER") == "1" {
 		address = "0.0.0.0:8787"
@@ -85,7 +96,12 @@ func run() error {
 	mux := http.NewServeMux()
 	origin := os.Getenv("JASYNC_ALLOWED_ORIGIN")
 	mux.Handle("/", (api.API{Backend: store.Store{DB: pool, QuotaBytes: quota}, Context: ctx, AllowedOrigin: origin}).Handler())
-	mux.HandleFunc("GET /readyz", readiness(func(ctx context.Context) error { return migrations.Verify(ctx, pool) }))
+	mux.HandleFunc("GET /readyz", readiness(func(ctx context.Context) error {
+		if err := migrations.Verify(ctx, pool); err != nil {
+			return err
+		}
+		return dbrole.VerifyCurrent(ctx, pool, apiRole)
+	}))
 	server := &http.Server{Addr: address, Handler: api.CORS(mux, origin), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	errs := make(chan error, 1)
 	go func() { errs <- server.ListenAndServe() }()

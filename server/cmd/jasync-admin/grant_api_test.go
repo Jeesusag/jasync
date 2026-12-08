@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"os"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"jasync/server/internal/api"
+	"jasync/server/internal/dbrole"
 	"jasync/server/internal/store"
 	"jasync/server/migrations"
 )
@@ -39,8 +41,9 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	role := "jasync_test_" + strings.ReplaceAll(id, "-", "")[:12]
+	password := "synthetic" + strings.ReplaceAll(id, "-", "")
 	quoted := pgx.Identifier{role}.Sanitize()
-	if _, err = admin.Exec(ctx, "CREATE ROLE "+quoted+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"); err != nil {
+	if _, err = admin.Exec(ctx, "CREATE ROLE "+quoted+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+password+"'"); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
@@ -65,6 +68,9 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	}
 	if err = grantAPIPrivileges(ctx, admin, current); err == nil {
 		t.Fatal("administrative role accepted")
+	}
+	if err = dbrole.VerifyCurrent(ctx, admin, role); err == nil {
+		t.Fatal("administrative connection accepted")
 	}
 	vault, err := newUUID()
 	if err != nil {
@@ -92,12 +98,51 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := pgx.Connect(ctx, url)
+	switched, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = switched.Exec(ctx, "SET ROLE "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	if err = dbrole.VerifyCurrent(ctx, switched, role); err == nil {
+		t.Fatal("switched role accepted")
+	}
+	if err = switched.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	u, err := neturl.Parse(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User = neturl.UserPassword(role, password)
+	conn, err := pgx.Connect(ctx, u.String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
-	if _, err = conn.Exec(ctx, "SET ROLE "+quoted); err != nil {
+	if err = dbrole.VerifyCurrent(ctx, conn, role); err != nil {
+		t.Fatalf("restricted login rejected: %v", err)
+	}
+	if err = dbrole.VerifyCurrent(ctx, conn, "different_role"); err == nil {
+		t.Fatal("wrong configured role accepted")
+	}
+	if _, err = admin.Exec(ctx, "REVOKE UPDATE (cursor) ON vaults FROM "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	if err = dbrole.VerifyCurrent(ctx, conn, role); err == nil {
+		t.Fatal("incomplete role accepted")
+	}
+	if err = grantAPIPrivileges(ctx, admin, role); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = admin.Exec(ctx, "GRANT UPDATE (id) ON vaults TO "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	if err = dbrole.VerifyCurrent(ctx, conn, role); err == nil {
+		t.Fatal("excessive update privilege accepted")
+	}
+	if _, err = admin.Exec(ctx, "REVOKE UPDATE (id) ON vaults FROM "+quoted); err != nil {
 		t.Fatal(err)
 	}
 	if err = migrations.Verify(ctx, conn); err != nil {

@@ -12,7 +12,7 @@ Para ejecutar el servidor de prueba local: `go run ./cmd/jasync` desde `server/`
 
 ## Pendiente antes de uso
 
-La capa experimental de PostgreSQL y la API se han probado en una base efímera con clientes sintéticos. `go run ./cmd/jasync-api` habilita la API experimental solo en loopback con `JASYNC_DATABASE_URL` y una base previamente inicializada; su contrato está en `docs/api/experimental.md`. El Compose experimental también está limitado al host local. Falta completar la sincronización automática, resolución de conflictos, borrados y adjuntos, durabilidad, seguridad de red y copias de seguridad operativas. Se requieren pruebas con dispositivos reales y revisión de seguridad.
+La capa experimental de PostgreSQL y la API se han probado en una base efímera con clientes sintéticos. `go run ./cmd/jasync-api` habilita la API experimental solo en loopback con `JASYNC_DATABASE_URL`, una base previamente inicializada y un rol PostgreSQL restringido como se describe en `docs/docker-experimental.md`; su contrato está en `docs/api/experimental.md`. El Compose experimental también está limitado al host local. Falta completar la sincronización automática, resolución de conflictos, borrados y adjuntos, durabilidad, seguridad de red y copias de seguridad operativas. Se requieren pruebas con dispositivos reales y revisión de seguridad.
 
 ## Complemento experimental
 

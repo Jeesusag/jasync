@@ -13,7 +13,7 @@ Revisión de trabajo del 5 de diciembre de 2026 basada en `Jasync_Requerimientos
 | RF-07 | Parcial: sobres cifrados, autenticación, recuperación y revocación; faltan rotación, protección integral de red y revisión independiente. |
 | RF-08 | Parcial: historial y restauración Markdown; los adjuntos y archivos borrados permiten preparar copias autenticadas y revisión manual. Faltan pruebas reales de interfaz y resolución automática segura. |
 | RF-09 | Parcial: configuración, ejecución manual y estado experimental; faltan estados completos y diagnóstico de todas las clases de archivo. |
-| RF-10 | Parcial: Compose y scripts experimentales; faltan ensayo operativo en servidor, recuperación, actualizaciones y controles de red. |
+| RF-10 | Parcial: Compose y scripts experimentales, con credenciales separadas para la API y la administración; faltan auditoría de privilegios, ensayo operativo en servidor, recuperación, actualizaciones y controles de red. |
 | RF-11 | Parcial: Git y CI preparan un artefacto experimental con SHA-256 y avisos de terceros; faltan licencia propia, publicación privada autorizada y entrega validada. |
 
 | Aceptación | Evidencia actual y pendientes |

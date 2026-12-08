@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"jasync/server/internal/dbrole"
 	"jasync/server/migrations"
 )
 
@@ -32,38 +33,15 @@ func grantAPIPrivileges(ctx context.Context, pool *pgxpool.Pool, role string) er
 	if err = tx.QueryRow(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
 		return err
 	}
-	var safe bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM pg_catalog.pg_roles r
-		JOIN pg_catalog.pg_namespace n ON n.nspname=current_schema()
-		JOIN pg_catalog.pg_database d ON d.datname=current_database()
-		WHERE r.rolname=$1 AND r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolcreatedb
-		AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls
-		AND r.rolname<>current_user AND r.oid<>n.nspowner AND r.oid<>d.datdba
-		AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
-		AND NOT pg_catalog.has_schema_privilege(r.oid,n.oid,'CREATE')
-		AND NOT pg_catalog.has_schema_privilege(r.oid,n.oid,'USAGE WITH GRANT OPTION')
-		AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.relnamespace=n.oid AND c.relowner=r.oid)
-		AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace=n.oid AND p.proowner=r.oid)
-		AND NOT EXISTS (
-		 SELECT 1 FROM pg_catalog.pg_class c WHERE c.relnamespace=n.oid
-		 AND c.relname IN ('jasync_schema_migrations','vaults','devices','pairing_codes','revisions','files','operations','vault_recovery_envelopes','cancelled_operations','operation_dispositions')
-		 AND (pg_catalog.has_table_privilege(r.oid,c.oid,'DELETE,TRUNCATE,TRIGGER,REFERENCES,MAINTAIN')
-		      OR pg_catalog.has_table_privilege(r.oid,c.oid,'SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION')
-		      OR pg_catalog.has_any_column_privilege(r.oid,c.oid,'SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION,REFERENCES')
-		      OR (c.relname IN ('jasync_schema_migrations','vaults','pairing_codes') AND pg_catalog.has_any_column_privilege(r.oid,c.oid,'INSERT'))
-		      OR EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
-		        AND pg_catalog.has_column_privilege(r.oid,c.oid,a.attnum,'UPDATE')
-		        AND NOT ((c.relname='vaults' AND a.attname IN ('cursor','stored_ciphertext_bytes'))
-		          OR (c.relname='files' AND a.attname='current_cursor')
-		          OR (c.relname='pairing_codes' AND a.attname='consumed_at'))))
-		)
-	)`, role).Scan(&safe)
-	if err != nil {
+	var current string
+	if err = tx.QueryRow(ctx, `SELECT current_user`).Scan(&current); err != nil {
 		return err
 	}
-	if !safe {
-		return errors.New("API role is missing or has unsafe privileges")
+	if current == role {
+		return errors.New("API role must differ from the grantor")
+	}
+	if err = dbrole.Safe(ctx, tx, role); err != nil {
+		return err
 	}
 	qrole := pgx.Identifier{role}.Sanitize()
 	tables := func(names ...string) string {
