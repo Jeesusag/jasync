@@ -73,6 +73,7 @@ export async function prepareQueuedAttachmentForReview(options:SyncEngineOptions
   if(existing){
     if(existing.revision!==revision.cursor || existing.baseRevision!==revision.base_revision || existing.path!==remote.path || existing.expected!==base.content || existing.desired!==desired)throw new Error("Another application is pending");
   }else await intents.begin({fileId:revision.file_id,revision:revision.cursor,baseRevision:revision.base_revision,path:remote.path,expected:base.content,desired});
+  check();if(!equal(await binary.source.readBinary(queuedCopy),queued.bytes))throw new Error("Queued review copy verification failed");
   check();await journal.discardPreservedConflict(pending.operationId,pending.fileId,pending.baseRevision);check();
   const catalog=new EncryptedCatalog(options.storage(`cat-${suffix}`),catalogKey,options.vaultId,options.deviceId,options.configDir);
   const guarded={allPaths:()=>{check();return binary.vault.allPaths();},createBinary:async(path:string,bytes:Uint8Array<ArrayBuffer>)=>{check();await binary.vault.createBinary(path,bytes);},processBinary:async(path:string,fn:(current:Uint8Array<ArrayBuffer>)=>Uint8Array<ArrayBuffer>)=>{check();await binary.vault.processBinary(path,current=>{check();return fn(current);});}};
@@ -98,6 +99,7 @@ async function preserveQueuedAttachment(options:SyncEngineOptions,revision:Remot
   if(!base || base.revision!==pending.baseRevision || base.path!==queued.path)throw new Error("Authenticated local base unavailable");
   const copy=`jasync-queued-conflict-${pending.operationId}.bin`;
   await ensureCopy(options,copy,queued.bytes);check();
+  if(!equal(await binary.source.readBinary(copy),queued.bytes))throw new Error("Queued conflict copy verification failed");
   check();await journal.discardPreservedConflict(pending.operationId,pending.fileId,pending.baseRevision);check();
   const catalog=new EncryptedCatalog(options.storage(`cat-${suffix}`),catalogKey,options.vaultId,options.deviceId,options.configDir);
   const guarded={allPaths:()=>{check();return binary.vault.allPaths();},createBinary:async(path:string,bytes:Uint8Array<ArrayBuffer>)=>{check();await binary.vault.createBinary(path,bytes);},processBinary:async(path:string,fn:(current:Uint8Array<ArrayBuffer>)=>Uint8Array<ArrayBuffer>)=>{check();await binary.vault.processBinary(path,current=>{check();return fn(current);});}};
