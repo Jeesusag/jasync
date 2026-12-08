@@ -50,12 +50,13 @@ export class ObservedPathJournal{
     const plain=new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:nonce,additionalData:this.aad,tagLength:128},this.key,cipher));
     try{const value:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain));validate(value);return value;}finally{plain.fill(0);}
   }
-  private async write(value:State):Promise<void>{
+  private async write(value:State,beforeCommit:()=>void=()=>{}):Promise<void>{
     validate(value);const plain=encoder.encode(JSON.stringify(value));
     try{
       if(plain.length>maxBytes)throw new Error("Observed path journal size limit reached");
       const nonce=crypto.getRandomValues(new Uint8Array(12));
       const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,additionalData:this.aad,tagLength:128},this.key,plain);
+      beforeCommit();
       try{await this.storage.replace(JSON.stringify({version:1,nonce:encodeBase64(nonce),ciphertext:encodeBase64(new Uint8Array(cipher))}));}catch(error){this.poisoned=true;throw error;}
     }finally{plain.fill(0);}
   }
@@ -70,13 +71,13 @@ export class ObservedPathJournal{
   });}
   /** Remove only the exact head after its operation is durably registered or
    * the caller has verified that it is untracked. */
-  removeHead(id:string):Promise<void>{return this.run(async()=>{
+  removeHead(id:string,beforeCommit:()=>void=()=>{}):Promise<void>{return this.run(async()=>{
     const state=await this.read();if(state.events[0]?.id!==id)throw new Error("Observed path head changed");
-    await this.write({...state,events:state.events.slice(1)});
+    await this.write({...state,events:state.events.slice(1)},beforeCommit);
   });}
-  markDeferred(id:string):Promise<void>{return this.run(async()=>{
+  markDeferred(id:string,beforeCommit:()=>void=()=>{}):Promise<void>{return this.run(async()=>{
     const state=await this.read();if(state.events[0]?.id!==id)throw new Error("Observed path head changed");
-    if(state.events[0].event.deferred)return;
-    await this.write({...state,events:[{...state.events[0],event:{...state.events[0].event,deferred:true}},...state.events.slice(1)]});
+    if(state.events[0].event.deferred){beforeCommit();return;}
+    await this.write({...state,events:[{...state.events[0],event:{...state.events[0].event,deferred:true}},...state.events.slice(1)]},beforeCommit);
   });}
 }

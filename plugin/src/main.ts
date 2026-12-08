@@ -523,7 +523,10 @@ export default class JasyncPlugin extends Plugin {
       const check=()=>{if(!this.alive || !this.keySession.isUnlocked || this.deviceLink!==link)throw new Error("Observed path session closed");};
       const storage={read:async()=>{check();const value=await raw.read();check();return value;},replace:async(value:string)=>{check();await raw.replace(value);check();}};
       const journal=new ObservedPathJournal(storage,key,link.vaultId,link.deviceId);
-      const worker=new ObservedPathWorker(journal,move=>move.type==="move"?recordObservedMove(this.syncOptions(),move.from,move.to):move.type==="delete"?recordObservedDelete(this.syncOptions(),move.path):"from" in move?recordObservedFolderChange(this.syncOptions(),{type:"folder-move",from:move.from,to:move.to}):recordObservedFolderChange(this.syncOptions(),{type:"folder-delete",path:move.path}));
+      const worker=new ObservedPathWorker(journal,move=>move.type==="move"?recordObservedMove(this.syncOptions(),move.from,move.to):move.type==="delete"?recordObservedDelete(this.syncOptions(),move.path):"from" in move?recordObservedFolderChange(this.syncOptions(),{type:"folder-move",from:move.from,to:move.to}):recordObservedFolderChange(this.syncOptions(),{type:"folder-delete",path:move.path}),()=>{
+        const generation=this.observedGeneration;
+        return ()=>{check();if(generation!==this.observedGeneration)throw new Error("Observed paths changed during processing");};
+      });
       const state=await worker.snapshot();check();
       if(state.overflowed)throw new Error("Observed path overflow requires manual recovery");
       this.observedMoves.unshift(...state.events.map(item=>item.event));this.observedWorker=worker;

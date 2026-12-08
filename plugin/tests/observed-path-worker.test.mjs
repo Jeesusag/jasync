@@ -6,7 +6,7 @@ import { recordObservedMove,recordObservedDelete,recordObservedFolderChange } fr
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
-async function setup(){const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),storage=new Storage();return {storage,open:action=>new ObservedPathWorker(new ObservedPathJournal(storage,key,vault,device),action)};}
+async function setup(){const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),storage=new Storage();return {storage,open:(action,guard)=>new ObservedPathWorker(new ObservedPathJournal(storage,key,vault,device),action,guard)};}
 
 test("only one processing attempt runs while concurrent events remain ordered",async()=>{
   const s=await setup();let release,started,calls=0;
@@ -45,5 +45,19 @@ test("session invalidation during catalog inspection preserves every kind of obs
     await worker.record(event);await assert.rejects(worker.process(),/Sync session closed/);
     assert.deepEqual((await worker.snapshot()).events.map(item=>item.event),[event]);
     active=true;interrupt=false;assert.equal(await worker.process(),"untracked");assert.equal((await worker.snapshot()).events.length,0);
+  }
+});
+
+test("a change during journal reread prevents committing a stale processing result",async()=>{
+  for(const result of ["untracked","recorded","deferred"]){
+    const s=await setup();let generation=0,reads=0;
+    const worker=s.open(async()=>result,()=>{const captured=generation;return ()=>{if(generation!==captured)throw new Error("session changed");};});
+    const event={type:"delete",path:"first.md"};await worker.record(event);
+    const read=s.storage.read.bind(s.storage);s.storage.read=async()=>{const value=await read();if(++reads===2)generation++;return value;};
+    await assert.rejects(worker.process(),/session changed/);
+    assert.deepEqual((await worker.snapshot()).events.map(item=>item.event),[event]);
+    s.storage.read=read;assert.equal(await worker.process(),result);
+    const remaining=(await worker.snapshot()).events;
+    if(result==="deferred")assert.equal(remaining[0].event.deferred,true);else assert.equal(remaining.length,0);
   }
 });
