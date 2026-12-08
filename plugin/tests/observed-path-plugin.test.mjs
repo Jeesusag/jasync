@@ -25,14 +25,14 @@ async function setup(){
   const oldWindow=globalThis.window,oldDocument=globalThis.document;
   const timers=[];globalThis.window={setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){},setInterval:()=>1};
   globalThis.document={visibilityState:"visible"};
-  const files=new Map(),handlers=new Map();let fail=false,writeGate=null;
-  const adapter={exists:async path=>files.has(path),read:async path=>{if(!files.has(path))throw new Error("missing");return files.get(path);},write:async(path,value)=>{if(writeGate)await writeGate;if(fail)throw new Error("disk full");files.set(path,value);}};
+  const files=new Map(),handlers=new Map();let fail=false,writeGate=null,writeStarted=null;
+  const adapter={exists:async path=>files.has(path),read:async path=>{if(!files.has(path))throw new Error("missing");return files.get(path);},write:async(path,value)=>{if(writeGate){writeStarted?.();await writeGate;}if(fail)throw new Error("disk full");files.set(path,value);}};
   const app={vault:{adapter,configDir:".obsidian",on:(name,fn)=>{handlers.set(name,fn);return {};},getFiles:()=>[]},workspace:{onLayoutReady:fn=>fn()},secretStorage:{getSecret:()=>"A".repeat(43)}};
   const plugin=new Plugin(app);await plugin.onload();
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
   const session={isUnlocked:true,deviceKey:async()=>key,lock(){this.isUnlocked=false;}};plugin.keySession=session;
   plugin.deviceLink={serverUrl:"https://example.test",vaultId:"10000000-0000-4000-8000-000000000001",deviceId:"20000000-0000-4000-8000-000000000001",secretId:"jasync-20000000000040008000000000000001"};
-  return {plugin,session,handlers,files,runTimer:()=>{const fn=timers.shift();if(!fn)throw new Error("missing timer");fn();},failWrites:value=>{fail=value;},holdWrites:()=>{let release;writeGate=new Promise(resolve=>{release=resolve;});return ()=>{writeGate=null;release();};},restore:()=>{globalThis.window=oldWindow;globalThis.document=oldDocument;}};
+  return {plugin,session,handlers,files,runTimer:()=>{const fn=timers.shift();if(!fn)throw new Error("missing timer");fn();},failWrites:value=>{fail=value;},holdWrites:()=>{let release;writeGate=new Promise(resolve=>{release=resolve;});const done=()=>{writeGate=null;release();};done.entered=new Promise(resolve=>{writeStarted=resolve;});return done;},restore:()=>{globalThis.window=oldWindow;globalThis.document=oldDocument;}};
 }
 
 test("Obsidian rename capture persists encrypted event and reloads it after locking",async()=>{
@@ -94,5 +94,37 @@ test("locked rename persists a nameless guard and blocks synchronization after u
     await s.plugin.lockedWrites;assert.equal((await s.plugin.getLockedPathGuard().snapshot()).dirty,true);
     for(const value of s.files.values()){assert.ok(!value.includes("private-old.md"));assert.ok(!value.includes("private-new.md"));}
     s.session.isUnlocked=true;await assert.rejects(s.plugin.syncTestVault(),/clave bloqueada requieren revisión/);
+  }finally{s.restore();}
+});
+
+test("unreviewed locked changes prevent processing recovered events",async()=>{
+  const s=await setup();try{
+    s.handlers.get("rename")(new globalThis.__jasyncTestFile("after.md"),"before.md");await s.plugin.observedWrites;
+    s.plugin.lockKeySession();s.handlers.get("delete")(new globalThis.__jasyncTestFile("other.md"));await s.plugin.lockedWrites;
+    s.session.isUnlocked=true;await s.plugin.loadObservedPaths();assert.equal(s.plugin.lockedReviewRequired,true);
+    s.runTimer();assert.equal((await s.plugin.observedWorker.snapshot()).events.length,1);
+    const guard=s.plugin.getLockedPathGuard(),state=await guard.snapshot();
+    await s.plugin.acknowledgeLockedPathReview(guard,state.generation,s.plugin.observedGeneration);
+    assert.equal(s.plugin.lockedReviewRequired,false);assert.equal((await guard.snapshot()).dirty,false);
+  }finally{s.restore();}
+});
+
+test("events before vault readiness mark review without retaining the path",async()=>{
+  const s=await setup();try{
+    s.plugin.layoutReady=false;s.handlers.get("delete")(new globalThis.__jasyncTestFile("early-private.md"));await s.plugin.lockedWrites;
+    assert.equal((await s.plugin.getLockedPathGuard().snapshot()).dirty,true);
+    for(const value of s.files.values())assert.ok(!value.includes("early-private.md"));
+  }finally{s.restore();}
+});
+
+test("a new event during acknowledgement re-dirties the marker",async()=>{
+  const s=await setup();try{
+    s.plugin.lockKeySession();s.handlers.get("delete")(new globalThis.__jasyncTestFile("old.md"));await s.plugin.lockedWrites;
+    s.session.isUnlocked=true;await s.plugin.loadObservedPaths();const guard=s.plugin.getLockedPathGuard(),state=await guard.snapshot();
+    const release=s.holdWrites(),ack=s.plugin.acknowledgeLockedPathReview(guard,state.generation,s.plugin.observedGeneration);
+    await release.entered;s.handlers.get("rename")(new globalThis.__jasyncTestFile("new.md"),"old.md");release();
+    await assert.rejects(ack,/más cambios/);await s.plugin.lockedWrites;await s.plugin.observedWrites;
+    assert.equal((await guard.snapshot()).dirty,true);assert.equal(s.plugin.lockedReviewRequired,true);
+    assert.equal((await s.plugin.observedWorker.snapshot()).events.length,1);
   }finally{s.restore();}
 });
