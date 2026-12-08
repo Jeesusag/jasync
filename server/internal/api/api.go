@@ -54,6 +54,7 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/vaults/{vault}/events", streams.wrap(a.eventStream))
 	mux.HandleFunc("POST /v1/vaults/{vault}/operations", bulk.wrap(a.write))
 	mux.HandleFunc("POST /v1/vaults/{vault}/operations/{operation}/cancel", cancellations.wrap(a.cancelOperation))
+	mux.HandleFunc("GET /v1/vaults/{vault}/capabilities", a.capabilities)
 	mux.HandleFunc("GET /v1/vaults/{vault}/changes", bulk.wrap(a.changes))
 	mux.HandleFunc("GET /v1/vaults/{vault}/snapshot", bulk.wrap(a.snapshot))
 	mux.HandleFunc("GET /v1/vaults/{vault}/recovery", recovery.wrap(a.getRecovery))
@@ -61,6 +62,24 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/vaults/{vault}/revisions/{cursor}", bulk.wrap(a.revision))
 	mux.HandleFunc("GET /v1/vaults/{vault}/files/{file}/revisions", bulk.wrap(a.history))
 	return mux
+}
+
+// This advertises only guarantees implemented by this server process. It
+// cannot establish that every instance behind a proxy runs the same version.
+func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.device(w, r); !ok {
+		return
+	}
+	cancellation := 0
+	if _, ok := a.Backend.(cancelBackend); ok {
+		cancellation = 1
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(struct {
+		Version               int `json:"version"`
+		OperationCancellation int `json:"operation_cancellation"`
+	}{Version: 1, OperationCancellation: cancellation})
 }
 
 type snapshotBackend interface {

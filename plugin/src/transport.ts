@@ -83,6 +83,8 @@ export class Transport {
    * remain an error: it may mean the operation was already committed. */
   async cancelOperation(operationId:string):Promise<void>{
     if(!uuid.test(operationId))throw new Error("Invalid operation ID");
+    const capabilities=await this.call("GET","capabilities");
+    if(!capabilities || typeof capabilities!=="object" || Array.isArray(capabilities) || (capabilities as Record<string,unknown>).version!==1 || (capabilities as Record<string,unknown>).operation_cancellation!==1)throw new Error("Server does not advertise compatible operation cancellation");
     await this.call("POST",`operations/${operationId}/cancel`,undefined,true);
   }
   async eventTicket():Promise<string>{

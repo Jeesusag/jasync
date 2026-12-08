@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { OperationJournal } from "../src/queue.ts";
 import { recoverCancellation } from "../src/cancellation-recovery.ts";
+import { Transport } from "../src/transport.ts";
 
 const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -33,4 +34,13 @@ test("legacy cancellation intents remain unconfirmed and closed sessions cannot 
   const reopened=await OperationJournal.load(storage);assert.equal((await reopened.cancellation()).confirmed,false);
   let active=true;await assert.rejects(recoverCancellation(reopened,{cancelOperation:async()=>{active=false;}},()=>{if(!active)throw new Error("closed");}),/closed/);
   assert.equal((await (await OperationJournal.load(storage)).cancellation()).confirmed,false);
+});
+test("older server leaves the cancellation fence and encrypted operation intact",async()=>{
+  const storage=new Storage(),journal=await OperationJournal.load(storage);await journal.enqueue(op);await journal.beginCancellation(op.operationId);
+  const calls=[],transport=new Transport("https://example.test","10000000-0000-4000-8000-000000000001","A".repeat(43),async request=>{calls.push(request);return {status:404,text:"not found"};});
+  await assert.rejects(recoverCancellation(journal,transport,check),/HTTP 404/);
+  const recovered=await OperationJournal.load(storage);
+  assert.deepEqual(await recovered.pending(),[op]);assert.equal((await recovered.cancellation()).confirmed,false);
+  await assert.rejects(recovered.pendingForUpload(),/Cancellation recovery/);
+  assert.deepEqual(calls.map(request=>request.method),["GET"]);
 });

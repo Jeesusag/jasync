@@ -112,6 +112,29 @@ func TestCancelOperationEndpoint(t *testing.T) {
 	}
 }
 
+func TestCancellationCapabilityRequiresAuthenticationAndBackendSupport(t *testing.T) {
+	token := make([]byte, 32)
+	token[0] = 42
+	request := func(backend Backend, auth bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/capabilities", nil)
+		if auth {
+			r.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+		}
+		w := httptest.NewRecorder()
+		(API{Backend: backend}).Handler().ServeHTTP(w, r)
+		return w
+	}
+	if w := request(&cancelTestBackend{}, false); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated capabilities: %d", w.Code)
+	}
+	if w := request(&fakeBackend{}, true); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"operation_cancellation":0`) {
+		t.Fatalf("unsupported backend: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(&cancelTestBackend{}, true); w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), `"operation_cancellation":1`) {
+		t.Fatalf("supported backend: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func (f *fakeBackend) Authenticate(_ context.Context, v string, token []byte) (string, error) {
 	if v != vault || len(token) != 32 || token[0] != 42 || f.revoked {
 		return "", store.ErrUnauthorized
