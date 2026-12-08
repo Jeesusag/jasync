@@ -82,3 +82,18 @@ test("folder uploader recovers a move after index commit and catalog failure",as
   await new Uploader(s.journal,transport,new FolderOutgoingCommitter(s.options())).flush();
   assert.equal(calls,2);assert.equal((await s.catalog().list())[0].path,"b");assert.deepEqual(await s.journal.pending(),[]);
 });
+test("folder uploader reconstructs an orphaned creation before submission",async()=>{
+  const s=await setup();s.source.entries=[folder("a")];s.catStorage.fail=true;
+  await assert.rejects(enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"a"}),/disk full/);
+  s.catStorage.fail=false;const [op]=await s.journal.pending();let calls=0;
+  await new Uploader(s.journal,{submit:async input=>{calls++;assert.deepEqual(input,op);assert.deepEqual(await s.catalog().list(),[{fileId:op.fileId,path:"a",kind:"folder"}]);return "1";}},new FolderOutgoingCommitter(s.options())).flush();
+  assert.equal(calls,1);assert.deepEqual(await s.journal.pending(),[]);assert.equal((await (await s.indexFor(op.fileId)).get()).revision,"1");
+});
+test("folder committer rejects changed or cancelled queued operations",async()=>{
+  const s=await setup();s.source.entries=[folder("a")];const op=await enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"a"});
+  const committer=new FolderOutgoingCommitter(s.options());
+  await assert.rejects(committer.commit({...op,ciphertext:"A".repeat(op.ciphertext.length)},"1"),/Queued folder operation unavailable/);
+  await s.journal.beginCancellation(op.operationId);
+  await assert.rejects(committer.prepare(op),/Cancellation recovery/);await assert.rejects(committer.commit(op,"1"),/Cancellation recovery/);
+  assert.equal(await (await s.indexFor(op.fileId)).get(),null);assert.deepEqual(await s.journal.pending(),[op]);
+});
