@@ -26,6 +26,8 @@ import { encodeAttachment } from "../src/attachment-payload.ts";
 import { sealPathOperation } from "../src/path-operation.ts";
 import { resolveInitialCollision } from "../src/initial-collision-resolve.ts";
 import { sealFolderOperation,openFolderOperation } from "../src/folder-operation.ts";
+import { EncryptedFolderIndex } from "../src/encrypted-folder-index.ts";
+import { commitFolderIndexRevision } from "../src/folder-index-transition.ts";
 
 const vault=process.env.JASYNC_LIVE_VAULT, token=process.env.JASYNC_LIVE_TOKEN, url=process.env.JASYNC_LIVE_URL;
 const context={vaultId:vault,fileId:"53000000-0000-4000-8000-000000000001",operationId:"54000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
@@ -284,7 +286,7 @@ assert.equal(committedVault.files.get("preserved-committed.md"),"later fixture")
 assert.equal(committedVault.files.get(`jasync-initial-queued-${committedOp.operationId}.md`),"queued fixture");
 // The experimental folder format is only tested as opaque server data; no
 // existing sync engine is enabled to apply it in this fixture.
-const folderId=crypto.randomUUID();let folderBase="0";
+const folderId=crypto.randomUUID(),folderIndexKey=await deriveDeviceKey(root,vault,writerId,"index"),folderIndex=new EncryptedFolderIndex(new MemoryStorage(),folderIndexKey,vault,folderId);let folderBase="0";
 for(const value of [
   {version:4,type:"folder",action:"create",path:"empty"},
   {version:4,type:"folder",action:"move",from:"empty",path:"renamed-empty"},
@@ -294,7 +296,9 @@ for(const value of [
   const operation=await sealFolderOperation(key,vault,folderId,folderBase,value);
   const cursor=await transport.submit(operation),stored=await transport.revision(cursor);
   assert.equal(stored.file_id,folderId);assert.equal(stored.base_revision,folderBase);
-  assert.deepEqual(await openFolderOperation(key,vault,stored),{...value});folderBase=cursor;
+  assert.deepEqual(await openFolderOperation(key,vault,stored),{...value});
+  await commitFolderIndexRevision(folderIndex,key,vault,stored);await commitFolderIndexRevision(folderIndex,key,vault,stored);
+  const state=await folderIndex.get();assert.equal(state.revision,cursor);assert.equal(state.path,value.path);assert.equal(!!state.deleted,value.action==="delete");folderBase=cursor;
 }
 assert.ok(digestRequests>0,"compact revision verification was not exercised");
 console.log("Synthetic TypeScript client exchange passed.");

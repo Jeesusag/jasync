@@ -4,16 +4,16 @@ import { decodeBase64,encodeBase64 } from "./base64.ts";
 import type { AtomicStorage } from "./queue";
 
 /** Experimental local base for a folder identity; not used by the engine. */
-export type FolderIndexEntry={folderId:string;revision:string;path:string;deleted?:true};
+export type FolderIndexEntry={folderId:string;revision:string;path:string;proof:string;deleted?:true};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const cursor=/^[1-9][0-9]{0,18}$/,encoder=new TextEncoder(),maxPlain=16384;
 
 function canonical(value:unknown,folderId:string,configDir:string):FolderIndexEntry{
   if(!value || typeof value!=="object" || Array.isArray(value))throw new Error("Invalid folder index");
   const entry=value as Record<string,unknown>,keys=Object.keys(entry).sort().join(",");
-  if((keys!=="folderId,path,revision" && keys!=="deleted,folderId,path,revision") || entry.folderId!==folderId || typeof entry.revision!=="string" || !cursor.test(entry.revision) || BigInt(entry.revision)>9223372036854775807n || typeof entry.path!=="string" || ("deleted" in entry && entry.deleted!==true))throw new Error("Invalid folder index");
+  if((keys!=="folderId,path,proof,revision" && keys!=="deleted,folderId,path,proof,revision") || entry.folderId!==folderId || typeof entry.revision!=="string" || !cursor.test(entry.revision) || BigInt(entry.revision)>9223372036854775807n || typeof entry.path!=="string" || typeof entry.proof!=="string" || !/^[0-9a-f]{64}$/.test(entry.proof) || ("deleted" in entry && entry.deleted!==true))throw new Error("Invalid folder index");
   validatePath(entry.path,configDir);if(excludedPath(entry.path,configDir))throw new Error("Excluded folder path");
-  return entry.deleted===true?{folderId,revision:entry.revision,path:entry.path,deleted:true}:{folderId,revision:entry.revision,path:entry.path};
+  return entry.deleted===true?{folderId,revision:entry.revision,path:entry.path,proof:entry.proof,deleted:true}:{folderId,revision:entry.revision,path:entry.path,proof:entry.proof};
 }
 
 /** One runtime owns each store. Failed replacement requires reopening. */
