@@ -6,9 +6,12 @@ import { Transport,TransportError } from "../src/transport.ts";
 import { syncMarkdown } from "../src/sync-engine.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { resolveInitialCollision } from "../src/initial-collision-resolve.ts";
-import { enqueueExplicitPathChange } from "../src/local-path-operation.ts";
+import { enqueueExplicitPathChange,recordObservedMove,recordObservedDelete } from "../src/local-path-operation.ts";
 import { inspectSnapshotRevision } from "../src/snapshot-applier.ts";
 import { encodeAttachment } from "../src/attachment-payload.ts";
+import { ObservedPathJournal } from "../src/observed-path-journal.ts";
+import { ObservedPathWorker } from "../src/observed-path-worker.ts";
+import { EncryptedCatalog } from "../src/catalog.ts";
 
 const vaultId=process.env.JASYNC_LIVE_VAULT,remoteDeviceId=process.env.JASYNC_LIVE_DEVICE,deviceId=process.env.JASYNC_LIVE_DEVICE_2,freshDeviceId=process.env.JASYNC_LIVE_DEVICE_3;
 const binary=process.env.JASYNC_LIVE_BINARY==="1",path=binary?"collision.bin":"collision.md",preserved=binary?"preserved.bin":"preserved.md";
@@ -23,7 +26,7 @@ const b64=bytes=>btoa(Array.from(bytes,byte=>String.fromCharCode(byte)).join("")
 const context={vaultId,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"};
 const sealed=await seal(key,context,binary?encodeAttachment(path,remoteValue):new TextEncoder().encode(JSON.stringify({version:1,path,content:remoteValue})));
 await remoteServer.submit({operationId:context.operationId,fileId:context.fileId,baseRevision:"0",kind:"put",protocolVersion:1,nonce:b64(sealed.nonce),ciphertext:b64(sealed.ciphertext)});
-class Storage{data=null;async read(){return this.data;}async replace(value){this.data=value;}}
+class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("synthetic storage failure");this.data=value;}}
 class Vault{
   files=new Map();allPaths(){return [...this.files.keys()];}
   async list(){return this.allPaths().filter(path=>path.endsWith(".md"));}
@@ -55,13 +58,30 @@ const result=await resolveInitialCollision(first.options,path);assert.equal(resu
 await enqueueExplicitPathChange(first.options,{type:"move",from:path,to:result.copy});
 await syncMarkdown(first.options);
 assert.deepEqual(first.vault.files.get(path),remoteValue);assert.deepEqual(first.vault.files.get(result.copy),queuedValue);assert.deepEqual(first.vault.files.get(preserved),laterValue);
+// Recover an observed move if the operation was enqueued but clearing the
+// encrypted event journal failed. New events remain in their durable order.
+const moved=binary?"moved-queued.bin":"moved-queued.md",journalStore=first.options.storage(`observed-${deviceId.replaceAll("-","")}`),intentKey=await deriveDeviceKey(root,vaultId,deviceId,"intent");
+const worker=action=>new ObservedPathWorker(new ObservedPathJournal(journalStore,intentKey,vaultId,deviceId),action);
+first.vault.files.set(moved,first.vault.files.get(result.copy));first.vault.files.delete(result.copy);
+const interrupted=worker(async event=>{const status=await recordObservedMove(first.options,event.from,event.to);journalStore.fail=true;return status;});
+await interrupted.record({type:"move",from:result.copy,to:moved});await assert.rejects(interrupted.process(),/synthetic storage failure/);journalStore.fail=false;
+const recovered=worker(event=>event.type==="move"?recordObservedMove(first.options,event.from,event.to):recordObservedDelete(first.options,event.path));
+assert.equal((await recovered.snapshot()).events.length,1);assert.equal(await recovered.process(),"deferred");
+await syncMarkdown(first.options);assert.equal(await recovered.process(),"untracked");assert.equal((await recovered.snapshot()).events.length,0);
+assert.deepEqual(first.vault.files.get(moved),queuedValue);
+// A distinct observed deletion is recorded and replayed as a tombstone.
+const catalog=new EncryptedCatalog(first.options.storage(`cat-${deviceId.replaceAll("-","")}`),await deriveDeviceKey(root,vaultId,deviceId,"catalog"),vaultId,deviceId);
+const preservedId=(await catalog.list()).find(entry=>entry.path===preserved)?.fileId;assert.ok(preservedId);
+first.vault.files.delete(preserved);await recovered.record({type:"delete",path:preserved});assert.equal(await recovered.process(),"recorded");
+await syncMarkdown(first.options);assert.equal((await recovered.snapshot()).events.length,0);
 const fresh=client(freshDeviceId,freshServer);await syncMarkdown(fresh.options);
-assert.deepEqual(fresh.vault.files.get(path),remoteValue);assert.deepEqual(fresh.vault.files.get(result.copy),queuedValue);assert.deepEqual(fresh.vault.files.get(preserved),laterValue);
-let cut,after;const pathsById=new Map();
+assert.deepEqual(fresh.vault.files.get(path),remoteValue);assert.deepEqual(fresh.vault.files.get(moved),queuedValue);assert.equal(fresh.vault.files.has(preserved),false);
+let cut,after;const pathsById=new Map(),deletedById=new Map();
 for(;;){
   const page=await server.snapshot(cut,after);cut=page.cut;
   if(!page.items.length)break;
   const revision=page.items[0],material=await inspectSnapshotRevision(vaultId,".obsidian",id=>deriveDeviceKey(root,vaultId,id,"content"),cursor=>server.revision(cursor),binary,revision);
-  pathsById.set(revision.file_id,material.path);after=page.nextAfter;
+  pathsById.set(revision.file_id,material.path);deletedById.set(revision.file_id,material.deleted);after=page.nextAfter;
 }
-assert.equal(pathsById.get(context.fileId),path);assert.equal(pathsById.get(operation.fileId),result.copy);
+assert.equal(pathsById.get(context.fileId),path);assert.equal(pathsById.get(operation.fileId),moved);
+assert.equal(pathsById.get(preservedId),preserved);assert.equal(deletedById.get(preservedId),true);
