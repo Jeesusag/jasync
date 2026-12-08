@@ -1,10 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sealFolderOperation,openFolderOperation } from "../src/folder-operation.ts";
-import { seal } from "../src/crypto.ts";
+import { sealFolderOperation,openFolderOperation,sealFolderOperationV2,openFolderOperationV2 } from "../src/folder-operation.ts";
+import { seal,sealV2 } from "../src/crypto.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",file="40000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
 const revision=op=>({cursor:op.baseRevision==="0"?"1":"2",file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
+test("version 2 folder payload binds sender and format and validates decrypted content",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  for(const payload of [{version:4,type:"folder",action:"create",path:"empty"},{version:4,type:"folder",action:"move",from:"empty",path:"renamed"},{version:4,type:"folder",action:"delete",path:"empty"},{version:4,type:"folder",action:"restore",path:"empty"}]){
+    const base=payload.action==="create"?"0":"1",op=await sealFolderOperationV2(key,vault,device,file,base,payload),r={...revision(op),payload_format:op.payloadFormat};
+    assert.deepEqual(await openFolderOperationV2(key,vault,r),payload);
+    for(const changed of [{...r,device_id:crypto.randomUUID()},{...r,file_id:crypto.randomUUID()},{...r,operation_id:crypto.randomUUID()},{...r,payload_format:3},{...r,protocol_version:1},{...r,extra:true}])await assert.rejects(openFolderOperationV2(key,vault,changed));
+  }
+  const operationId=crypto.randomUUID(),context={vaultId:vault,deviceId:device,fileId:file,operationId,baseRevision:"0",kind:"put",payloadFormat:4};
+  for(const json of ['{"version":3,"type":"folder","action":"create","path":"x"}','{"version":4,"type":"folder","action":"create","path":"x","path":"y"}']){
+    const encrypted=await sealV2(key,context,new TextEncoder().encode(json));
+    const op={fileId:file,operationId,baseRevision:"0",kind:"put",protocolVersion:2,nonce:Buffer.from(encrypted.nonce).toString("base64"),ciphertext:Buffer.from(encrypted.ciphertext).toString("base64")};
+    await assert.rejects(openFolderOperationV2(key,vault,{...revision(op),payload_format:4}));
+  }
+});
 test("folder operations authenticate identity, base and action",async()=>{
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
   for(const payload of [
