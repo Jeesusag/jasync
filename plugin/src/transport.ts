@@ -106,6 +106,17 @@ export async function redeemPairingRetryable(base:string,code:string,deviceId:st
   return {vaultId:result.vault_id,deviceId};
 }
 
+/** An uncertain result must be retried with the same persisted inputs. */
+export async function cancelPairingRetryable(base:string,code:string,deviceId:string,token:string,request:Requester,allowLoopbackHttp=false):Promise<void>{
+  const root=serverRoot(base,allowLoopbackHttp),canonical=/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+  if(!canonical.test(code) || !canonical.test(token) || !uuid.test(deviceId))throw new Error("Invalid pairing request");
+  let response:Awaited<ReturnType<Requester>>;
+  try{response=await request({url:`${root}/v1/pair/cancel-retryable`,method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({code,device_id:deviceId,token}),throw:false});}
+  catch{throw new Error("Pairing cancellation failed; its result is unknown");}
+  if(response.status<200 || response.status>=300)throw new TransportError(response.status);
+  if(response.status!==204 || response.text!=="")throw new Error("Invalid server response");
+}
+
 export class TransportError extends Error {
   readonly status: number;
   constructor(status: number) { super(`Jasync server returned HTTP ${status}`); this.status = status; }

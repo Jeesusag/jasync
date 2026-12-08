@@ -46,3 +46,12 @@ test("uncertain pairing is retried before destination can be finalized",async()=
   await new Promise(resolve=>setImmediate(resolve));assert.match(globalThis.__pairNotices.at(-1),/revisa el destino/i);
   assert.ok(globalThis.__pairButtons.find(item=>item.label==="Finalizar vinculación"));
 });
+test("cancelling a pending pairing requires explicit confirmation",async()=>{
+  globalThis.__pairButtons=[];globalThis.__pairModals=[];globalThis.__pairNotices=[];
+  let cancelled=false;const pending={serverUrl:"https://example.test",vaultId:null,deviceId:"synthetic-device",secretId:"synthetic-secret"};
+  const plugin={deviceLink:null,linkCorrupt:false,pendingPairing:()=>cancelled?null:pending,cancelPendingPairing:async value=>{assert.deepEqual(value,pending);cancelled=true;}};
+  const settings=new PairingSettings({},plugin);settings.display();
+  globalThis.__pairButtons.find(item=>item.label==="Cancelar vinculación").callback();assert.equal(cancelled,false);assert.equal(globalThis.__pairModals.length,1);
+  globalThis.__pairButtons.find(item=>item.label==="Confirmar cancelación").callback();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(cancelled,true);assert.match(globalThis.__pairNotices.at(-1),/vinculación cancelada/i);
+});

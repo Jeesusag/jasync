@@ -32,3 +32,11 @@ test("retry journal refuses overwrites, unsafe inputs and failed storage writes"
   const mismatch=new Secrets();mismatch.setSecret=()=>{};
   assert.throws(()=>new RetryPairingJournal(mismatch).prepare("https://example.test",code),/verify pending/);
 });
+test("cancellation intent survives reopening and cannot be silently confirmed",()=>{
+  const secrets=new Secrets(),journal=new RetryPairingJournal(secrets),pending=journal.prepare("https://example.test",code);
+  const marked=journal.startCancellation(pending);assert.equal(marked.version,3);assert.equal(retryPairingView(marked).cancelPending,true);
+  const reopened=new RetryPairingJournal(secrets);assert.deepEqual(reopened.read(),marked);
+  assert.throws(()=>reopened.confirm(marked,vault),/cancellation is pending/);
+  const recovered=reopened.recoverCancelledAttempt(marked,vault);assert.equal(recovered.version,2);assert.equal(recovered.vaultId,vault);
+  assert.throws(()=>reopened.startCancellation(recovered),/already confirmed/);
+});

@@ -49,6 +49,10 @@ func TestTypeScriptClientWithPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cancelCode, err := (store.Store{DB: conn}).IssuePairing(ctx, vault, device)
+	if err != nil {
+		t.Fatal(err)
+	}
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
 		t.Fatal(err)
@@ -57,10 +61,15 @@ func TestTypeScriptClientWithPostgres(t *testing.T) {
 	server := httptest.NewServer((API{Backend: store.Store{DB: pool}}).Handler())
 	defer server.Close()
 	cmd := exec.CommandContext(ctx, "node", "../../../plugin/tests/live-client.mjs")
-	cmd.Env = append(os.Environ(), "JASYNC_LIVE_VAULT="+vault, "JASYNC_LIVE_TOKEN="+base64.RawURLEncoding.EncodeToString(token), "JASYNC_LIVE_CODE="+base64.RawURLEncoding.EncodeToString(code), "JASYNC_LIVE_URL="+server.URL)
+	cmd.Env = append(os.Environ(), "JASYNC_LIVE_VAULT="+vault, "JASYNC_LIVE_TOKEN="+base64.RawURLEncoding.EncodeToString(token), "JASYNC_LIVE_CODE="+base64.RawURLEncoding.EncodeToString(code), "JASYNC_LIVE_CANCEL_CODE="+base64.RawURLEncoding.EncodeToString(cancelCode), "JASYNC_LIVE_URL="+server.URL)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("synthetic client failed: %v\n%s", err, output)
+	}
+	cancelHash := sha256.Sum256(cancelCode)
+	var cancelled bool
+	if err = conn.QueryRow(ctx, `SELECT cancellation_hash IS NOT NULL AND consumed_at IS NOT NULL AND redeemed_device_id IS NULL FROM pairing_codes WHERE code_hash=$1`, cancelHash[:]).Scan(&cancelled); err != nil || !cancelled {
+		t.Fatalf("cancellation receipt: %v", err)
 	}
 	var count int
 	if err = conn.QueryRow(ctx, `SELECT count(*) FROM revisions WHERE vault_id=$1`, vault).Scan(&count); err != nil || count < 18 {

@@ -6,8 +6,8 @@ import type { SecretStore } from "./link.ts";
 export const pairingPendingSecretId="jasync-pairing-pending";
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const canonical=/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
-export type RetryPairingRecord={version:2;serverUrl:string;deviceId:string;secretId:string;code:string;token:string;vaultId:string|null};
-export type RetryPairingView=Pick<RetryPairingRecord,"serverUrl"|"deviceId"|"secretId"|"vaultId">;
+export type RetryPairingRecord={version:2|3;serverUrl:string;deviceId:string;secretId:string;code:string;token:string;vaultId:string|null};
+export type RetryPairingView=Pick<RetryPairingRecord,"serverUrl"|"deviceId"|"secretId"|"vaultId"> & {cancelPending?:true};
 
 function normalizeServer(base:string,allowLoopbackHttp:boolean):string{
   let url:URL;try{url=new URL(base);}catch{throw new Error("Invalid server configuration");}
@@ -21,11 +21,11 @@ export function parseRetryPairingRecord(raw:string|null):RetryPairingRecord|null
   let value:unknown;try{value=parseFlatJson(raw);}catch{throw new Error("Invalid pending pairing");}
   if(!value || typeof value!=="object" || Array.isArray(value) || Object.keys(value).sort().join(",")!=="code,deviceId,secretId,serverUrl,token,vaultId,version")throw new Error("Invalid pending pairing");
   const p=value as RetryPairingRecord;
-  if(p.version!==2 || typeof p.serverUrl!=="string" || typeof p.deviceId!=="string" || !uuid.test(p.deviceId) || p.secretId!==`jasync-${p.deviceId.replace(/-/g,"")}` || typeof p.code!=="string" || !canonical.test(p.code) || typeof p.token!=="string" || !canonical.test(p.token) || !(p.vaultId===null || (typeof p.vaultId==="string" && uuid.test(p.vaultId))))throw new Error("Invalid pending pairing");
+  if((p.version!==2 && p.version!==3) || (p.version===3 && p.vaultId!==null) || typeof p.serverUrl!=="string" || typeof p.deviceId!=="string" || !uuid.test(p.deviceId) || p.secretId!==`jasync-${p.deviceId.replace(/-/g,"")}` || typeof p.code!=="string" || !canonical.test(p.code) || typeof p.token!=="string" || !canonical.test(p.token) || !(p.vaultId===null || (typeof p.vaultId==="string" && uuid.test(p.vaultId))))throw new Error("Invalid pending pairing");
   try{if(normalizeServer(p.serverUrl,true)!==p.serverUrl)throw new Error();}catch{throw new Error("Invalid pending pairing");}
   return p;
 }
-export function retryPairingView(p:RetryPairingRecord):RetryPairingView{return {serverUrl:p.serverUrl,deviceId:p.deviceId,secretId:p.secretId,vaultId:p.vaultId};}
+export function retryPairingView(p:RetryPairingRecord):RetryPairingView{return {serverUrl:p.serverUrl,deviceId:p.deviceId,secretId:p.secretId,vaultId:p.vaultId,...(p.version===3?{cancelPending:true as const}:{})};}
 
 /** Synchronous readback detects ordinary write failures, not power-loss durability or cross-process races. */
 export class RetryPairingJournal{
@@ -51,8 +51,22 @@ export class RetryPairingJournal{
     if(!uuid.test(vaultId))throw new Error("Invalid pairing destination");
     const current=this.read();
     if(!current || JSON.stringify(current)!==JSON.stringify(expected))throw new Error("Pending pairing changed");
+    if(current.version!==2)throw new Error("Pairing cancellation is pending");
     if(current.vaultId!==null && current.vaultId!==vaultId)throw new Error("Pending pairing destination changed");
     if(current.vaultId===vaultId)return current;
     const updated={...current,vaultId};this.write(updated);return updated;
+  }
+  startCancellation(expected:RetryPairingRecord):RetryPairingRecord{
+    const current=this.read();
+    if(!current || JSON.stringify(current)!==JSON.stringify(expected))throw new Error("Pending pairing changed");
+    if(current.vaultId!==null)throw new Error("Pairing is already confirmed");
+    if(current.version===3)return current;
+    const updated:RetryPairingRecord={...current,version:3};this.write(updated);return updated;
+  }
+  recoverCancelledAttempt(expected:RetryPairingRecord,vaultId:string):RetryPairingRecord{
+    if(!uuid.test(vaultId))throw new Error("Invalid pairing destination");
+    const current=this.read();
+    if(!current || JSON.stringify(current)!==JSON.stringify(expected) || current.version!==3)throw new Error("Pending pairing changed");
+    const updated:RetryPairingRecord={...current,version:2,vaultId};this.write(updated);return updated;
   }
 }

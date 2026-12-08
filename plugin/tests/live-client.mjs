@@ -72,6 +72,16 @@ await transport.requireSyncCapabilities();const inventory=await transport.device
 assert.equal(inventory.find(item=>item.deviceId===writerId).folderV4,false);assert.equal(capabilityReadbacks,1);
 class SecretStore {values=new Map();getSecret(id){return this.values.get(id)??null;}setSecret(id,value){this.values.set(id,value);}}
 class Settings {link=null;fail=true;async get(){return this.link;}async save(value){if(this.fail){this.fail=false;throw new Error("simulated settings failure");}this.link=value;}}
+const cancelSecrets=new SecretStore(),cancelSettings=new Settings();let loseCancel=true;
+const cancelCoordinator=new LinkCoordinator(cancelSecrets,cancelSettings,async r=>{
+  if(r.url.endsWith("/redeem-retryable"))throw new Error("simulated offline before send");
+  const result=await requester(r);if(loseCancel){loseCancel=false;throw new Error("simulated lost cancellation response");}return result;
+});
+await assert.rejects(cancelCoordinator.link(url,process.env.JASYNC_LIVE_CANCEL_CODE,true));
+await assert.rejects(cancelCoordinator.cancelPending(cancelCoordinator.pendingLink()),/result is unknown/);
+assert.equal(cancelCoordinator.pendingLink().cancelPending,true);
+await new LinkCoordinator(cancelSecrets,cancelSettings,requester).cancelPending(cancelCoordinator.pendingLink());
+assert.equal(cancelCoordinator.pendingLink(),null);assert.equal(cancelSettings.link,null);
 const secrets=new SecretStore(), settings=new Settings();
 let losePairingResponse=true;
 const firstLink=new LinkCoordinator(secrets,settings,async r=>{const result=await requester(r);if(losePairingResponse && r.url.endsWith("/redeem-retryable")){losePairingResponse=false;throw new Error("simulated lost response after commit");}return result;});

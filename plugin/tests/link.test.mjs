@@ -71,3 +71,40 @@ test("legacy pending records remain recoverable without network",async()=>{
   const coordinator=new LinkCoordinator(secrets,settings,async()=>{throw new Error("unexpected network");});
   assert.deepEqual(coordinator.pendingLink(),link);assert.deepEqual(await coordinator.recoverPending(link),link);assert.equal(secrets.getSecret(link.secretId),token);
 });
+
+test("lost cancellation response keeps intent and retries without redeeming after restart",async()=>{
+  const secrets=new Secrets(),settings=new Settings();let cancelled=false,lose=true,calls=[];
+  const request=async r=>{calls.push(r.url);if(r.url.endsWith("/redeem-retryable"))return {status:503,text:""};
+    assert.equal(JSON.parse(secrets.getSecret("jasync-pairing-pending")).version,3);cancelled=true;
+    if(lose){lose=false;throw new Error("lost response");}return {status:204,text:""};};
+  const first=new LinkCoordinator(secrets,settings,request);await assert.rejects(first.link("https://example.test",code));
+  await assert.rejects(first.cancelPending(first.pendingLink()),/result is unknown/);assert.equal(cancelled,true);
+  const pending=first.pendingLink();assert.equal(pending.cancelPending,true);
+  const reopened=new LinkCoordinator(secrets,settings,request);await reopened.cancelPending(pending);
+  assert.equal(reopened.pendingLink(),null);assert.equal(settings.value,null);
+  assert.deepEqual(calls.map(x=>x.split("/").at(-1)),["redeem-retryable","cancel-retryable","cancel-retryable"]);
+});
+
+test("a conflicting cancellation preserves credentials and explicit recovery confirms destination",async()=>{
+  const secrets=new Secrets(),settings=new Settings();let redemption=0;
+  const request=async r=>{const input=JSON.parse(r.body);if(r.url.endsWith("/cancel-retryable"))return {status:409,text:""};
+    if(redemption++===0)throw new Error("response lost");return {status:200,text:JSON.stringify({vault_id:vault,device_id:input.device_id})};};
+  const coordinator=new LinkCoordinator(secrets,settings,request);await assert.rejects(coordinator.link("https://example.test",code));
+  await assert.rejects(coordinator.cancelPending(coordinator.pendingLink()),error=>error.status===409);
+  const pending=coordinator.pendingLink();assert.equal(pending.cancelPending,true);assert.equal(settings.value,null);
+  assert.equal(await coordinator.recoverPending(pending),null);
+  const confirmed=coordinator.pendingLink();assert.equal(confirmed.vaultId,vault);assert.equal(confirmed.cancelPending,undefined);
+  assert.deepEqual(await coordinator.recoverPending(confirmed),confirmed);
+});
+
+test("cancellation does not send without a verified intent and survives cleanup failure",async()=>{
+  const secrets=new Secrets(),settings=new Settings();let requests=0;
+  const request=async r=>{requests++;return r.url.endsWith("/cancel-retryable")?{status:204,text:""}:{status:503,text:""};};
+  const coordinator=new LinkCoordinator(secrets,settings,request);await assert.rejects(coordinator.link("https://example.test",code));
+  const original=secrets.setSecret.bind(secrets);let mode="intent";
+  secrets.setSecret=(id,value)=>{if(id==="jasync-pairing-pending" && ((mode==="intent" && value.includes('"version":3')) || (mode==="cleanup" && value==="")))throw new Error("storage failure");original(id,value);};
+  await assert.rejects(coordinator.cancelPending(coordinator.pendingLink()),/secure pairing storage/);assert.equal(requests,1);
+  mode="cleanup";await assert.rejects(coordinator.cancelPending(coordinator.pendingLink()),/secure pairing storage/);
+  assert.equal(coordinator.pendingLink().cancelPending,true);assert.equal(requests,2);
+  mode="none";await coordinator.cancelPending(coordinator.pendingLink());assert.equal(coordinator.pendingLink(),null);assert.equal(requests,3);
+});

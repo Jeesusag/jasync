@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CancellationConflictError,CancellationQuotaError,QuotaError,RevisionConflictError,Transport, TransportError, redeemPairing, redeemPairingRetryable } from "../src/transport.ts";
+import { CancellationConflictError,CancellationQuotaError,QuotaError,RevisionConflictError,Transport, TransportError, redeemPairing, redeemPairingRetryable, cancelPairingRetryable } from "../src/transport.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { Uploader } from "../src/upload.ts";
 import { createHash } from "node:crypto";
@@ -257,6 +257,14 @@ test("retryable pairing repeats exact inputs and rejects ambiguous responses",as
   assert.equal(attempted,false);
   await assert.rejects(redeemPairingRetryable("https://example.test",code,device,credential,async()=>{throw new Error(code+credential);}),error=>!error.message.includes(code) && !error.message.includes(credential) && /unknown/.test(error.message));
   await assert.rejects(redeemPairingRetryable("https://example.test",code,device,credential,async()=>({status:404,text:""})),error=>error instanceof TransportError && error.status===404);
+});
+test("pairing cancellation accepts only an exact empty acknowledgement",async()=>{
+  const code="B".repeat(42)+"A",credential="C".repeat(42)+"A";let sent;
+  await cancelPairingRetryable("https://example.test",code,device,credential,async r=>{sent=r;return {status:204,text:""};});
+  assert.deepEqual(JSON.parse(sent.body),{code,device_id:device,token:credential});assert.ok(!sent.url.includes(code));
+  for(const response of [{status:200,text:""},{status:204,text:"unexpected"}])await assert.rejects(cancelPairingRetryable("https://example.test",code,device,credential,async()=>response),/Invalid server response/);
+  await assert.rejects(cancelPairingRetryable("https://example.test",code,device,credential,async()=>({status:409,text:""})),error=>error.status===409);
+  await assert.rejects(cancelPairingRetryable("https://example.test",code,device,credential,async()=>{throw new Error(code+credential);}),error=>!error.message.includes(code) && !error.message.includes(credential) && /unknown/.test(error.message));
 });
 test("stores and fetches only an encrypted recovery envelope",async()=>{
   const envelope={version:1,vaultId:vault,kdf:"argon2id-v19-m65536-t3-p1",salt:"A".repeat(22),nonce:"A".repeat(16),ciphertext:"A".repeat(64)};

@@ -394,6 +394,10 @@ export default class JasyncPlugin extends Plugin {
     if(!this.linker)throw new Error("Plugin is unavailable");
     const link=await this.linker.recoverPending(expected);if(link){this.lockedGuard=null;this.renderStatus();}return link!==null;
   }
+  async cancelPendingPairing(expected:RetryPairingView):Promise<void>{
+    if(!this.linker)throw new Error("Plugin is unavailable");
+    await this.linker.cancelPending(expected);
+  }
 
   recoveryTransport():Transport {
     const link=this.deviceLink;if(!link)throw new Error("Device not linked");

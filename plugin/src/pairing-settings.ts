@@ -12,11 +12,22 @@ export class PairingSettings extends PluginSettingTab {
     let pending:ReturnType<JasyncPlugin["pendingPairing"]>;
     try{pending=this.plugin.pendingPairing();}catch{containerEl.createEl("p",{text:"No se pudo leer la vinculación pendiente. Revisa el almacén de secretos antes de continuar."});return;}
     if(pending){
-      new Setting(containerEl).setName("Vinculación pendiente").setDesc(`Servidor: ${pending.serverUrl}. Bóveda: ${pending.vaultId??"por confirmar"}. Dispositivo: ${pending.deviceId}.`).addButton(button=>button.setButtonText(pending.vaultId===null?"Reintentar vinculación":"Finalizar vinculación").onClick(()=>{
+      new Setting(containerEl).setName("Vinculación pendiente").setDesc(`Servidor: ${pending.serverUrl}. Bóveda: ${pending.vaultId??"por confirmar"}. Dispositivo: ${pending.deviceId}.${pending.cancelPending?" Hay una cancelación pendiente.":""}`).addButton(button=>button.setButtonText(pending.cancelPending?"Intentar recuperar vínculo":pending.vaultId===null?"Reintentar vinculación":"Finalizar vinculación").onClick(()=>{
         button.setDisabled(true);
         void this.plugin.recoverPendingPairing(pending!).then(done=>{new Notice(done?"Jasync: vinculación recuperada.":"Jasync: revisa el destino y finaliza la vinculación.");this.display();})
         .catch(()=>{new Notice("Jasync: no se pudo completar la vinculación pendiente; conserva el almacén de secretos y revisa la configuración.",12000);button.setDisabled(false);});
       }));
+      if(pending.vaultId===null){
+        new Setting(containerEl).setName("Cancelar intento").setDesc("La invitación quedará inutilizada si el servidor confirma la cancelación. Si ya se creó el dispositivo, conserva la vinculación pendiente.").addButton(button=>button.setButtonText(pending!.cancelPending?"Reintentar cancelación":"Cancelar vinculación").onClick(()=>{
+          const confirm=new Modal(this.app);confirm.titleEl.setText("Cancelar vinculación pendiente");
+          confirm.contentEl.createEl("p",{text:"Jasync solicitará al servidor cancelar esta invitación. Si el resultado es incierto, conservará los datos para reintentar."});
+          new Setting(confirm.contentEl).addButton(action=>action.setButtonText("Confirmar cancelación").setCta().onClick(()=>{
+            action.setDisabled(true);
+            void this.plugin.cancelPendingPairing(pending!).then(()=>{confirm.close();new Notice("Jasync: vinculación cancelada.");this.display();})
+              .catch(()=>{confirm.close();new Notice("Jasync: no se confirmó la cancelación. Conserva el registro pendiente; puedes reintentar o intentar recuperar el vínculo.",12000);this.display();});
+          }));confirm.open();
+        }));
+      }
       if(!this.plugin.deviceLink)return;
     }
     if(this.plugin.deviceLink){
