@@ -2,6 +2,7 @@ import type { PendingOperation } from "./queue";
 import type { RecoveryEnvelope } from "./recovery";
 import { decodeBase64,encodeBase64,isCanonicalBase64 } from "./base64.ts";
 import { sha256 } from "@noble/hashes/sha2.js";
+import { parseFlatJson } from "./flat-json.ts";
 
 type Request = {url: string; method: "GET" | "POST" | "PUT"; headers: Record<string,string>; body?: string; throw: false};
 type Response = {status: number; text: string};
@@ -130,6 +131,10 @@ export class Transport {
     if(method==="GET" && endpoint==="device-capabilities"){
       if(result.status!==200)throw new Error("Invalid device capability inventory");
       return parseDeviceInventory(result.text);
+    }
+    if(method==="GET" && endpoint==="capabilities"){
+      if(result.status!==200 || result.text.length>4096)throw new Error("Invalid server capability response");
+      try{return parseFlatJson(result.text);}catch{throw new Error("Invalid server capability response");}
     }
     // An ambiguous acknowledgement must never clear durable work. The
     // current API returns HTTP 200 and exactly one canonical cursor field.

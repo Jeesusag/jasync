@@ -138,6 +138,21 @@ test("current client declares folder support false only when advertised",async()
   requests.length=0;writeStatus=503;await assert.rejects(t.requireSyncCapabilities(),error=>error instanceof TransportError && error.status===503);assert.equal(requests.length,2);
   requests.length=0;feature="1";await assert.rejects(t.requireSyncCapabilities(),/Invalid device capability/);assert.equal(requests.length,1);
 });
+test("ambiguous capability responses never start declarations or cancellations",async()=>{
+  const calls=[],base='"version":1,"revision_protocol":1,"snapshot":1,"operation_cancellation":1,"cancellation_readback":1';let response;
+  const t=new Transport("https://example.test",vault,token,async request=>{calls.push(request);return response;},false,device);
+  for(const value of [
+    {status:200,text:`{${base},"device_capabilities":1,"device_capabilities":0}`},
+    {status:200,text:`{${base},"device_capabilities":1,"device_capabilit\\u0069es":0}`},
+    {status:200,text:`{${base},"operation_cancellation":0}`},
+    {status:200,text:`{${base},"future":{"nested":true}}`},
+    {status:201,text:`{${base}}`},
+    {status:200,text:" ".repeat(4097)}
+  ]){
+    response=value;calls.length=0;await assert.rejects(t.requireSyncCapabilities(),/Invalid server capability response/);assert.equal(calls.length,1);
+    calls.length=0;await assert.rejects(t.cancelOperation(op.operationId),/Invalid server capability response/);assert.equal(calls.length,1);
+  }
+});
 test("device inventory rejects ambiguous, incomplete and unordered responses",async()=>{
   const other="30000000-0000-4000-8000-000000000001";let response={status:200,text:` { "devices" : [ { "device_id" : "${device}", "folder_v4" : false }, { "device_id" : "${other}", "folder_v4" : null } ] } `};
   const t=new Transport("https://example.test",vault,token,async()=>response,false,device);
