@@ -142,6 +142,13 @@ func digest(op Operation) [32]byte {
 	return out
 }
 
+// RevisionDigest hashes the revision actually read from storage, using the
+// same framed fields as operation deduplication. It is not an authentication
+// mechanism for an untrusted server.
+func RevisionDigest(vaultID string, revision Revision) [32]byte {
+	return digest(Operation{VaultID: vaultID, DeviceID: revision.DeviceID, ID: revision.OperationID, FileID: revision.FileID, Kind: revision.Kind, ProtocolVersion: revision.ProtocolVersion, Base: revision.Base, Nonce: revision.Nonce, Ciphertext: revision.Ciphertext})
+}
+
 // Apply takes the vault lock before checking authorization. Revocation must take
 // the same lock: whichever transaction acquires it first determines the outcome.
 // DeviceID must be obtained from authenticated server-side state, never a client claim.

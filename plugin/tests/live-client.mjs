@@ -39,8 +39,9 @@ const unb64=text=>Uint8Array.from(atob(text),c=>c.charCodeAt(0));
 const operation={operationId:context.operationId,fileId:context.fileId,baseRevision:"0",kind:"put",protocolVersion:1,nonce:b64(sealed.nonce),ciphertext:b64(sealed.ciphertext)};
 class MemoryStorage { data=null; async read(){return this.data;} async replace(value){this.data=value;} }
 const storage=new MemoryStorage(), journal=await OperationJournal.load(storage); await journal.enqueue(operation);
-let lost=true;
+let lost=true,digestRequests=0;
 const transport=new Transport(url,vault,token,async request=>{
+  if(request.url.endsWith("/digest"))digestRequests++;
   const response=await fetch(request.url,{method:request.method,headers:request.headers,body:request.body,redirect:"error"});
   const text=await response.text();
   if(request.method==="POST" && lost && response.ok){lost=false;throw new Error("simulated lost acknowledgement");}
@@ -48,6 +49,7 @@ const transport=new Transport(url,vault,token,async request=>{
 },true,writerId);
 await transport.storeRecovery(recovery.envelope);
 const requester=async request=>{
+  if(request.url.endsWith("/digest"))digestRequests++;
   const response=await fetch(request.url,{method:request.method,headers:request.headers,body:request.body,redirect:"error"});
   return {status:response.status,text:await response.text()};
 };
@@ -279,4 +281,5 @@ const committedJournal=await OperationJournal.load(committedOut);
 assert.deepEqual(await committedJournal.pending(),[]);assert.equal(await committedJournal.cancellation(),null);
 assert.equal(committedVault.files.get("preserved-committed.md"),"later fixture");
 assert.equal(committedVault.files.get(`jasync-initial-queued-${committedOp.operationId}.md`),"queued fixture");
+assert.ok(digestRequests>0,"compact revision verification was not exercised");
 console.log("Synthetic TypeScript client exchange passed.");

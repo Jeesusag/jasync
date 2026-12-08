@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -28,6 +29,60 @@ type cancelTestBackend struct {
 }
 
 type fullCapabilityBackend struct{ cancelTestBackend }
+
+type digestBackend struct {
+	fakeBackend
+	revision              store.Revision
+	seenVault, seenDevice string
+}
+
+func (b *digestBackend) Revision(_ context.Context, vaultID, deviceID string, cursor int64) (store.Revision, error) {
+	b.seenVault, b.seenDevice = vaultID, deviceID
+	if cursor != b.revision.Cursor {
+		return store.Revision{}, store.ErrNotFound
+	}
+	return b.revision, nil
+}
+func (*digestBackend) History(context.Context, string, string, string, int64) ([]store.Revision, error) {
+	return nil, nil
+}
+
+func TestRevisionDigestEndpoint(t *testing.T) {
+	b := &digestBackend{revision: store.Revision{Cursor: 1, FileID: "30000000-0000-4000-8000-000000000001", OperationID: "40000000-0000-4000-8000-000000000001", DeviceID: device, Kind: "put", ProtocolVersion: 1, Nonce: make([]byte, 12), Ciphertext: make([]byte, 16)}}
+	h := (API{Backend: b}).Handler()
+	token := make([]byte, 32)
+	token[0] = 42
+	request := func(cursor string, auth bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/revisions/"+cursor+"/digest", nil)
+		if auth {
+			r.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := request("1", false); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated: %d", w.Code)
+	}
+	if w := request("01", true); w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid cursor: %d", w.Code)
+	}
+	if w := request("2", true); w.Code != http.StatusNotFound {
+		t.Fatalf("missing revision: %d", w.Code)
+	}
+	w := request("1", true)
+	var result struct {
+		Cursor string `json:"cursor"`
+		Digest []byte `json:"digest"`
+	}
+	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+		t.Fatalf("response: %d %s", w.Code, w.Body.String())
+	}
+	want := store.RevisionDigest(vault, b.revision)
+	if result.Cursor != "1" || !bytes.Equal(result.Digest, want[:]) || b.seenVault != vault || b.seenDevice != device {
+		t.Fatal("wrong digest or authorization scope")
+	}
+}
 
 func (*fullCapabilityBackend) SnapshotPage(context.Context, string, string, *int64, *string) (int64, []store.Revision, error) {
 	return 0, nil, nil

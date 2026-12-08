@@ -60,6 +60,7 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/vaults/{vault}/recovery", recovery.wrap(a.getRecovery))
 	mux.HandleFunc("PUT /v1/vaults/{vault}/recovery", recovery.wrap(a.setRecovery))
 	mux.HandleFunc("GET /v1/vaults/{vault}/revisions/{cursor}", bulk.wrap(a.revision))
+	mux.HandleFunc("GET /v1/vaults/{vault}/revisions/{cursor}/digest", bulk.wrap(a.revisionDigest))
 	mux.HandleFunc("GET /v1/vaults/{vault}/files/{file}/revisions", bulk.wrap(a.history))
 	return mux
 }
@@ -78,6 +79,10 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.Backend.(snapshotBackend); ok {
 		snapshot = 1
 	}
+	digest := 0
+	if _, ok := a.Backend.(historyBackend); ok {
+		digest = 1
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
@@ -85,7 +90,8 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 		OperationCancellation int `json:"operation_cancellation"`
 		RevisionProtocol      int `json:"revision_protocol"`
 		Snapshot              int `json:"snapshot"`
-	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: 1, Snapshot: snapshot})
+		RevisionDigest        int `json:"revision_digest"`
+	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: 1, Snapshot: snapshot, RevisionDigest: digest})
 }
 
 type snapshotBackend interface {
@@ -179,6 +185,35 @@ func (a API) revision(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(rev)
+}
+
+func (a API) revisionDigest(w http.ResponseWriter, r *http.Request) {
+	device, ok := a.device(w, r)
+	if !ok {
+		return
+	}
+	backend, ok := a.Backend.(historyBackend)
+	if !ok {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	cursor, err := parseCursor(r.PathValue("cursor"), false)
+	if err != nil {
+		http.Error(w, "invalid cursor", http.StatusBadRequest)
+		return
+	}
+	rev, err := backend.Revision(r.Context(), r.PathValue("vault"), device, cursor)
+	if err != nil {
+		recoveryError(w, err)
+		return
+	}
+	digest := store.RevisionDigest(r.PathValue("vault"), rev)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(struct {
+		Cursor int64  `json:"cursor,string"`
+		Digest []byte `json:"digest"`
+	}{cursor, digest[:]})
 }
 func (a API) history(w http.ResponseWriter, r *http.Request) {
 	device, ok := a.device(w, r)

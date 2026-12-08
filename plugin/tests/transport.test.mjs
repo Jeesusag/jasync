@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { CancellationConflictError,CancellationQuotaError,QuotaError,RevisionConflictError,Transport, TransportError, redeemPairing } from "../src/transport.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { Uploader } from "../src/upload.ts";
+import { createHash } from "node:crypto";
 
 const vault="10000000-0000-4000-8000-000000000001", token="A".repeat(43);
 const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
@@ -49,6 +50,38 @@ test("readback errors or a different confirmed revision preserve the queued ciph
   fail=true;await assert.rejects(uploader.flush(),TransportError);assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[op]);
   fail=false;readback=confirmed;assert.equal((await uploader.flush()).sent,1);
   assert.equal(new Set(posts).size,1);assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[]);
+});
+test("compact readback checks all framed fields and falls back safely on an older server",async()=>{
+  const fields=[vault,device,op.operationId,op.fileId,op.kind].map(value=>Buffer.from(value));
+  const integer=value=>{const data=Buffer.alloc(8);data.writeBigUInt64BE(BigInt(value));return data;};
+  fields.push(integer(1),integer(0),Buffer.from(op.nonce,"base64"),Buffer.from(op.ciphertext,"base64"));
+  const hash=createHash("sha256");for(const field of fields){hash.update(integer(field.length));hash.update(field);}const digest=hash.digest("base64");
+  const calls=[];let mode="valid";
+  const transport=new Transport("https://example.test",vault,token,async request=>{
+    calls.push(request.url);
+    if(request.url.endsWith("capabilities"))return {status:200,text:'{"version":1,"revision_protocol":1,"snapshot":1,"operation_cancellation":1,"revision_digest":1}'};
+    if(request.method==="POST")return {status:200,text:'{"cursor":"1"}'};
+    if(request.url.endsWith("/digest"))return mode==="missing"?{status:404,text:""}:{status:200,text:JSON.stringify({cursor:"1",digest:mode==="different"?"A".repeat(43)+"=":digest})};
+    return {status:200,text:JSON.stringify(confirmed)};
+  },false,device);
+  await transport.requireSyncCapabilities();assert.equal(await transport.submit(op),"1");
+  assert.ok(calls.at(-1).endsWith("/revisions/1/digest"));
+  mode="different";await assert.rejects(transport.submit(op),/does not match/);
+  mode="missing";assert.equal(await transport.submit(op),"1");assert.ok(calls.at(-1).endsWith("/revisions/1"));
+});
+test("compact verification hashes large ciphertext in chunks and yields",async()=>{
+  const large={...op,ciphertext:Buffer.alloc(1024*1024+17,0xa5).toString("base64")};
+  const integer=value=>{const data=Buffer.alloc(8);data.writeBigUInt64BE(BigInt(value));return data;};
+  const fields=[vault,device,large.operationId,large.fileId,large.kind].map(value=>Buffer.from(value));
+  fields.push(integer(1),integer(0),Buffer.from(large.nonce,"base64"),Buffer.from(large.ciphertext,"base64"));
+  const hash=createHash("sha256");for(const field of fields){hash.update(integer(field.length));hash.update(field);}const digest=hash.digest("base64");
+  const transport=new Transport("https://example.test",vault,token,async request=>{
+    if(request.url.endsWith("capabilities"))return {status:200,text:'{"version":1,"revision_protocol":1,"snapshot":1,"operation_cancellation":1,"revision_digest":1}'};
+    if(request.method==="POST")return {status:200,text:'{"cursor":"1"}'};
+    return {status:200,text:JSON.stringify({cursor:"1",digest})};
+  },false,device);
+  await transport.requireSyncCapabilities();let yielded=false;setTimeout(()=>{yielded=true;},0);
+  assert.equal(await transport.submit(large),"1");assert.equal(yielded,true);
 });
 test("cancellation requires an exact acknowledgement and preserves ambiguous outcomes",async()=>{
   const requests=[];let response={status:204,text:""};

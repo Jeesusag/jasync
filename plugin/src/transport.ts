@@ -1,12 +1,32 @@
 import type { PendingOperation } from "./queue";
 import type { RecoveryEnvelope } from "./recovery";
-import { isCanonicalBase64 } from "./base64.ts";
+import { decodeBase64,encodeBase64,isCanonicalBase64 } from "./base64.ts";
+import { sha256 } from "@noble/hashes/sha2.js";
 
 type Request = {url: string; method: "GET" | "POST" | "PUT"; headers: Record<string,string>; body?: string; throw: false};
 type Response = {status: number; text: string};
 export type Requester = (request: Request) => Promise<Response>;
 export type RemoteRevision = {cursor: string; file_id: string; operation_id: string; device_id: string; base_revision: string; kind: "put" | "delete"; protocol_version: 1; nonce: string; ciphertext: string};
 export type SnapshotPage={cut:string;items:RemoteRevision[];nextAfter:string};
+
+/** Version 1 matches the server's length-prefixed operation digest. */
+async function operationDigest(vault:string,device:string,op:PendingOperation):Promise<string>{
+  const hash=sha256.create(),encoder=new TextEncoder();
+  const length=(n:bigint)=>{const b=new Uint8Array(8);new DataView(b.buffer).setBigUint64(0,n);hash.update(b);};
+  const field=(value:Uint8Array)=>{length(BigInt(value.length));hash.update(value);};
+  for(const value of [vault,device,op.operationId,op.fileId,op.kind])field(encoder.encode(value));
+  const number=(n:bigint)=>{const b=new Uint8Array(8);new DataView(b.buffer).setBigUint64(0,n);field(b);};
+  number(BigInt(op.protocolVersion));number(BigInt(op.baseRevision));field(decodeBase64(op.nonce,12));
+  if(!isCanonicalBase64(op.ciphertext))throw new Error("Invalid queued ciphertext");
+  const padding=op.ciphertext.endsWith("==")?2:op.ciphertext.endsWith("=")?1:0;
+  length(BigInt(op.ciphertext.length/4*3-padding));
+  const chunk=32768;let nextYield=1048576;
+  for(let start=0;start<op.ciphertext.length;start+=chunk){
+    const value=op.ciphertext.slice(start,start+chunk);hash.update(decodeBase64(value,chunk));
+    if(start+chunk<op.ciphertext.length && start+chunk>=nextYield){nextYield=start+chunk+1048576;await new Promise<void>(resolve=>setTimeout(resolve,0));}
+  }
+  return encodeBase64(hash.digest());
+}
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const cursor = /^(0|[1-9][0-9]{0,18})$/;
@@ -70,11 +90,12 @@ export class Transport {
   private readonly token: string;
   private readonly request: Requester;
   private readonly device: string | undefined;
+  private digestAvailable=false;
   constructor(base: string, vault: string, token: string, request: Requester, allowLoopbackHttp = false, device?:string) {
     if (!uuid.test(vault) || !/^[A-Za-z0-9_-]{43}$/.test(token) || (device!==undefined && !uuid.test(device))) throw new Error("Invalid server configuration");
     this.root = serverRoot(base,allowLoopbackHttp); this.vault = vault; this.token = token; this.request = request;this.device=device;
   }
-  private async call(method: "GET" | "POST" | "PUT", endpoint: string, body?: string, noContent = false, revisionAck = false): Promise<unknown> {
+  private async call(method: "GET" | "POST" | "PUT", endpoint: string, body?: string, noContent = false, revisionAck = false, digestAck = false): Promise<unknown> {
     const headers: Record<string,string> = {Authorization: `Bearer ${this.token}`, Accept: "application/json"};
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const result = await this.request({url: `${this.root}/v1/vaults/${this.vault}/${endpoint}`,method,headers,body,throw:false});
@@ -85,6 +106,7 @@ export class Transport {
     // An ambiguous acknowledgement must never clear durable work. The
     // current API returns HTTP 200 and exactly one canonical cursor field.
     if(revisionAck && (result.status!==200 || !/^\s*\{\s*"cursor"\s*:\s*"(?:0|[1-9][0-9]{0,18})"\s*\}\s*$/.test(result.text)))throw new Error("Invalid server response");
+    if(digestAck && (result.status!==200 || !/^\s*\{\s*"cursor"\s*:\s*"(?:0|[1-9][0-9]{0,18})"\s*,\s*"digest"\s*:\s*"[A-Za-z0-9+/]{43}="\s*\}\s*$/.test(result.text)))throw new Error("Invalid server response");
     try { return JSON.parse(result.text); } catch { throw new Error("Invalid server response"); }
   }
   async submit(op: PendingOperation): Promise<string> {
@@ -94,6 +116,18 @@ export class Transport {
     catch(error){if(error instanceof TransportError && error.status===409)throw new RevisionConflictError();throw error;}
     if (!result || typeof result !== "object" || !validCursor((result as {cursor?: unknown}).cursor) || (result as {cursor:string}).cursor === "0") throw new Error("Invalid server response");
     const cursor=(result as {cursor:string}).cursor;
+    if(this.digestAvailable && this.device!==undefined){
+      let response:unknown;
+      try{response=await this.call("GET",`revisions/${cursor}/digest`,undefined,false,false,true);}
+      catch(error){if(!(error instanceof TransportError && error.status===404))throw error;response=null;}
+      if(response!==null){
+        if(typeof response!=="object" || Array.isArray(response) || Object.keys(response).sort().join(",")!=="cursor,digest")throw new Error("Invalid server response");
+        const value=response as Record<string,unknown>;
+        if(value.cursor!==cursor || typeof value.digest!=="string" || value.digest.length!==44 || !isCanonicalBase64(value.digest))throw new Error("Invalid server response");
+        if(value.digest!==await operationDigest(this.vault,this.device,op))throw new Error("Confirmed revision does not match queued operation");
+        return cursor;
+      }
+    }
     const revision=await this.revision(cursor);
     if(revision.file_id!==op.fileId || revision.operation_id!==op.operationId || (this.device!==undefined && revision.device_id!==this.device) || revision.base_revision!==op.baseRevision || revision.kind!==op.kind || revision.protocol_version!==op.protocolVersion || revision.nonce!==op.nonce || revision.ciphertext!==op.ciphertext)throw new Error("Confirmed revision does not match queued operation");
     return cursor;
@@ -104,6 +138,7 @@ export class Transport {
     if(!value || typeof value!=="object" || Array.isArray(value))throw new Error("Server does not advertise compatible synchronization");
     const capabilities=value as Record<string,unknown>;
     if(capabilities.version!==1 || capabilities.revision_protocol!==1 || capabilities.snapshot!==1 || capabilities.operation_cancellation!==1)throw new Error("Server does not advertise compatible synchronization");
+    this.digestAvailable=capabilities.revision_digest===1;
   }
   /** A 204 confirms cancellation, including an idempotent retry. A 409 must
    * remain an error: it may mean the operation was already committed. */
