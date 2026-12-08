@@ -1,13 +1,13 @@
 # Auditoría de requisitos
 
-Revisión de trabajo del 5 de diciembre de 2026 basada en `Jasync_Requerimientos.md`, el código y `estado.md`. «Parcial» no implica que el criterio de aceptación esté aprobado. La evidencia sintética no reemplaza dispositivos físicos ni una revisión independiente.
+Revisión iniciada el 5 de diciembre y actualizada parcialmente el 8 de diciembre de 2026; el cierre y los siguientes pasos están en [retomar el proyecto](retomar-2026-12-08.md). Basada en `Jasync_Requerimientos.md`, el código y `estado.md`. «Parcial» no implica que el criterio de aceptación esté aprobado. La evidencia sintética no reemplaza dispositivos físicos ni una revisión independiente.
 
 | Requisito | Estado y trabajo pendiente |
 | --- | --- |
 | RF-01, RF-12 | Parcial: inicialización, invitaciones y credenciales por dispositivo existen. El flujo experimental conserva los datos antes del canje o de su cancelación, y pruebas sintéticas recuperaron respuestas perdidas; los registros pendientes anteriores siguen siendo recuperables si se recibió la respuesta. Faltan la revisión independiente de seguridad, la durabilidad real, la compatibilidad entre versiones y la experiencia entre dispositivos físicos; un servidor inaccesible o antiguo puede impedir confirmar una cancelación. QR es opcional. Véase [ADR 006](adr/006-vinculacion-reintentable.md). |
 | RF-02 | Parcial: ciclo automático de Markdown optativo, reanudación y polling; probar apertura, primer plano, bloqueo y reconexión en cada plataforma. |
 | RF-03 | Parcial: señales WebSocket con tickets efímeros y respaldo REST probadas localmente; faltan WSS real, dispositivos y medición de latencia. |
-| RF-04 | Parcial: Markdown, adjuntos nuevos y operaciones explícitas de archivo y de descendientes de carpeta con revisión manual. La migración experimental 011 prepara una barrera de compatibilidad para carpetas vacías, todavía desactivada y sin integración en el motor; faltan sincronización de carpetas vacías, automatización completa y validación real. |
+| RF-04 | Parcial: Markdown, adjuntos nuevos y operaciones explícitas de archivo y de descendientes de carpeta con revisión manual. La barrera experimental y un ciclo versión 2 se probaron con datos sintéticos, incluidos reintentos, instantáneas y revisión de carpetas. El ciclo no está conectado a la interfaz ni activa la barrera; faltan aplicación real de carpetas, automatización completa y validación en dispositivos. |
 | RF-05 | Parcial: diario, idempotencia y pruebas sintéticas; faltan fallos físicos, adaptadores reales y cobertura de todas las operaciones. |
 | RF-06 | Parcial: conflictos Markdown, binarios y cambios de ruta con operaciones en cola y recuperación sintética; las operaciones conflictivas retiradas y las bases necesarias para recuperar borrados se conservan cifradas y pueden exportarse por identificador. Los cambios remotos de ruta y reemplazos binarios requieren revisión manual. Falta validar los flujos en Obsidian, gestionar retención y cubrir todos los estados. |
 | RF-07 | Parcial: sobres cifrados, autenticación, recuperación y revocación; faltan rotación, protección integral de red y revisión independiente. |
@@ -29,13 +29,13 @@ Revisión de trabajo del 5 de diciembre de 2026 basada en `Jasync_Requerimientos
 | AC-09 | Parcial: pruebas sintéticas de aplicación y conflicto; falta concurrencia completa en Obsidian. |
 | AC-10 | Parcial: bytes de adjuntos entre motores sintéticos y adaptador experimental de creación/revisión; sin prueba física ni mediciones móviles. |
 | AC-11 | Parcial: fallo de escritura y diario incompleto probados; faltan disco, permisos, corrupción y cierre forzado reales. |
-| AC-12 | Parcial: pruebas de AES-GCM y contexto; existe una primitiva experimental para autenticar la versión, el formato y el dispositivo emisor, todavía desconectada del transporte y almacenamiento. Completar integración, matriz para todos los tipos de revisión y auditoría independiente. |
+| AC-12 | Parcial: pruebas de AES-GCM y contexto; el sobre experimental versión 2 autentica versión, formato y emisor, y se probó con transporte, almacenamiento y los cuatro tipos de contenido sintéticos. Faltan integración en la interfaz, cobertura integral y auditoría independiente. |
 | AC-13 | Parcial: inspección sintética anterior; falta verificar tráfico, logs y respaldo integralmente. |
 | AC-14 | Parcial: autenticación, revocación y expiración probadas; faltan controles completos y notificaciones. |
 | AC-15 | Parcial: restauración Markdown, recuperación de archivos borrados y de clave sintéticas; falta reinstalación real y verificación en dispositivos. |
 | AC-16 | Pendiente: rotación y distribución de claves. |
 | AC-17 | Parcial: Compose aislado, reinicio de base y persistencia sintética en macOS; faltan actualización desde checkout limpio y verificación en servidor. |
-| AC-18 | Parcial: respaldo y restauración sintéticos con esquema 007, declaraciones de dispositivo y acceso con rol limitado a dos bases restauradas; verificar cambio de servicio y operación real. |
+| AC-18 | Parcial: respaldo y restauración sintéticos hasta el esquema 013, incluidas etiquetas y reintentos versión 2 y acceso con rol limitado a bases restauradas; faltan recuperación criptográfica completa del formato nuevo, cambio de servicio y operación real. |
 | AC-19 | Parcial: validación de rutas y colisiones; faltan enlaces simbólicos y pruebas reales entre plataformas. |
 | AC-20 | Parcial: workflow prepara artefacto experimental con checksums; faltan ejecución remota del workflow y auditoría de secretos/dependencias. |
 | AC-21 | Pendiente: iOS/iPadOS físico, instalación y ciclo de vida. |
@@ -43,4 +43,4 @@ Revisión de trabajo del 5 de diciembre de 2026 basada en `Jasync_Requerimientos
 | AC-23 | Parcial: proyectos efímeros aislados; falta ensayo en servidor con servicios existentes. |
 | AC-24 | Parcial: estados y errores; faltan distinciones completas y demostrar que no hay confirmaciones engañosas. |
 
-También quedan límites de tasa y red completos, resistencia a pérdida o corrupción del estado, negociación y compatibilidad de formatos entre versiones, revisión de dependencias, claves históricas, recuperación ante pérdida del servidor y procedimientos comprobados de reversión. La API dispone de un inventario informativo de declaraciones de soporte de carpeta; no constituye negociación ni habilita el formato. Ya hay límites experimentales de concurrencia y cuota de ciphertext, que no equivalen a un límite de disco. Las verificaciones dependientes de hardware, infraestructura o auditoría se detallan en [pruebas externas pendientes](pruebas-externas-pendientes.md).
+También quedan límites de tasa y red completos, resistencia a pérdida o corrupción del estado, negociación y compatibilidad de formatos entre versiones, revisión de dependencias, claves históricas, recuperación ante pérdida del servidor y procedimientos comprobados de reversión. La API dispone de inventario de declaraciones y una barrera experimental; las declaraciones no atestan ejecutables y la transición completa aún no está integrada ni autorizada. Ya hay límites experimentales de concurrencia y cuota de ciphertext, que no equivalen a un límite de disco. Las verificaciones dependientes de hardware, infraestructura o auditoría se detallan en [pruebas externas pendientes](pruebas-externas-pendientes.md).
