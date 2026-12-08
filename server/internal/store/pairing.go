@@ -124,6 +124,18 @@ func (s Store) CancelPairingRetryable(ctx context.Context, code []byte, deviceID
 // after invitation expiry; it never creates or reactivates a second device.
 // The experimental API exposes this separately from the legacy redemption.
 func (s Store) RedeemPairingRetryable(ctx context.Context, code []byte, deviceID string, token []byte) (PairingResult, error) {
+	return s.redeemPairingWithFolderSupport(ctx, code, deviceID, token, false)
+}
+
+// RedeemPairingWithFolderSupport is an experimental store primitive for a
+// future client that can safely process the complete folder-v4 protocol. Its
+// declaration is part of the immutable redemption receipt. It is not exposed
+// by the current API and must not be used as an attestation.
+func (s Store) RedeemPairingWithFolderSupport(ctx context.Context, code []byte, deviceID string, token []byte) (PairingResult, error) {
+	return s.redeemPairingWithFolderSupport(ctx, code, deviceID, token, true)
+}
+
+func (s Store) redeemPairingWithFolderSupport(ctx context.Context, code []byte, deviceID string, token []byte, folderSupport bool) (PairingResult, error) {
 	if len(code) != 32 || len(token) != 32 || !pairingDeviceID.MatchString(deviceID) {
 		return PairingResult{}, ErrUnauthorized
 	}
@@ -149,8 +161,8 @@ func (s Store) RedeemPairingRetryable(ctx context.Context, code []byte, deviceID
 		return PairingResult{}, err
 	}
 	var issuer, redeemed string
-	var consumed, unexpired bool
-	err = tx.QueryRow(ctx, `SELECT issued_by::text,consumed_at IS NOT NULL,COALESCE(redeemed_device_id::text,''),expires_at>clock_timestamp() FROM pairing_codes WHERE code_hash=$1 FOR UPDATE`, codeHash[:]).Scan(&issuer, &consumed, &redeemed, &unexpired)
+	var consumed, unexpired, boundFolder bool
+	err = tx.QueryRow(ctx, `SELECT issued_by::text,consumed_at IS NOT NULL,COALESCE(redeemed_device_id::text,''),expires_at>clock_timestamp(),COALESCE(redeemed_folder_v4,false) FROM pairing_codes WHERE code_hash=$1 FOR UPDATE`, codeHash[:]).Scan(&issuer, &consumed, &redeemed, &unexpired, &boundFolder)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PairingResult{}, ErrUnauthorized
 	}
@@ -158,18 +170,19 @@ func (s Store) RedeemPairingRetryable(ctx context.Context, code []byte, deviceID
 		return PairingResult{}, err
 	}
 	if consumed {
-		if redeemed != deviceID {
+		if redeemed != deviceID || boundFolder != folderSupport {
 			return PairingResult{}, ErrUnauthorized
 		}
 		var stored []byte
-		err = tx.QueryRow(ctx, `SELECT token_hash FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL`, vaultID, deviceID).Scan(&stored)
+		var declared bool
+		err = tx.QueryRow(ctx, `SELECT token_hash,COALESCE(folder_v4_supported,false) FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL`, vaultID, deviceID).Scan(&stored, &declared)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return PairingResult{}, ErrUnauthorized
 		}
 		if err != nil {
 			return PairingResult{}, err
 		}
-		if subtle.ConstantTimeCompare(stored, tokenHash[:]) != 1 {
+		if subtle.ConstantTimeCompare(stored, tokenHash[:]) != 1 || (folderSupport && !declared) {
 			return PairingResult{}, ErrUnauthorized
 		}
 		if err = tx.Commit(ctx); err != nil {
@@ -188,14 +201,14 @@ func (s Store) RedeemPairingRetryable(ctx context.Context, code []byte, deviceID
 		return PairingResult{}, ErrUnauthorized
 	}
 	var inserted string
-	err = tx.QueryRow(ctx, `INSERT INTO devices(id,vault_id,token_hash) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id::text`, deviceID, vaultID, tokenHash[:]).Scan(&inserted)
+	err = tx.QueryRow(ctx, `INSERT INTO devices(id,vault_id,token_hash,folder_v4_supported) VALUES($1,$2,$3,CASE WHEN $4 THEN true ELSE NULL END) ON CONFLICT DO NOTHING RETURNING id::text`, deviceID, vaultID, tokenHash[:], folderSupport).Scan(&inserted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PairingResult{}, ErrUnauthorized
 	}
 	if err != nil {
 		return PairingResult{}, err
 	}
-	tag, err := tx.Exec(ctx, `UPDATE pairing_codes SET consumed_at=clock_timestamp(),redeemed_device_id=$2 WHERE code_hash=$1 AND consumed_at IS NULL AND expires_at>clock_timestamp()`, codeHash[:], deviceID)
+	tag, err := tx.Exec(ctx, `UPDATE pairing_codes SET consumed_at=clock_timestamp(),redeemed_device_id=$2,redeemed_folder_v4=CASE WHEN $3 THEN true ELSE NULL END WHERE code_hash=$1 AND consumed_at IS NULL AND expires_at>clock_timestamp()`, codeHash[:], deviceID, folderSupport)
 	if err != nil {
 		return PairingResult{}, err
 	}

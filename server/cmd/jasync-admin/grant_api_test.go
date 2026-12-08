@@ -137,6 +137,15 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	if err = grantAPIPrivileges(ctx, admin, role); err != nil {
 		t.Fatalf("restore cancellation grant: %v", err)
 	}
+	if _, err = admin.Exec(ctx, "REVOKE UPDATE (redeemed_folder_v4) ON pairing_codes FROM "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	if err = dbrole.VerifyCurrent(ctx, conn, role); err == nil {
+		t.Fatal("missing pairing capability privilege accepted")
+	}
+	if err = grantAPIPrivileges(ctx, admin, role); err != nil {
+		t.Fatalf("restore pairing capability grant: %v", err)
+	}
 	if _, err = admin.Exec(ctx, "REVOKE UPDATE (folder_v4_supported) ON devices FROM "+quoted); err != nil {
 		t.Fatal(err)
 	}
@@ -267,6 +276,22 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	}
 	if _, err = runtime.RedeemPairingRetryable(ctx, cancelCode, cancelDevice, retryToken); !errors.Is(err, store.ErrUnauthorized) {
 		t.Fatalf("cancelled pairing redeemed: %v", err)
+	}
+	folderCode, err := owner.IssuePairing(ctx, vault, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(folderCode)
+	folderDevice, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	folderToken := make([]byte, 32)
+	folderToken[0] = 79
+	for i := 0; i < 2; i++ {
+		if _, err = runtime.RedeemPairingWithFolderSupport(ctx, folderCode, folderDevice, folderToken); err != nil {
+			t.Fatalf("restricted folder pairing %d: %v", i, err)
+		}
 	}
 	codeHash := sha256.Sum256(code)
 	if _, err = conn.Exec(ctx, `UPDATE pairing_codes SET consumed_at=NULL WHERE code_hash=$1`, codeHash[:]); err == nil {

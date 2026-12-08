@@ -40,7 +40,7 @@ func Safe(ctx context.Context, tx pgx.Tx, role string) error {
 		        AND pg_catalog.has_column_privilege(r.oid,c.oid,a.attnum,'UPDATE')
 		        AND NOT ((c.relname='vaults' AND a.attname IN ('cursor','stored_ciphertext_bytes'))
 		          OR (c.relname='files' AND a.attname='current_cursor')
-		          OR (c.relname='pairing_codes' AND a.attname IN ('consumed_at','redeemed_device_id','cancellation_hash'))
+		          OR (c.relname='pairing_codes' AND a.attname IN ('consumed_at','redeemed_device_id','cancellation_hash','redeemed_folder_v4'))
 		          OR (c.relname='devices' AND a.attname='folder_v4_supported'))))
 		)
 	)`, role).Scan(&safe)
@@ -88,6 +88,7 @@ func VerifyCurrent(ctx context.Context, db DB, expected string) error {
 		AND pg_catalog.has_column_privilege(current_user,format('%I.pairing_codes',current_schema()),'consumed_at','UPDATE')
 		AND pg_catalog.has_column_privilege(current_user,format('%I.pairing_codes',current_schema()),'redeemed_device_id','UPDATE')
 		AND pg_catalog.has_column_privilege(current_user,format('%I.pairing_codes',current_schema()),'cancellation_hash','UPDATE')
+		AND pg_catalog.has_column_privilege(current_user,format('%I.pairing_codes',current_schema()),'redeemed_folder_v4','UPDATE')
 		AND pg_catalog.has_column_privilege(current_user,format('%I.devices',current_schema()),'folder_v4_supported','UPDATE')`).Scan(&complete)
 	if err != nil {
 		return err

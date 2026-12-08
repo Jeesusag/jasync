@@ -45,12 +45,15 @@ var pairingCancellation string
 //go:embed 011_folder_capability_fence.sql
 var folderCapabilityFence string
 
+//go:embed 012_pairing_folder_support.sql
+var pairingFolderSupport string
+
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
 
 func migrationVersions() []string {
-	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence}
+	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence, pairingFolderSupport}
 }
 
 // The migration text is the source of truth for these functions. PostgreSQL
@@ -208,6 +211,22 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	if !pairingCancellationColumn {
 		return errors.New("pairing cancellation receipt is missing or unsafe")
 	}
+	var pairingFolderColumn bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+	 SELECT 1 FROM pg_catalog.pg_namespace n
+	 JOIN pg_catalog.pg_class c ON c.relnamespace=n.oid AND c.relname='pairing_codes' AND c.relkind='r'
+	 JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attname='redeemed_folder_v4'
+	 WHERE n.nspname=current_schema() AND a.atttypid='pg_catalog.bool'::regtype
+	 AND a.attnum>0 AND NOT a.attisdropped AND NOT a.attnotnull AND NOT a.atthasdef
+	 AND a.attidentity='' AND a.attgenerated=''
+	 AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid=c.oid AND k.conname='jasync_pairing_folder_support_valid' AND k.contype='c' AND k.convalidated
+	   AND pg_catalog.pg_get_constraintdef(k.oid)='CHECK (((redeemed_folder_v4 IS NULL) OR (redeemed_folder_v4 AND (consumed_at IS NOT NULL) AND (redeemed_device_id IS NOT NULL))))'))`).Scan(&pairingFolderColumn)
+	if err != nil {
+		return err
+	}
+	if !pairingFolderColumn {
+		return errors.New("pairing folder capability binding is missing or unsafe")
+	}
 	// Check the critical trigger wiring, firing modes and uniqueness guard in
 	// the active schema. Privileged concurrent DDL or data changes still require
 	// operational controls and an independent security audit.
@@ -229,7 +248,8 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		 ('pairing_codes','jasync_immutable_pairing_binding','jasync_guard_pairing_binding',19),
 		 ('pairing_codes','jasync_immutable_pairing_cancellation','jasync_guard_pairing_cancellation',19),
 		 ('vaults','jasync_folder_activation_guard','jasync_guard_folder_activation',23),
-		 ('devices','jasync_folder_device_guard','jasync_guard_folder_device',23)
+		 ('devices','jasync_folder_device_guard','jasync_guard_folder_device',23),
+		 ('pairing_codes','jasync_immutable_pairing_folder_support','jasync_guard_pairing_folder_support',19)
 		)
 		SELECT count(*) FROM expected e
 		JOIN pg_catalog.pg_namespace n ON n.nspname=current_schema()
@@ -241,7 +261,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	if err != nil {
 		return err
 	}
-	if triggerCount != 16 {
+	if triggerCount != 17 {
 		return errors.New("database integrity triggers are missing or disabled")
 	}
 	var primaryKey bool
@@ -264,15 +284,16 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		return errors.New("database operation uniqueness guard is missing")
 	}
 	definitions := map[string]string{
-		"jasync_account_ciphertext":          ciphertextQuota,
-		"jasync_reserve_revision_operation":  operationDispositions,
-		"jasync_reserve_cancelled_operation": operationDispositions,
-		"jasync_reject_history_mutation":     immutableOperationHistory,
-		"jasync_guard_pairing_consumption":   pairingConsumptionGuard,
-		"jasync_guard_pairing_binding":       pairingRetryBinding,
-		"jasync_guard_pairing_cancellation":  pairingCancellation,
-		"jasync_guard_folder_activation":     folderCapabilityFence,
-		"jasync_guard_folder_device":         folderCapabilityFence,
+		"jasync_account_ciphertext":           ciphertextQuota,
+		"jasync_reserve_revision_operation":   operationDispositions,
+		"jasync_reserve_cancelled_operation":  operationDispositions,
+		"jasync_reject_history_mutation":      immutableOperationHistory,
+		"jasync_guard_pairing_consumption":    pairingConsumptionGuard,
+		"jasync_guard_pairing_binding":        pairingRetryBinding,
+		"jasync_guard_pairing_cancellation":   pairingCancellation,
+		"jasync_guard_folder_activation":      folderCapabilityFence,
+		"jasync_guard_folder_device":          folderCapabilityFence,
+		"jasync_guard_pairing_folder_support": pairingFolderSupport,
 	}
 	expected := make(map[string]string, len(definitions))
 	names := make([]string, 0, len(definitions))
