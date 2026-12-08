@@ -85,13 +85,13 @@ test("compact verification hashes large ciphertext in chunks and yields",async()
 });
 test("cancellation requires an exact acknowledgement and preserves ambiguous outcomes",async()=>{
   const requests=[];let response={status:204,text:""};
-  const t=new Transport("https://example.test",vault,token,async r=>{requests.push(r);return r.method==="GET"?{status:200,text:'{"version":1,"operation_cancellation":1}'}:response;});
+  const t=new Transport("https://example.test",vault,token,async r=>{requests.push(r);return r.url.endsWith("/capabilities")?{status:200,text:'{"version":1,"operation_cancellation":1,"cancellation_readback":1}'}:r.method==="GET"?{status:204,text:""}:response;});
   await t.cancelOperation(op.operationId);await t.cancelOperation(op.operationId);
   assert.equal(requests[0].url,`https://example.test/v1/vaults/${vault}/capabilities`);
   assert.equal(requests[1].url,`https://example.test/v1/vaults/${vault}/operations/${op.operationId}/cancel`);
   assert.equal(requests[1].method,"POST");assert.equal(requests[1].headers.Authorization,`Bearer ${token}`);
-  assert.equal(requests[1].body,undefined);assert.deepEqual(requests[1],requests[3]);
-  await assert.rejects(t.cancelOperation("../invalid"));assert.equal(requests.length,4);
+  assert.equal(requests[1].body,undefined);assert.deepEqual(requests[1],requests[4]);assert.equal(requests[2].method,"GET");
+  await assert.rejects(t.cancelOperation("../invalid"));assert.equal(requests.length,6);
   response={status:200,text:"{}"};await assert.rejects(t.cancelOperation(op.operationId),/Invalid server response/);
   response={status:409,text:"conflict"};await assert.rejects(t.cancelOperation(op.operationId),CancellationConflictError);
   response={status:429,text:"cancellation quota exceeded\n"};await assert.rejects(t.cancelOperation(op.operationId),CancellationQuotaError);
@@ -103,7 +103,7 @@ test("capability 409 is distinct from a cancellation conflict",async()=>{
   await assert.rejects(t.cancelOperation(op.operationId),error=>error instanceof TransportError && !(error instanceof CancellationConflictError) && error.status===409);
 });
 test("cancellation never sends to servers without the required capability",async()=>{
-  for(const response of [{status:404,text:"not found"},{status:200,text:'{"version":1}'},{status:200,text:'{"version":2,"operation_cancellation":1}'},{status:200,text:"invalid"}]){
+  for(const response of [{status:404,text:"not found"},{status:200,text:'{"version":1}'},{status:200,text:'{"version":1,"operation_cancellation":1}'},{status:200,text:'{"version":2,"operation_cancellation":1}'},{status:200,text:"invalid"}]){
     const calls=[],t=new Transport("https://example.test",vault,token,async request=>{calls.push(request);return response;});
     await assert.rejects(t.cancelOperation(op.operationId));assert.equal(calls.length,1);assert.equal(calls[0].method,"GET");
   }

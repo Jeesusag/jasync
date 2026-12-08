@@ -53,3 +53,33 @@ func (s Store) CancelOperation(ctx context.Context, vaultID, deviceID, operation
 	}
 	return tx.Commit(ctx)
 }
+
+// VerifyCancellation confirms the durable reservation and its owner without
+// mutating it. It fails closed if histories disagree or the device is revoked.
+func (s Store) VerifyCancellation(ctx context.Context, vaultID, deviceID, operationID string) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err = migrations.VerifyForWrite(ctx, tx); err != nil {
+		return err
+	}
+	if err = lockActiveDevice(ctx, tx, vaultID, deviceID); err != nil {
+		return err
+	}
+	var valid bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+	 SELECT 1 FROM cancelled_operations c JOIN operation_dispositions d
+	 ON d.vault_id=c.vault_id AND d.operation_id=c.operation_id AND d.disposition='cancelled'
+	 WHERE c.vault_id=$1 AND c.operation_id=$2 AND c.device_id=$3
+	) AND NOT EXISTS (SELECT 1 FROM revisions WHERE vault_id=$1 AND operation_id=$2)
+	  AND NOT EXISTS (SELECT 1 FROM operations WHERE vault_id=$1 AND id=$2)`, vaultID, operationID, deviceID).Scan(&valid)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return ErrNotFound
+	}
+	return tx.Commit(ctx)
+}

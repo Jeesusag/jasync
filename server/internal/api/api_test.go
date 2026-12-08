@@ -144,6 +144,11 @@ func (b *cancelTestBackend) CancelOperation(_ context.Context, _, _, operation s
 	return b.err
 }
 
+func (b *cancelTestBackend) VerifyCancellation(_ context.Context, _, _, operation string) error {
+	b.operation = operation
+	return b.err
+}
+
 func TestCancelOperationEndpoint(t *testing.T) {
 	b := &cancelTestBackend{}
 	h := (API{Backend: b}).Handler()
@@ -166,6 +171,23 @@ func TestCancelOperationEndpoint(t *testing.T) {
 	}
 	if w := request(id, valid); w.Code != http.StatusNoContent || b.operation != id {
 		t.Fatalf("valid cancellation: %d", w.Code)
+	}
+	read := func(auth string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/operations/"+id+"/cancel", nil)
+		r.Header.Set("Authorization", auth)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := read(""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated readback: %d", w.Code)
+	}
+	if w := read(valid); w.Code != http.StatusNoContent || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("readback: %d", w.Code)
+	}
+	b.err = store.ErrNotFound
+	if w := read(valid); w.Code != http.StatusNotFound {
+		t.Fatalf("missing cancellation readback: %d", w.Code)
 	}
 	b.err = store.ErrConflict
 	if w := request(id, valid); w.Code != http.StatusConflict {

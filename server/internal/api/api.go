@@ -54,6 +54,7 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/vaults/{vault}/events", streams.wrap(a.eventStream))
 	mux.HandleFunc("POST /v1/vaults/{vault}/operations", bulk.wrap(a.write))
 	mux.HandleFunc("POST /v1/vaults/{vault}/operations/{operation}/cancel", cancellations.wrap(a.cancelOperation))
+	mux.HandleFunc("GET /v1/vaults/{vault}/operations/{operation}/cancel", cancellations.wrap(a.verifyCancellation))
 	mux.HandleFunc("GET /v1/vaults/{vault}/capabilities", a.capabilities)
 	mux.HandleFunc("GET /v1/vaults/{vault}/changes", bulk.wrap(a.changes))
 	mux.HandleFunc("GET /v1/vaults/{vault}/snapshot", bulk.wrap(a.snapshot))
@@ -75,6 +76,10 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.Backend.(cancelBackend); ok {
 		cancellation = 1
 	}
+	cancellationReadback := 0
+	if _, ok := a.Backend.(cancellationVerifier); ok {
+		cancellationReadback = 1
+	}
 	snapshot := 0
 	if _, ok := a.Backend.(snapshotBackend); ok {
 		snapshot = 1
@@ -91,7 +96,8 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 		RevisionProtocol      int `json:"revision_protocol"`
 		Snapshot              int `json:"snapshot"`
 		RevisionDigest        int `json:"revision_digest"`
-	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: 1, Snapshot: snapshot, RevisionDigest: digest})
+		CancellationReadback  int `json:"cancellation_readback"`
+	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: 1, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback})
 }
 
 type snapshotBackend interface {
@@ -597,6 +603,33 @@ func (a API) write(w http.ResponseWriter, r *http.Request) {
 
 type cancelBackend interface {
 	CancelOperation(context.Context, string, string, string) error
+}
+
+type cancellationVerifier interface {
+	VerifyCancellation(context.Context, string, string, string) error
+}
+
+func (a API) verifyCancellation(w http.ResponseWriter, r *http.Request) {
+	device, ok := a.device(w, r)
+	if !ok {
+		return
+	}
+	opID := r.PathValue("operation")
+	if !uuidPattern.MatchString(opID) {
+		http.Error(w, "invalid operation", http.StatusBadRequest)
+		return
+	}
+	backend, ok := a.Backend.(cancellationVerifier)
+	if !ok {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if err := backend.VerifyCancellation(r.Context(), r.PathValue("vault"), device, opID); err != nil {
+		recoveryError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a API) cancelOperation(w http.ResponseWriter, r *http.Request) {

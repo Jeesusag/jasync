@@ -357,7 +357,7 @@ test("sync recovers a cancellation before touching snapshot, files or queued ope
   assert.equal(calls,1);assert.equal(revisions.length,1);assert.equal(b.vault.files.get("same.md"),"offline");
   assert.deepEqual(await (await OperationJournal.load(out)).pending(),pending);
   assert.equal((await (await OperationJournal.load(out)).cancellation()).confirmed,true);
-  await assert.rejects(syncMarkdown(b.options),/local reconciliation requires review/);assert.equal(calls,1);
+  await assert.rejects(syncMarkdown(b.options),/local reconciliation requires review/);assert.equal(calls,2);
 });
 
 test("outage during snapshot keeps the original retryable error and resumes without overwriting local edits",async()=>{

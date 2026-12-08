@@ -130,6 +130,25 @@ func TestCancellationAndDelayedSubmissionAreSerialized(t *testing.T) {
 	if err := s.CancelOperation(ctx, v, d, late.ID); err != nil {
 		t.Fatalf("cancel before submission: %v", err)
 	}
+	if err := s.VerifyCancellation(ctx, v, d, late.ID); err != nil {
+		t.Fatalf("cancelled outcome readback: %v", err)
+	}
+	other := "a2000000-0000-4000-8000-000000000002"
+	if _, err := pool.Exec(ctx, `INSERT INTO devices(id,vault_id,token_hash) VALUES($1,$2,decode(repeat('ab',32),'hex'))`, other, v); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.VerifyCancellation(ctx, v, other, late.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("other device verified cancellation: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `ALTER TABLE revisions DISABLE TRIGGER jasync_reserve_revision_operation`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.VerifyCancellation(ctx, v, d, late.ID); err == nil {
+		t.Fatal("readback accepted disabled integrity trigger")
+	}
+	if _, err := pool.Exec(ctx, `ALTER TABLE revisions ENABLE TRIGGER jasync_reserve_revision_operation`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.Apply(ctx, late); !errors.Is(err, ErrCancelled) {
 		t.Fatalf("delayed submission must remain cancelled: %v", err)
 	}
@@ -142,6 +161,9 @@ func TestCancellationAndDelayedSubmissionAreSerialized(t *testing.T) {
 	}
 	if err := s.CancelOperation(ctx, v, d, committed.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("committed operation must not be cancelled: %v", err)
+	}
+	if err := s.VerifyCancellation(ctx, v, d, committed.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("committed operation verified as cancelled: %v", err)
 	}
 	if retried, err := s.Apply(ctx, committed); err != nil || retried != first {
 		t.Fatalf("committed operation retry: %d %v", retried, err)

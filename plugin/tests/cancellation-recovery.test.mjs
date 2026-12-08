@@ -15,7 +15,7 @@ test("lost server response is retried; confirmed cancellation retains the origin
   let reopened=await OperationJournal.load(storage);assert.equal((await reopened.cancellation()).confirmed,false);
   assert.deepEqual(await recoverCancellation(reopened,server,check),op);assert.equal(requests,2);assert.equal(cancelled.size,1);
   reopened=await OperationJournal.load(storage);assert.deepEqual(await reopened.cancellation(),{operation:op,confirmed:true});
-  assert.deepEqual(await recoverCancellation(reopened,server,check),op);assert.equal(requests,2);
+  assert.deepEqual(await recoverCancellation(reopened,server,check),op);assert.equal(requests,3);
   assert.deepEqual(await reopened.pending(),[op]);await assert.rejects(reopened.pendingForUpload(),/Cancellation recovery/);
 });
 
@@ -43,4 +43,19 @@ test("older server leaves the cancellation fence and encrypted operation intact"
   assert.deepEqual(await recovered.pending(),[op]);assert.equal((await recovered.cancellation()).confirmed,false);
   await assert.rejects(recovered.pendingForUpload(),/Cancellation recovery/);
   assert.deepEqual(calls.map(request=>request.method),["GET"]);
+});
+test("failed cancellation readback retains the unconfirmed intent and exact operation",async()=>{
+  const storage=new Storage(),journal=await OperationJournal.load(storage);await journal.enqueue(op);await journal.beginCancellation(op.operationId);
+  let status=404;
+  const transport=new Transport("https://example.test","10000000-0000-4000-8000-000000000001","A".repeat(43),async request=>{
+    if(request.url.endsWith("capabilities"))return {status:200,text:'{"version":1,"operation_cancellation":1,"cancellation_readback":1}'};
+    return request.method==="POST"?{status:204,text:""}:{status,text:""};
+  });
+  for(const failure of [404,409,503,200]){
+    status=failure;await assert.rejects(recoverCancellation(journal,transport,check));
+    const recovered=await OperationJournal.load(storage);assert.deepEqual(await recovered.pending(),[op]);assert.equal((await recovered.cancellation()).confirmed,false);
+  }
+  status=204;await recoverCancellation(journal,transport,check);assert.equal((await journal.cancellation()).confirmed,true);
+  status=404;await assert.rejects(recoverCancellation(journal,transport,check));
+  assert.deepEqual(await journal.pending(),[op]);assert.equal((await journal.cancellation()).confirmed,true);
 });

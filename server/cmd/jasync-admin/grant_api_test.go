@@ -169,6 +169,9 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	if err = runtime.CancelOperation(ctx, vault, device, cancelID); err != nil {
 		t.Fatalf("cancellation: %v", err)
 	}
+	if err = runtime.VerifyCancellation(ctx, vault, device, cancelID); err != nil {
+		t.Fatalf("cancellation readback: %v", err)
+	}
 	envelope := store.RecoveryEnvelope{Version: 1, KDF: store.RecoveryKDF, Salt: make([]byte, 16), Nonce: make([]byte, 12), Ciphertext: make([]byte, 48)}
 	if err = runtime.SetRecovery(ctx, vault, device, envelope); err != nil {
 		t.Fatalf("recovery: %v", err)
