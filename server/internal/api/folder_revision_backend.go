@@ -19,12 +19,23 @@ type folderRevisionBackend interface {
 	CancelOperationFolderV4(context.Context, string, string, string) error
 	VerifyCancellationFolderV4(context.Context, string, string, string) error
 }
+type folderEventBackend interface {
+	DeviceActiveFolderV4(context.Context, string, string) (bool, error)
+}
 
 var errFolderBackendUnavailable = errors.New("folder revision backend unavailable")
 
 type folderRevisionAdapter struct {
 	Backend
 	folder folderRevisionBackend
+	event  folderEventBackend
+}
+
+func (a folderRevisionAdapter) DeviceActive(ctx context.Context, v, d string) (bool, error) {
+	if a.event == nil {
+		return false, errFolderBackendUnavailable
+	}
+	return a.event.DeviceActiveFolderV4(ctx, v, d)
 }
 
 func (a folderRevisionAdapter) Apply(ctx context.Context, op store.Operation) (int64, error) {

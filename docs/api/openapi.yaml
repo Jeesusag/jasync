@@ -638,6 +638,41 @@ paths:
         '401': {description: Credencial inválida o revocada}
         '429': {description: Límite de autenticación o solicitudes simultáneas}
         '503': {description: Servicio no disponible}
+  /v2/vaults/{vault}/ws-ticket:
+    description: Ruta experimental; exige modo de carpetas activo y declaración positiva del dispositivo.
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    post:
+      description: Emite un ticket de un uso, válido 30 segundos para esta bóveda y dispositivo.
+      responses:
+        '200':
+          description: Ticket efímero; no incluirlo en la URL ni registrarlo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket]
+                properties:
+                  ticket: {$ref: '#/components/schemas/Token'}
+        '401': {description: Credencial inválida o revocada}
+        '429': {description: Límite experimental por conexión}
+        '503': {description: Servicio no disponible o capacidad agotada}
+  /v2/vaults/{vault}/events:
+    description: Ruta experimental; exige modo de carpetas activo y declaración positiva del dispositivo.
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    get:
+      security: []
+      description: >-
+        WebSocket: el primer mensaje de texto debe ser un objeto JSON con
+        el campo ticket. Tras validarlo, emite ready y changed sin contenido
+        de archivos. Las señales son pistas; REST conserva el cursor autoritativo.
+      responses:
+        '101': {description: Protocolo WebSocket aceptado; el ticket se comprueba en el primer mensaje.}
+        '400': {description: Identificador o handshake inválido}
+        '403': {description: Origen no permitido}
+        '429': {description: Límite de conexiones}
+        '503': {description: Servicio no disponible}
 components:
   securitySchemes:
     deviceToken: {type: http, scheme: bearer}
@@ -659,7 +694,7 @@ components:
   schemas:
     ServerCapabilities:
       type: object
-      required: [version, revision_protocol, operation_cancellation, snapshot, revision_digest, cancellation_readback, device_capabilities, device_capability_readback, folder_mode_readback, folder_revision_rest]
+      required: [version, revision_protocol, operation_cancellation, snapshot, revision_digest, cancellation_readback, device_capabilities, device_capability_readback, folder_mode_readback, folder_revision_rest, folder_events]
       properties:
         version: {type: integer, enum: [1]}
         revision_protocol: {type: integer, enum: [0, 1]}
@@ -671,6 +706,7 @@ components:
         device_capability_readback: {type: integer, enum: [0, 1]}
         folder_mode_readback: {type: integer, enum: [0, 1]}
         folder_revision_rest: {type: integer, enum: [0, 1]}
+        folder_events: {type: integer, enum: [0, 1]}
     OwnDeviceCapability:
       type: object
       additionalProperties: false

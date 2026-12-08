@@ -29,6 +29,7 @@ type API struct {
 	events        *eventHub
 	authFailures  *pairingLimiter
 	authGate      chan struct{}
+	folderEvents  bool
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -73,8 +74,12 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/vaults/{vault}/revisions/{cursor}/digest", bulk.wrap(a.revisionDigest))
 	mux.HandleFunc("GET /v1/vaults/{vault}/files/{file}/revisions", bulk.wrap(a.history))
 	folderBackend, _ := a.Backend.(folderRevisionBackend)
+	folderEvent, _ := a.Backend.(folderEventBackend)
 	folderAPI := a
-	folderAPI.Backend = folderRevisionAdapter{Backend: a.Backend, folder: folderBackend}
+	folderAPI.Backend = folderRevisionAdapter{Backend: a.Backend, folder: folderBackend, event: folderEvent}
+	folderAPI.folderEvents = true
+	mux.HandleFunc("POST /v2/vaults/{vault}/ws-ticket", tickets.wrap(folderAPI.issueEventTicket))
+	mux.HandleFunc("GET /v2/vaults/{vault}/events", streams.wrap(folderAPI.eventStream))
 	mux.HandleFunc("POST /v2/vaults/{vault}/operations", bulk.wrap(folderAPI.write))
 	mux.HandleFunc("POST /v2/vaults/{vault}/operations/{operation}/cancel", cancellations.wrap(folderAPI.cancelOperation))
 	mux.HandleFunc("GET /v2/vaults/{vault}/operations/{operation}/cancel", cancellations.wrap(folderAPI.verifyCancellation))
@@ -122,6 +127,10 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.Backend.(folderRevisionBackend); ok {
 		folderREST = 1
 	}
+	folderEvents := 0
+	if _, ok := a.Backend.(folderEventBackend); ok {
+		folderEvents = 1
+	}
 	revisionProtocol := 1
 	if backend, ok := a.Backend.(folderModeBackend); ok {
 		folderMode = 1
@@ -147,7 +156,8 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 		DeviceCapabilityReadback int `json:"device_capability_readback"`
 		FolderModeReadback       int `json:"folder_mode_readback"`
 		FolderRevisionREST       int `json:"folder_revision_rest"`
-	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: revisionProtocol, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices, DeviceCapabilityReadback: deviceReadback, FolderModeReadback: folderMode, FolderRevisionREST: folderREST})
+		FolderEvents             int `json:"folder_events"`
+	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: revisionProtocol, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices, DeviceCapabilityReadback: deviceReadback, FolderModeReadback: folderMode, FolderRevisionREST: folderREST, FolderEvents: folderEvents})
 }
 
 type snapshotBackend interface {
@@ -757,7 +767,7 @@ func (a API) write(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	a.events.publish(op.VaultID)
+	a.events.publish(op.VaultID, a.folderEvents)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		Cursor int64 `json:"cursor,string"`

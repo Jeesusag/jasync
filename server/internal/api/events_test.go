@@ -22,26 +22,80 @@ func TestEventTicketsExpireAreSingleUseAndBoundToVault(t *testing.T) {
 	hub := newEventHub(context.Background(), "")
 	hub.now = func() time.Time { return now }
 	hub.capacity = 1
-	ticket, err := hub.issue(vault, device)
+	ticket, err := hub.issue(vault, device, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := hub.issue(vault, device); err == nil {
+	if _, err := hub.issue(vault, device, true); err == nil {
 		t.Fatal("unbounded tickets")
 	}
-	if _, ok := hub.consume(ticket, "10000000-0000-4000-8000-000000000002"); ok {
+	if _, ok := hub.consume(ticket, "10000000-0000-4000-8000-000000000002", false); ok {
 		t.Fatal("cross-vault ticket accepted")
 	}
-	if _, ok := hub.consume(ticket, vault); ok {
+	if _, ok := hub.consume(ticket, vault, false); ok {
 		t.Fatal("consumed ticket replayed")
 	}
-	ticket, err = hub.issue(vault, device)
+	ticket, err = hub.issue(vault, device, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	now = now.Add(30 * time.Second)
-	if _, ok := hub.consume(ticket, vault); ok {
+	if _, ok := hub.consume(ticket, vault, false); ok {
 		t.Fatal("expired ticket accepted")
+	}
+}
+
+func TestEventTicketsAndNotificationsAreBoundToProtocol(t *testing.T) {
+	hub := newEventHub(context.Background(), "")
+	for _, folder := range []bool{false, true} {
+		ticket, err := hub.issue(vault, device, folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := hub.consume(ticket, vault, !folder); ok {
+			t.Fatal("cross-protocol ticket accepted")
+		}
+		if _, ok := hub.consume(ticket, vault, folder); ok {
+			t.Fatal("misused ticket replayed")
+		}
+	}
+	legacy, stopLegacy := hub.subscribe(vault, false)
+	defer stopLegacy()
+	modern, stopModern := hub.subscribe(vault, true)
+	defer stopModern()
+	hub.publish(vault, true)
+	select {
+	case <-modern:
+	default:
+		t.Fatal("folder notification missing")
+	}
+	select {
+	case <-legacy:
+		t.Fatal("folder notification crossed protocol")
+	default:
+	}
+	hub.publish(vault, false)
+	select {
+	case <-legacy:
+	default:
+		t.Fatal("legacy notification missing")
+	}
+	select {
+	case <-modern:
+		t.Fatal("legacy notification crossed protocol")
+	default:
+	}
+}
+
+func TestFolderTicketDoesNotFallBackToLegacyEligibility(t *testing.T) {
+	backend := &eventTestBackend{active: true}
+	handler := (API{Backend: backend}).Handler()
+	r := httptest.NewRequest(http.MethodPost, "/v2/vaults/"+vault+"/ws-ticket", nil)
+	r.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(make([]byte, 32)))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unsupported folder event backend: %d", w.Code)
 	}
 }
 
@@ -151,16 +205,18 @@ func TestWebSocketOriginMustMatchConfiguredOrigin(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	address := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/vaults/" + vault + "/events"
-	options := &websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{"https://evil.example"}}}
-	_, response, err := websocket.Dial(ctx, address, options)
-	if err == nil || response == nil || response.StatusCode != http.StatusForbidden {
-		t.Fatalf("untrusted origin accepted: %v", err)
+	for _, version := range []string{"v1", "v2"} {
+		address := "ws" + strings.TrimPrefix(server.URL, "http") + "/" + version + "/vaults/" + vault + "/events"
+		options := &websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{"https://evil.example"}}}
+		_, response, err := websocket.Dial(ctx, address, options)
+		if err == nil || response == nil || response.StatusCode != http.StatusForbidden {
+			t.Fatalf("untrusted %s origin accepted: %v", version, err)
+		}
+		options.HTTPHeader.Set("Origin", origin)
+		conn, _, err := websocket.Dial(ctx, address, options)
+		if err != nil {
+			t.Fatalf("configured %s origin rejected: %v", version, err)
+		}
+		conn.CloseNow()
 	}
-	options.HTTPHeader.Set("Origin", origin)
-	conn, _, err := websocket.Dial(ctx, address, options)
-	if err != nil {
-		t.Fatalf("configured origin rejected: %v", err)
-	}
-	conn.CloseNow()
 }

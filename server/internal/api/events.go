@@ -20,12 +20,17 @@ type activeDeviceBackend interface {
 
 type eventTicket struct {
 	vault, device string
+	folder        bool
 	expires       time.Time
+}
+type eventScope struct {
+	vault  string
+	folder bool
 }
 type eventHub struct {
 	mu          sync.Mutex
 	tickets     map[[32]byte]eventTicket
-	subscribers map[string]map[chan struct{}]struct{}
+	subscribers map[eventScope]map[chan struct{}]struct{}
 	now         func() time.Time
 	capacity    int
 	slots       chan struct{}
@@ -37,10 +42,10 @@ func newEventHub(ctx context.Context, origin string) *eventHub {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &eventHub{tickets: make(map[[32]byte]eventTicket), subscribers: make(map[string]map[chan struct{}]struct{}), now: time.Now, capacity: 4096, slots: make(chan struct{}, 32), ctx: ctx, origin: origin}
+	return &eventHub{tickets: make(map[[32]byte]eventTicket), subscribers: make(map[eventScope]map[chan struct{}]struct{}), now: time.Now, capacity: 4096, slots: make(chan struct{}, 32), ctx: ctx, origin: origin}
 }
 
-func (h *eventHub) issue(vault, device string) (string, error) {
+func (h *eventHub) issue(vault, device string, folder bool) (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
@@ -61,11 +66,11 @@ func (h *eventHub) issue(vault, device string) (string, error) {
 	if _, exists := h.tickets[hash]; exists {
 		return "", errors.New("ticket collision")
 	}
-	h.tickets[hash] = eventTicket{vault: vault, device: device, expires: now.Add(30 * time.Second)}
+	h.tickets[hash] = eventTicket{vault: vault, device: device, folder: folder, expires: now.Add(30 * time.Second)}
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-func (h *eventHub) consume(value, vault string) (string, bool) {
+func (h *eventHub) consume(value, vault string, folder bool) (string, bool) {
 	raw, err := base64.RawURLEncoding.DecodeString(value)
 	if err != nil || len(raw) != 32 || base64.RawURLEncoding.EncodeToString(raw) != value {
 		return "", false
@@ -76,34 +81,35 @@ func (h *eventHub) consume(value, vault string) (string, bool) {
 	defer h.mu.Unlock()
 	ticket, ok := h.tickets[hash]
 	delete(h.tickets, hash)
-	if !ok || ticket.vault != vault || !h.now().Before(ticket.expires) {
+	if !ok || ticket.vault != vault || ticket.folder != folder || !h.now().Before(ticket.expires) {
 		return "", false
 	}
 	return ticket.device, true
 }
 
-func (h *eventHub) subscribe(vault string) (<-chan struct{}, func()) {
+func (h *eventHub) subscribe(vault string, folder bool) (<-chan struct{}, func()) {
 	ch := make(chan struct{}, 1)
+	scope := eventScope{vault: vault, folder: folder}
 	h.mu.Lock()
-	if h.subscribers[vault] == nil {
-		h.subscribers[vault] = make(map[chan struct{}]struct{})
+	if h.subscribers[scope] == nil {
+		h.subscribers[scope] = make(map[chan struct{}]struct{})
 	}
-	h.subscribers[vault][ch] = struct{}{}
+	h.subscribers[scope][ch] = struct{}{}
 	h.mu.Unlock()
 	return ch, func() {
 		h.mu.Lock()
-		delete(h.subscribers[vault], ch)
-		if len(h.subscribers[vault]) == 0 {
-			delete(h.subscribers, vault)
+		delete(h.subscribers[scope], ch)
+		if len(h.subscribers[scope]) == 0 {
+			delete(h.subscribers, scope)
 		}
 		h.mu.Unlock()
 	}
 }
 
-func (h *eventHub) publish(vault string) {
+func (h *eventHub) publish(vault string, folder bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for ch := range h.subscribers[vault] {
+	for ch := range h.subscribers[eventScope{vault: vault, folder: folder}] {
 		select {
 		case ch <- struct{}{}:
 		default:
@@ -116,11 +122,21 @@ func (a API) issueEventTicket(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, ok := a.Backend.(activeDeviceBackend); !ok {
+	backend, ok := a.Backend.(activeDeviceBackend)
+	if !ok {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	ticket, err := a.events.issue(r.PathValue("vault"), device)
+	active, err := backend.DeviceActive(r.Context(), r.PathValue("vault"), device)
+	if err != nil {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !active {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	ticket, err := a.events.issue(r.PathValue("vault"), device, a.folderEvents)
 	if err != nil {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
@@ -174,7 +190,7 @@ func (a API) eventStream(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(websocket.StatusPolicyViolation, "authentication required")
 		return
 	}
-	device, ok := a.events.consume(input.Ticket, vault)
+	device, ok := a.events.consume(input.Ticket, vault, a.folderEvents)
 	if !ok {
 		_ = conn.Close(websocket.StatusPolicyViolation, "authentication failed")
 		return
@@ -191,7 +207,7 @@ func (a API) eventStream(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(websocket.StatusPolicyViolation, "device unavailable")
 		return
 	}
-	updates, unsubscribe := a.events.subscribe(vault)
+	updates, unsubscribe := a.events.subscribe(vault, a.folderEvents)
 	defer unsubscribe()
 	ctx = conn.CloseRead(ctx)
 	write := func(value string) bool {
