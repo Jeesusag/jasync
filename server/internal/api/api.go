@@ -53,6 +53,7 @@ func (a API) Handler() http.Handler {
 	pairing := newPairingLimiter()
 	mux.HandleFunc("POST /v1/pair/redeem", pairing.wrap(a.redeem))
 	mux.HandleFunc("POST /v1/pair/redeem-retryable", pairing.wrap(a.redeemRetryable))
+	mux.HandleFunc("POST /v1/pair/cancel-retryable", pairing.wrap(a.cancelPairingRetryable))
 	mux.HandleFunc("POST /v1/vaults/{vault}/ws-ticket", tickets.wrap(a.issueEventTicket))
 	mux.HandleFunc("GET /v1/vaults/{vault}/events", streams.wrap(a.eventStream))
 	mux.HandleFunc("POST /v1/vaults/{vault}/operations", bulk.wrap(a.write))
@@ -411,6 +412,59 @@ type retryablePairingBackend interface {
 	RedeemPairingRetryable(context.Context, []byte, string, []byte) (store.PairingResult, error)
 }
 
+type cancelPairingBackend interface {
+	CancelPairingRetryable(context.Context, []byte, string, []byte) error
+}
+
+func pairingRequest(w http.ResponseWriter, r *http.Request) (code []byte, device string, token []byte, ok bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	var input struct{ Code, DeviceID, Token string }
+	if err := decodeExactObject(json.NewDecoder(r.Body), map[string]any{"code": &input.Code, "device_id": &input.DeviceID, "token": &input.Token}); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return nil, "", nil, false
+	}
+	decode := func(value string) ([]byte, bool) {
+		b, err := base64.RawURLEncoding.DecodeString(value)
+		return b, err == nil && len(b) == 32 && base64.RawURLEncoding.EncodeToString(b) == value
+	}
+	code, codeOK := decode(input.Code)
+	token, tokenOK := decode(input.Token)
+	if !codeOK || !tokenOK || !uuidPattern.MatchString(input.DeviceID) {
+		clear(code)
+		clear(token)
+		http.Error(w, "invalid pairing", http.StatusUnauthorized)
+		return nil, "", nil, false
+	}
+	return code, input.DeviceID, token, true
+}
+
+func (a API) cancelPairingRetryable(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	backend, ok := a.Backend.(cancelPairingBackend)
+	if !ok {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	code, device, token, ok := pairingRequest(w, r)
+	if !ok {
+		return
+	}
+	defer clear(code)
+	defer clear(token)
+	if err := backend.CancelPairingRetryable(r.Context(), code, device, token); err != nil {
+		switch {
+		case errors.Is(err, store.ErrUnauthorized):
+			http.Error(w, "invalid pairing", http.StatusUnauthorized)
+		case errors.Is(err, store.ErrConflict):
+			http.Error(w, "pairing already consumed", http.StatusConflict)
+		default:
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		}
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // The requester must persist the invitation, identity and credential before
 // sending this request. This endpoint does not provide client-side durability.
 func (a API) redeemRetryable(w http.ResponseWriter, r *http.Request) {
@@ -420,25 +474,13 @@ func (a API) redeemRetryable(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	var input struct{ Code, DeviceID, Token string }
-	if err := decodeExactObject(json.NewDecoder(r.Body), map[string]any{"code": &input.Code, "device_id": &input.DeviceID, "token": &input.Token}); err != nil {
-		http.Error(w, "invalid request", http.StatusBadRequest)
+	code, device, token, ok := pairingRequest(w, r)
+	if !ok {
 		return
 	}
-	decode := func(value string) ([]byte, bool) {
-		b, err := base64.RawURLEncoding.DecodeString(value)
-		return b, err == nil && len(b) == 32 && base64.RawURLEncoding.EncodeToString(b) == value
-	}
-	code, codeOK := decode(input.Code)
 	defer clear(code)
-	token, tokenOK := decode(input.Token)
 	defer clear(token)
-	if !codeOK || !tokenOK || !uuidPattern.MatchString(input.DeviceID) {
-		http.Error(w, "invalid pairing", http.StatusUnauthorized)
-		return
-	}
-	result, err := backend.RedeemPairingRetryable(r.Context(), code, input.DeviceID, token)
+	result, err := backend.RedeemPairingRetryable(r.Context(), code, device, token)
 	if err != nil {
 		if errors.Is(err, store.ErrUnauthorized) {
 			http.Error(w, "invalid pairing", http.StatusUnauthorized)
@@ -447,7 +489,7 @@ func (a API) redeemRetryable(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !uuidPattern.MatchString(result.VaultID) || result.DeviceID != input.DeviceID {
+	if !uuidPattern.MatchString(result.VaultID) || result.DeviceID != device {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}

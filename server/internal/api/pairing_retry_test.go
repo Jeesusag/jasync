@@ -18,6 +18,53 @@ type retryPairBackend struct {
 	err   error
 }
 
+type cancelPairBackend struct {
+	fakeBackend
+	calls int
+	err   error
+}
+
+func (b *cancelPairBackend) CancelPairingRetryable(_ context.Context, code []byte, id string, token []byte) error {
+	b.calls++
+	if len(code) != 32 || len(token) != 32 || id != device {
+		return errors.New("unexpected inputs")
+	}
+	return b.err
+}
+
+func TestCancelPairingContract(t *testing.T) {
+	b := &cancelPairBackend{}
+	h := (API{Backend: b}).Handler()
+	encoded := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	body := `{"code":"` + encoded + `","device_id":"` + device + `","token":"` + encoded + `"}`
+	request := func(value string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/pair/cancel-retryable", strings.NewReader(value)))
+		return w
+	}
+	if w := request(body + ` {}`); w.Code != http.StatusBadRequest || b.calls != 0 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("ambiguous request: %d", w.Code)
+	}
+	if w := request(body); w.Code != http.StatusNoContent || w.Body.Len() != 0 || b.calls != 1 {
+		t.Fatalf("cancel response: %d", w.Code)
+	}
+	b.err = store.ErrConflict
+	if w := request(body); w.Code != http.StatusConflict || strings.Contains(w.Body.String(), encoded) {
+		t.Fatalf("conflict response: %d", w.Code)
+	}
+	b.err = store.ErrUnauthorized
+	if w := request(body); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthorized response: %d", w.Code)
+	}
+	b.err = errors.New("synthetic secret")
+	if w := request(body); w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "synthetic") {
+		t.Fatalf("backend failure: %d", w.Code)
+	}
+	if w := request(body); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("rate limit: %d", w.Code)
+	}
+}
+
 func (b *retryPairBackend) RedeemPairingRetryable(_ context.Context, code []byte, id string, token []byte) (store.PairingResult, error) {
 	b.calls++
 	if len(code) != 32 || len(token) != 32 || id != device {

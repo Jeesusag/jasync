@@ -122,6 +122,32 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 	if got, err := (store.Store{DB: conn}).Authenticate(ctx, v, retryToken); err != nil || got != retryDevice {
 		t.Fatalf("retryable device authentication: %v", err)
 	}
+	cancelCode, err := (store.Store{DB: conn}).IssuePairing(ctx, v, d1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(cancelCode)
+	cancelBody, err := json.Marshal(map[string]string{"code": base64.RawURLEncoding.EncodeToString(cancelCode), "device_id": "22000000-0000-4000-8000-000000000098", "token": base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x49}, 32))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelHandler := (API{Backend: store.Store{DB: conn}}).Handler()
+	sendPair := func(path string, payload []byte) int {
+		w := httptest.NewRecorder()
+		cancelHandler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload)))
+		return w.Code
+	}
+	for i := 0; i < 2; i++ {
+		if status := sendPair("/v1/pair/cancel-retryable", cancelBody); status != http.StatusNoContent {
+			t.Fatalf("pair cancellation %d: %d", i, status)
+		}
+	}
+	if status := sendPair("/v1/pair/redeem-retryable", cancelBody); status != http.StatusUnauthorized {
+		t.Fatalf("cancelled pairing redeemed: %d", status)
+	}
+	if status := sendPair("/v1/pair/cancel-retryable", retryBody); status != http.StatusConflict {
+		t.Fatalf("redeemed pairing cancellation: %d", status)
+	}
 	// Fixed test-only key lets the isolated restore test verify decryption.
 	key := bytes.Repeat([]byte{0x73}, 32)
 	block, err := aes.NewCipher(key)

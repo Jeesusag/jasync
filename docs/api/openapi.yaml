@@ -87,6 +87,33 @@ paths:
         '401': {description: Invitación, identidad o credencial no aceptadas}
         '429': {description: Límite experimental compartido por conexión}
         '503': {description: Servicio no disponible}
+  /v1/pair/cancel-retryable:
+    post:
+      security: []
+      description: >-
+        Cancela una invitación todavía no consumida y permite confirmar la
+        misma cancelación tras perder la respuesta. Si ya fue consumida, se
+        conserva el dispositivo y se responde con conflicto. Un error o una
+        respuesta ambigua no autoriza descartar el registro local.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, device_id, token]
+              properties:
+                code: {$ref: '#/components/schemas/Token'}
+                device_id: {$ref: '#/components/schemas/UUID'}
+                token: {$ref: '#/components/schemas/Token'}
+      responses:
+        '204': {description: Cancelación confirmada o repetición idéntica}
+        '400': {description: Solicitud inválida}
+        '401': {description: Invitación o comprobante de cancelación no aceptados}
+        '409': {description: Invitación consumida sin este comprobante de cancelación}
+        '429': {description: Límite experimental compartido por conexión}
+        '503': {description: Servicio no disponible}
   /v1/vaults/{vault}/operations:
     parameters:
       - $ref: '#/components/parameters/Vault'
