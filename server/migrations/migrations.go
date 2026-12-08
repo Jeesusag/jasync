@@ -39,12 +39,15 @@ var pairingConsumptionGuard string
 //go:embed 009_pairing_retry_binding.sql
 var pairingRetryBinding string
 
+//go:embed 010_pairing_cancellation.sql
+var pairingCancellation string
+
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
 
 func migrationVersions() []string {
-	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding}
+	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation}
 }
 
 // The migration text is the source of truth for these functions. PostgreSQL
@@ -165,6 +168,22 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	if !pairingBinding {
 		return errors.New("pairing retry binding is missing or unsafe")
 	}
+	var pairingCancellationColumn bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+	 SELECT 1 FROM pg_catalog.pg_namespace n
+	 JOIN pg_catalog.pg_class c ON c.relnamespace=n.oid AND c.relname='pairing_codes' AND c.relkind='r'
+	 JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attname='cancellation_hash'
+	 WHERE n.nspname=current_schema() AND a.atttypid='pg_catalog.bytea'::regtype
+	 AND a.attnum>0 AND NOT a.attisdropped AND NOT a.attnotnull AND NOT a.atthasdef
+	 AND a.attidentity='' AND a.attgenerated=''
+	 AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid=c.oid AND k.conname='jasync_pairing_cancellation_valid' AND k.contype='c' AND k.convalidated
+	   AND pg_catalog.pg_get_constraintdef(k.oid)='CHECK (((cancellation_hash IS NULL) OR ((consumed_at IS NOT NULL) AND (redeemed_device_id IS NULL) AND (octet_length(cancellation_hash) = 32))))'))`).Scan(&pairingCancellationColumn)
+	if err != nil {
+		return err
+	}
+	if !pairingCancellationColumn {
+		return errors.New("pairing cancellation receipt is missing or unsafe")
+	}
 	// Check the critical trigger wiring, firing modes and uniqueness guard in
 	// the active schema. Privileged concurrent DDL or data changes still require
 	// operational controls and an independent security audit.
@@ -183,7 +202,8 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		 ('operations','jasync_immutable_operations','jasync_reject_history_mutation',27),
 		 ('operations','jasync_no_truncate_operations','jasync_reject_history_mutation',34),
 		 ('pairing_codes','jasync_immutable_pairing_consumption','jasync_guard_pairing_consumption',19),
-		 ('pairing_codes','jasync_immutable_pairing_binding','jasync_guard_pairing_binding',19)
+		 ('pairing_codes','jasync_immutable_pairing_binding','jasync_guard_pairing_binding',19),
+		 ('pairing_codes','jasync_immutable_pairing_cancellation','jasync_guard_pairing_cancellation',19)
 		)
 		SELECT count(*) FROM expected e
 		JOIN pg_catalog.pg_namespace n ON n.nspname=current_schema()
@@ -195,7 +215,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	if err != nil {
 		return err
 	}
-	if triggerCount != 13 {
+	if triggerCount != 14 {
 		return errors.New("database integrity triggers are missing or disabled")
 	}
 	var primaryKey bool
@@ -224,6 +244,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		"jasync_reject_history_mutation":     immutableOperationHistory,
 		"jasync_guard_pairing_consumption":   pairingConsumptionGuard,
 		"jasync_guard_pairing_binding":       pairingRetryBinding,
+		"jasync_guard_pairing_cancellation":  pairingCancellation,
 	}
 	expected := make(map[string]string, len(definitions))
 	names := make([]string, 0, len(definitions))

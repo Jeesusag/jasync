@@ -128,6 +128,15 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	if err = dbrole.VerifyCurrent(ctx, conn, "different_role"); err == nil {
 		t.Fatal("wrong configured role accepted")
 	}
+	if _, err = admin.Exec(ctx, "REVOKE UPDATE (cancellation_hash) ON pairing_codes FROM "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	if err = dbrole.VerifyCurrent(ctx, conn, role); err == nil {
+		t.Fatal("missing pairing cancellation privilege accepted")
+	}
+	if err = grantAPIPrivileges(ctx, admin, role); err != nil {
+		t.Fatalf("restore cancellation grant: %v", err)
+	}
 	if _, err = admin.Exec(ctx, "REVOKE UPDATE (folder_v4_supported) ON devices FROM "+quoted); err != nil {
 		t.Fatal(err)
 	}
@@ -241,6 +250,23 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 		if !errors.As(err, &rejected) || rejected.Code != "55000" {
 			t.Fatalf("unexpected binding guard error: %v", err)
 		}
+	}
+	cancelCode, err := owner.IssuePairing(ctx, vault, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(cancelCode)
+	cancelDevice, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err = runtime.CancelPairingRetryable(ctx, cancelCode, cancelDevice, retryToken); err != nil {
+			t.Fatalf("restricted pairing cancellation %d: %v", i, err)
+		}
+	}
+	if _, err = runtime.RedeemPairingRetryable(ctx, cancelCode, cancelDevice, retryToken); !errors.Is(err, store.ErrUnauthorized) {
+		t.Fatalf("cancelled pairing redeemed: %v", err)
 	}
 	codeHash := sha256.Sum256(code)
 	if _, err = conn.Exec(ctx, `UPDATE pairing_codes SET consumed_at=NULL WHERE code_hash=$1`, codeHash[:]); err == nil {

@@ -60,7 +60,7 @@ func grantAPIPrivileges(ctx context.Context, pool *pgxpool.Pool, role string) er
 		fmt.Sprintf("GRANT INSERT ON TABLE %s TO %s", tables("devices", "revisions", "files", "operations", "vault_recovery_envelopes", "cancelled_operations", "operation_dispositions"), qrole),
 		fmt.Sprintf("GRANT UPDATE (cursor,stored_ciphertext_bytes) ON TABLE %s TO %s", tables("vaults"), qrole),
 		fmt.Sprintf("GRANT UPDATE (current_cursor) ON TABLE %s TO %s", tables("files"), qrole),
-		fmt.Sprintf("GRANT UPDATE (consumed_at,redeemed_device_id) ON TABLE %s TO %s", tables("pairing_codes"), qrole),
+		fmt.Sprintf("GRANT UPDATE (consumed_at,redeemed_device_id,cancellation_hash) ON TABLE %s TO %s", tables("pairing_codes"), qrole),
 		fmt.Sprintf("GRANT UPDATE (folder_v4_supported) ON TABLE %s TO %s", tables("devices"), qrole),
 	}
 	for _, statement := range statements {

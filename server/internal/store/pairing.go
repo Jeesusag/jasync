@@ -58,6 +58,67 @@ type PairingResult struct {
 
 var pairingDeviceID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
+// CancelPairingRetryable fences a pending redemption, or confirms a matching
+// cancellation after an uncertain response. A prior redemption is a conflict;
+// this operation never revokes or deletes a device.
+func (s Store) CancelPairingRetryable(ctx context.Context, code []byte, deviceID string, token []byte) error {
+	if len(code) != 32 || len(token) != 32 || !pairingDeviceID.MatchString(deviceID) {
+		return ErrUnauthorized
+	}
+	codeHash := sha256.Sum256(code)
+	digest := sha256.New()
+	digest.Write([]byte("jasync-pairing-cancellation-v1:"))
+	digest.Write([]byte(deviceID))
+	digest.Write(token)
+	cancellationHash := digest.Sum(nil)
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err = migrations.VerifyForWrite(ctx, tx); err != nil {
+		return err
+	}
+	var vaultID string
+	err = tx.QueryRow(ctx, `SELECT vault_id::text FROM pairing_codes WHERE code_hash=$1`, codeHash[:]).Scan(&vaultID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUnauthorized
+	}
+	if err != nil {
+		return err
+	}
+	var cursor int64
+	if err = tx.QueryRow(ctx, `SELECT cursor FROM vaults WHERE id=$1 FOR UPDATE`, vaultID).Scan(&cursor); err != nil {
+		return err
+	}
+	var consumed bool
+	var stored []byte
+	err = tx.QueryRow(ctx, `SELECT consumed_at IS NOT NULL,cancellation_hash FROM pairing_codes WHERE code_hash=$1 FOR UPDATE`, codeHash[:]).Scan(&consumed, &stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUnauthorized
+	}
+	if err != nil {
+		return err
+	}
+	if consumed {
+		if stored == nil {
+			return ErrConflict
+		}
+		if subtle.ConstantTimeCompare(stored, cancellationHash) != 1 {
+			return ErrUnauthorized
+		}
+		return tx.Commit(ctx)
+	}
+	tag, err := tx.Exec(ctx, `UPDATE pairing_codes SET consumed_at=clock_timestamp(),cancellation_hash=$2 WHERE code_hash=$1 AND consumed_at IS NULL`, codeHash[:], cancellationHash)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrConflict
+	}
+	return tx.Commit(ctx)
+}
+
 // RedeemPairingRetryable binds an invitation to a client-generated device and
 // credential. An identical replay can confirm the same active device, even
 // after invitation expiry; it never creates or reactivates a second device.
