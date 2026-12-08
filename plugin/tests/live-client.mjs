@@ -65,8 +65,8 @@ const requester=async request=>{
 // An old positive declaration is retracted by the current client before sync.
 const declarationURL=`${url}/v1/vaults/${vault}/device-capabilities`,authHeaders={Authorization:`Bearer ${token}`,"Content-Type":"application/json"};
 const declared=await requester({url:declarationURL,method:"PUT",headers:authHeaders,body:'{"folder_v4":true}'});assert.equal(declared.status,204);
-await transport.requireSyncCapabilities();const inventory=await requester({url:declarationURL,method:"GET",headers:authHeaders});assert.equal(inventory.status,200);
-assert.equal(JSON.parse(inventory.text).devices.find(item=>item.device_id===writerId).folder_v4,false);
+await transport.requireSyncCapabilities();const inventory=await transport.deviceCapabilityInventory();
+assert.equal(inventory.find(item=>item.deviceId===writerId).folderV4,false);
 class SecretStore {values=new Map();getSecret(id){return this.values.get(id)??null;}setSecret(id,value){this.values.set(id,value);}}
 class Settings {link=null;async get(){return this.link;}async save(value){this.link=value;}}
 const secrets=new SecretStore(), settings=new Settings();

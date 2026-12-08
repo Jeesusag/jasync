@@ -8,6 +8,7 @@ type Response = {status: number; text: string};
 export type Requester = (request: Request) => Promise<Response>;
 export type RemoteRevision = {cursor: string; file_id: string; operation_id: string; device_id: string; base_revision: string; kind: "put" | "delete"; protocol_version: 1; nonce: string; ciphertext: string};
 export type SnapshotPage={cut:string;items:RemoteRevision[];nextAfter:string};
+export type DeviceCapability={deviceId:string;folderV4:boolean|null};
 
 /** Version 1 matches the server's length-prefixed operation digest. */
 async function operationDigest(vault:string,device:string,op:PendingOperation):Promise<string>{
@@ -35,6 +36,25 @@ async function operationDigest(vault:string,device:string,op:PendingOperation):P
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const cursor = /^(0|[1-9][0-9]{0,18})$/;
 const validCursor = (value: unknown): value is string => typeof value === "string" && cursor.test(value) && BigInt(value) <= 9223372036854775807n;
+
+/** The inventory is a security-relevant complete list, so accept only the
+ * server's documented flat shape with unique, strictly ordered device IDs. */
+function parseDeviceInventory(text:string):DeviceCapability[]{
+  if(text.length>100_000)throw new Error("Invalid device capability inventory");
+  const head=/[ \t\r\n]*\{[ \t\r\n]*"devices"[ \t\r\n]*:[ \t\r\n]*\[/y;
+  const item=/[ \t\r\n]*\{[ \t\r\n]*(?:"device_id"[ \t\r\n]*:[ \t\r\n]*"([0-9a-f-]{36})"[ \t\r\n]*,[ \t\r\n]*"folder_v4"[ \t\r\n]*:[ \t\r\n]*(true|false|null)|"folder_v4"[ \t\r\n]*:[ \t\r\n]*(true|false|null)[ \t\r\n]*,[ \t\r\n]*"device_id"[ \t\r\n]*:[ \t\r\n]*"([0-9a-f-]{36})")[ \t\r\n]*\}/y;
+  const comma=/[ \t\r\n]*,[ \t\r\n]*/y,end=/[ \t\r\n]*\][ \t\r\n]*\}[ \t\r\n]*/y;
+  if(!head.exec(text))throw new Error("Invalid device capability inventory");
+  let pos=head.lastIndex;const result:DeviceCapability[]=[];
+  while(true){
+    end.lastIndex=pos;if(end.exec(text)){if(end.lastIndex!==text.length || !result.length)throw new Error("Invalid device capability inventory");return result;}
+    if(result.length){comma.lastIndex=pos;if(!comma.exec(text))throw new Error("Invalid device capability inventory");pos=comma.lastIndex;}
+    item.lastIndex=pos;const match=item.exec(text);if(!match || result.length>=1000)throw new Error("Invalid device capability inventory");
+    const id=match[1]??match[4],flag=match[2]??match[3];
+    if(!uuid.test(id) || (result.length && result[result.length-1].deviceId>=id))throw new Error("Invalid device capability inventory");
+    result.push({deviceId:id,folderV4:flag==="null"?null:flag==="true"});pos=item.lastIndex;
+  }
+}
 export function validRemoteRevision(item: unknown):item is RemoteRevision {
   if(!item || typeof item!=="object" || Array.isArray(item))return false;
   const r=item as Record<string,unknown>;
@@ -107,6 +127,10 @@ export class Transport {
     if (result.status === 429 && result.text.trim() === "cancellation quota exceeded") throw new CancellationQuotaError();
     if (result.status < 200 || result.status >= 300) throw new TransportError(result.status);
     if(noContent) { if(result.status!==204) throw new Error("Invalid server response"); return null; }
+    if(method==="GET" && endpoint==="device-capabilities"){
+      if(result.status!==200)throw new Error("Invalid device capability inventory");
+      return parseDeviceInventory(result.text);
+    }
     // An ambiguous acknowledgement must never clear durable work. The
     // current API returns HTTP 200 and exactly one canonical cursor field.
     if(revisionAck && (result.status!==200 || !/^\s*\{\s*"cursor"\s*:\s*"(?:0|[1-9][0-9]{0,18})"\s*\}\s*$/.test(result.text)))throw new Error("Invalid server response");
@@ -147,6 +171,13 @@ export class Transport {
     // declaration also retracts any stale positive declaration for its token.
     if(capabilities.device_capabilities===1)await this.call("PUT","device-capabilities",JSON.stringify({folder_v4:false}),true);
     this.digestAvailable=capabilities.revision_digest===1;
+  }
+  /** Informational snapshot only; it cannot authorize a format transition. */
+  async deviceCapabilityInventory():Promise<DeviceCapability[]>{
+    if(this.device===undefined)throw new Error("Device identity required for capability inventory");
+    const devices=await this.call("GET","device-capabilities") as DeviceCapability[];
+    if(!devices.some(item=>item.deviceId===this.device))throw new Error("Current device missing from capability inventory");
+    return devices;
   }
   /** A 204 confirms cancellation, including an idempotent retry. A 409 must
    * remain an error: it may mean the operation was already committed. */

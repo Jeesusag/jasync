@@ -138,6 +138,30 @@ test("current client declares folder support false only when advertised",async()
   requests.length=0;writeStatus=503;await assert.rejects(t.requireSyncCapabilities(),error=>error instanceof TransportError && error.status===503);assert.equal(requests.length,2);
   requests.length=0;feature="1";await assert.rejects(t.requireSyncCapabilities(),/Invalid device capability/);assert.equal(requests.length,1);
 });
+test("device inventory rejects ambiguous, incomplete and unordered responses",async()=>{
+  const other="30000000-0000-4000-8000-000000000001";let response={status:200,text:` { "devices" : [ { "device_id" : "${device}", "folder_v4" : false }, { "device_id" : "${other}", "folder_v4" : null } ] } `};
+  const t=new Transport("https://example.test",vault,token,async()=>response,false,device);
+  assert.deepEqual(await t.deviceCapabilityInventory(),[{deviceId:device,folderV4:false},{deviceId:other,folderV4:null}]);
+  response={status:200,text:`{"devices":[{"folder_v4":true,"device_id":"${device}"}]}`};assert.deepEqual(await t.deviceCapabilityInventory(),[{deviceId:device,folderV4:true}]);
+  for(const text of [
+    '{"devices":[]}',
+    `{"devices":[{"device_id":"${other}","folder_v4":true}]}`,
+    `{"devices":[{"device_id":"${device}","folder_v4":true},{"device_id":"${device}","folder_v4":false}]}`,
+    `{"devices":[{"device_id":"${other}","folder_v4":true},{"device_id":"${device}","folder_v4":false}]}`,
+    `{"devices":[{"device_id":"${device}","folder_v4":true,"folder_v4":false}]}`,
+    `{"devices":[{"device_id":"${device}","folder_v4":true}],"devices":[]}`,
+    `{"devices":[{"device_id":"${device}","folder_v4":"false"}]}`,
+    `{"devices":[{"device_id":"${device}","folder_v4":false}],"extra":1}`,
+    `{"devices":[{"device_id":"${device}","folder_v4":false}],}`,
+    "x".repeat(100_001)
+  ]){response={status:200,text};await assert.rejects(t.deviceCapabilityInventory(),/inventory/);}
+  const oversized=Array.from({length:1001},(_,i)=>({device_id:`00000000-0000-4000-8000-${i.toString(16).padStart(12,"0")}`,folder_v4:false}));
+  response={status:200,text:JSON.stringify({devices:oversized})};await assert.rejects(t.deviceCapabilityInventory(),/inventory/);
+  response={status:201,text:`{"devices":[{"device_id":"${device}","folder_v4":false}]}`};await assert.rejects(t.deviceCapabilityInventory(),/inventory/);
+  response={status:404,text:"not found"};await assert.rejects(t.deviceCapabilityInventory(),error=>error instanceof TransportError && error.status===404);
+  const withoutDevice=new Transport("https://example.test",vault,token,async()=>{throw new Error("unexpected request");});
+  await assert.rejects(withoutDevice.deviceCapabilityInventory(),/Device identity required/);
+});
 test("requires TLS outside explicit loopback tests and rejects errors",async()=>{
   const request=async()=>({status:409,text:'sensitive server output'});
   assert.throws(()=>new Transport("http://example.test",vault,token,request));
