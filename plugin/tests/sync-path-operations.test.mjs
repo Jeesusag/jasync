@@ -99,7 +99,17 @@ test("two clients reconcile explicit move and delete while preserving local edit
   await syncMarkdown(clients[1].options);await syncMarkdown(clients[0].options);
   assert.equal(clients[0].vault.files.get("local-copy.md"),"local edit");
   clients[0].vault.files.set("new.md","later revision");await syncMarkdown(clients[0].options);
+  const originalStorage=clients[0].options.storage;
+  clients[0].options.storage=name=>name.startsWith("keep-")?{read:async()=>null,replace:async()=>{throw new Error("archive full");}}:originalStorage(name);
+  await assert.rejects(restoreLocalMarkdown(clients[0].options,"new.md","1"),/archive full/);
+  assert.equal(clients[0].vault.files.get("new.md"),"later revision");clients[0].options.storage=originalStorage;
+  const beforeRestoreNames=new Set(clients[0].vault.files.keys()),originalProcess=clients[0].vault.processText.bind(clients[0].vault);
+  clients[0].vault.processText=async(path,fn)=>{const copy=[...clients[0].vault.files.keys()].find(name=>!beforeRestoreNames.has(name) && name.startsWith("jasync-before-restore-"));clients[0].vault.files.set(copy,"altered copy");await originalProcess(path,fn);};
   const beforeHistoricalRestore=await restoreLocalMarkdown(clients[0].options,"new.md","1");
+  assert.equal(clients[0].vault.files.get(beforeHistoricalRestore),"altered copy");
+  const restoreId=beforeHistoricalRestore.slice("jasync-before-restore-".length,-".md".length),recoveredRestore=await preparePreservedOperation(clients[0].options,restoreId);
+  assert.equal(clients[0].vault.files.get(recoveredRestore),"later revision");
+  clients[0].vault.files.delete(recoveredRestore);clients[0].vault.files.set(beforeHistoricalRestore,"later revision");clients[0].vault.processText=originalProcess;
   assert.equal(clients[0].vault.files.get(beforeHistoricalRestore),"later revision");assert.equal(clients[0].vault.files.get("new.md"),"base");
   await syncMarkdown(clients[0].options);await syncMarkdown(clients[1].options);
   assert.equal(await recordObservedDelete(clients[0].options,"untracked.md"),"untracked");

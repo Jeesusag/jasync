@@ -92,7 +92,13 @@ test("two synthetic clients exchange attachment bytes and stop on concurrent edi
   assert.deepEqual(clients[1].vault.files.get(rejectedCopy),Uint8Array.of(8));
   assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(10));
   clients[1].vault.files.set("a.pdf",Uint8Array.of(8));
+  const beforeSuccessfulRestore=new Set(clients[1].vault.files.keys());
+  clients[1].vault.beforeProcess=()=>{clients[1].vault.beforeProcess=null;const copy=[...clients[1].vault.files.keys()].find(name=>!beforeSuccessfulRestore.has(name) && name.startsWith("jasync-before-restore-"));clients[1].vault.files.set(copy,Uint8Array.of(99));};
   const backup=await restoreLocalAttachment(clients[1].options,"a.pdf","1");
+  assert.deepEqual(clients[1].vault.files.get(backup),Uint8Array.of(99));
+  const backupId=backup.slice("jasync-before-restore-".length,-".bin".length),recoveredBackup=await preparePreservedOperation(clients[1].options,backupId);
+  assert.deepEqual(clients[1].vault.files.get(recoveredBackup),Uint8Array.of(8));
+  clients[1].vault.files.delete(recoveredBackup);clients[1].vault.files.set(backup,Uint8Array.of(8));
   assert.deepEqual(clients[1].vault.files.get(backup),Uint8Array.of(8));
   assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(0,128,255));
   await syncMarkdown(clients[1].options);await syncMarkdown(clients[0].options);

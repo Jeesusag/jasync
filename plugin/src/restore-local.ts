@@ -5,6 +5,7 @@ import { DownloadJournal } from "./download.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { collisionKey,validatePath } from "./paths.ts";
 import { excludedPath } from "./scan.ts";
+import { preserveLocalSnapshot } from "./preserved-operation.ts";
 import type { SyncEngineOptions } from "./sync-engine";
 
 /** Return a bounded page of server revision identifiers for a tracked path. */
@@ -44,9 +45,11 @@ export async function restoreLocalMarkdown(options:SyncEngineOptions,path:string
   if(excludedPath(data.path,options.configDir) || !data.path.toLowerCase().endsWith(".md"))throw new Error("Historical path is unsupported");
   check();const local=await options.source.readText(path);if(local!==base.content)throw new Error("Local note has unsynchronized edits");
   if(local===data.content)throw new Error("Revision has the same content");
-  const copy=`jasync-before-restore-${crypto.randomUUID()}.md`,key=collisionKey(copy,options.configDir);
+  const operationId=crypto.randomUUID(),copy=`jasync-before-restore-${operationId}.md`,key=collisionKey(copy,options.configDir);
   if(options.vault.allPaths().some(p=>{try{return collisionKey(p,options.configDir)===key;}catch{return false;}}))throw new Error("Backup destination exists");
   check();await options.vault.createText(copy,local);check();
+  if(await options.source.readText(copy)!==local)throw new Error("Backup verification failed");
+  await preserveLocalSnapshot(options,entry.fileId,base.revision,operationId,path,local);check();
   if(await options.source.readText(copy)!==local)throw new Error("Backup verification failed");
   check();await options.vault.processText(path,current=>{check();if(current!==local)throw new Error("Note changed during restore");return data.content;});
   return copy;

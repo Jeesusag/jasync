@@ -9,6 +9,7 @@ import { encodeBase64 as b64 } from "./base64.ts";
 import { openPathOperation } from "./path-operation.ts";
 import { decodeBase64 } from "./base64.ts";
 import { maxAttachmentBytes } from "./attachment-payload.ts";
+import { preserveLocalSnapshot } from "./preserved-operation.ts";
 
 function equal(a:Uint8Array,b:Uint8Array):boolean{return a.length===b.length && a.every((value,index)=>value===b[index]);}
 
@@ -60,9 +61,11 @@ export async function restoreLocalAttachment(options:SyncEngineOptions,path:stri
   check();const local=await binary.source.readBinary(path);
   if(b64(local)!==base.content)throw new Error("Local attachment has unsynchronized edits");
   if(equal(local,payload.bytes))throw new Error("Revision has the same content");
-  const copy=`jasync-before-restore-${crypto.randomUUID()}.bin`,target=collisionKey(copy,options.configDir);
+  const operationId=crypto.randomUUID(),copy=`jasync-before-restore-${operationId}.bin`,target=collisionKey(copy,options.configDir);
   if(binary.vault.allPaths().some(item=>{try{return collisionKey(item.normalize("NFC"),options.configDir)===target;}catch{return false;}}))throw new Error("Backup destination exists");
   check();await binary.vault.createBinary(copy,local);check();
+  if(!equal(await binary.source.readBinary(copy),local))throw new Error("Backup verification failed");
+  await preserveLocalSnapshot(options,entry.fileId,base.revision,operationId,path,local);check();
   if(!equal(await binary.source.readBinary(copy),local))throw new Error("Backup verification failed");
   check();await binary.vault.processBinary(path,current=>{check();if(!equal(current,local))throw new Error("Attachment changed during restore");return payload.bytes;});
   return copy;
