@@ -119,6 +119,9 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
       let count:number;do{check();count=await downloader.drain(1000);}while(count===1000);
     },
     upload:async()=>{
+      // On a transient network failure SyncCycle still stages local changes,
+      // but an incompatible server must never receive or apply revisions.
+      await transport.requireSyncCapabilities();check();
       const pending=await journal.pending();
       if(snapshotInProgress && pending.length)throw new Error("Snapshot must be recovered before upload");
       if(!initialQueueChecked && downloadWasAbsent && snapshotRaw===null && pending.some(op=>op.baseRevision==="0") && typeof transport.snapshot==="function"){

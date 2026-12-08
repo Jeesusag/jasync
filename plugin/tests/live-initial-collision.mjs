@@ -38,7 +38,7 @@ class Vault{
   async processBinary(path,fn){this.files.set(path,fn(await this.readBinary(path)).slice());}
 }
 let offline=true;
-const transport={snapshot:(...args)=>{if(offline)throw new TransportError(503);return server.snapshot(...args);},
+const transport={requireSyncCapabilities:()=>{if(offline)throw new TransportError(503);return server.requireSyncCapabilities();},snapshot:(...args)=>{if(offline)throw new TransportError(503);return server.snapshot(...args);},
   changes:(...args)=>{if(offline)throw new TransportError(503);return server.changes(...args);},
   submit:(...args)=>{if(offline)throw new TransportError(503);return server.submit(...args);},
   revision:(...args)=>server.revision(...args),cancelOperation:(...args)=>server.cancelOperation(...args)};

@@ -22,7 +22,7 @@ test("large folder moves and deletes recover lost acknowledgements across client
   let loseAck=false,moveSubmissions=0,lostOperation=null;
   const clients=devices.map(deviceId=>{
     const vault=new Vault(),stores=new Map();
-    const transport={changes:async after=>revisions.filter(r=>BigInt(r.cursor)>BigInt(after)).slice(0,1),history:async id=>revisions.filter(r=>r.file_id===id).slice(-1),revision:async cursor=>revisions.find(r=>r.cursor===cursor),submit:async op=>{
+    const transport={requireSyncCapabilities:async()=>{},changes:async after=>revisions.filter(r=>BigInt(r.cursor)>BigInt(after)).slice(0,1),history:async id=>revisions.filter(r=>r.file_id===id).slice(-1),revision:async cursor=>revisions.find(r=>r.cursor===cursor),submit:async op=>{
       const prior=revisions.find(r=>r.operation_id===op.operationId);if(prior)return prior.cursor;
       const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new TransportError(409);
       const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
@@ -59,7 +59,7 @@ test("two clients reconcile explicit move and delete while preserving local edit
   const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),revisions=[];
   const clients=devices.map(deviceId=>{
     const vault=new Vault(),stores=new Map();
-    const transport={offline:false,changes:async after=>{if(transport.offline)throw new TransportError(503);return revisions.filter(r=>BigInt(r.cursor)>BigInt(after)).slice(0,1);},history:async id=>revisions.filter(r=>r.file_id===id).slice(-1),revision:async cursor=>revisions.find(r=>r.cursor===cursor),submit:async op=>{
+    const transport={requireSyncCapabilities:async()=>{},offline:false,changes:async after=>{if(transport.offline)throw new TransportError(503);return revisions.filter(r=>BigInt(r.cursor)>BigInt(after)).slice(0,1);},history:async id=>revisions.filter(r=>r.file_id===id).slice(-1),revision:async cursor=>revisions.find(r=>r.cursor===cursor),submit:async op=>{
       if(transport.offline)throw new TransportError(503);
       const prior=revisions.find(r=>r.operation_id===op.operationId);if(prior)return prior.cursor;
       const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new TransportError(409);

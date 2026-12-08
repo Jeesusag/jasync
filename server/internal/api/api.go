@@ -74,12 +74,18 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.Backend.(cancelBackend); ok {
 		cancellation = 1
 	}
+	snapshot := 0
+	if _, ok := a.Backend.(snapshotBackend); ok {
+		snapshot = 1
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		Version               int `json:"version"`
 		OperationCancellation int `json:"operation_cancellation"`
-	}{Version: 1, OperationCancellation: cancellation})
+		RevisionProtocol      int `json:"revision_protocol"`
+		Snapshot              int `json:"snapshot"`
+	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: 1, Snapshot: snapshot})
 }
 
 type snapshotBackend interface {

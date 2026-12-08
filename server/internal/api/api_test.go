@@ -27,6 +27,12 @@ type cancelTestBackend struct {
 	operation string
 }
 
+type fullCapabilityBackend struct{ cancelTestBackend }
+
+func (*fullCapabilityBackend) SnapshotPage(context.Context, string, string, *int64, *string) (int64, []store.Revision, error) {
+	return 0, nil, nil
+}
+
 type strictSecurityBackend struct {
 	fakeBackend
 	recoveries, pairings int
@@ -132,6 +138,9 @@ func TestCancellationCapabilityRequiresAuthenticationAndBackendSupport(t *testin
 	}
 	if w := request(&cancelTestBackend{}, true); w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), `"operation_cancellation":1`) {
 		t.Fatalf("supported backend: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(&fullCapabilityBackend{}, true); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"revision_protocol":1`) || !strings.Contains(w.Body.String(), `"snapshot":1`) {
+		t.Fatalf("full backend: %d %s", w.Code, w.Body.String())
 	}
 }
 

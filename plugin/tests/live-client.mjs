@@ -153,7 +153,7 @@ assert.equal(syncVault.files.get(backup),"remote concurrent edit");assert.equal(
 await syncMarkdown(syncOptions);assert.equal((await second.history(third.file_id))[0].cursor,"9");
 // Offline work survives reconstruction and preserves later edits to the same note.
 syncVault.files.set("offline-synthetic.md","offline first edit");
-const offlineTransport={changes:async()=>{throw new TypeError("network unavailable");},submit:async()=>{throw new TypeError("network unavailable");}};
+const offlineTransport={requireSyncCapabilities:async()=>{throw new TypeError("network unavailable");},changes:async()=>{throw new TypeError("network unavailable");},submit:async()=>{throw new TypeError("network unavailable");}};
 await assert.rejects(syncMarkdown({...syncOptions,transport:offlineTransport}),/network unavailable/);
 const queueStore=stateFor(`out-${link.deviceId.replace(/-/g,"")}`);
 let offlineQueue=await OperationJournal.load(queueStore);const [offlineOp]=await offlineQueue.pending();assert.ok(offlineOp);
@@ -202,7 +202,7 @@ const historicalCopy=await prepareDeletedRestore(syncOptions,"live-path-new.md",
 assert.equal(syncVault.files.get(historicalCopy),"live path fixture");syncVault.files.set("live-path-new.md","live path fixture");
 await enqueueDeletedRestore(syncOptions,"live-path-new.md",moveCursor);await syncMarkdown(syncOptions);
 const freshVault=new MemoryVault(),freshStates=new Map();
-const incrementalTransport={changes:after=>transport.changes(after),submit:op=>transport.submit(op),revision:cursor=>transport.revision(cursor),history:(id,before)=>transport.history(id,before)};
+const incrementalTransport={requireSyncCapabilities:()=>transport.requireSyncCapabilities(),changes:after=>transport.changes(after),submit:op=>transport.submit(op),revision:cursor=>transport.revision(cursor),history:(id,before)=>transport.history(id,before)};
 const freshOptions={vaultId:vault,deviceId:writerId,configDir:".obsidian",source:{list:async()=>[...freshVault.files.keys()],readText:async path=>{if(!freshVault.files.has(path))throw new Error("missing");return freshVault.files.get(path);}},vault:freshVault,storage:prefix=>{if(!freshStates.has(prefix))freshStates.set(prefix,new MemoryStorage());return freshStates.get(prefix);},transport:incrementalTransport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vault,id,purpose),isActive:()=>true,approveNew:true};
 await assert.rejects(syncMarkdown(freshOptions),/requires review/);
 const moveReview=await preparePathReview(freshOptions);assert.equal(moveReview.type,"move");
@@ -247,7 +247,7 @@ const conflictPlain=new TextEncoder().encode(JSON.stringify({version:1,path:"ini
 const conflictSeal=await seal(key,initialConflictContext,conflictPlain);
 await transport.submit({operationId:initialConflictContext.operationId,fileId:initialConflictContext.fileId,baseRevision:"0",kind:"put",protocolVersion:1,nonce:b64(conflictSeal.nonce),ciphertext:b64(conflictSeal.ciphertext)});
 const collisionVault=new MemoryVault(),collisionStates=new Map();let offline=true;
-const collisionTransport={snapshot:(...args)=>{if(offline)throw new TransportError(503);return second.snapshot(...args);},
+const collisionTransport={requireSyncCapabilities:()=>{if(offline)throw new TransportError(503);return second.requireSyncCapabilities();},snapshot:(...args)=>{if(offline)throw new TransportError(503);return second.snapshot(...args);},
   changes:(...args)=>{if(offline)throw new TransportError(503);return second.changes(...args);},
   submit:(...args)=>{if(offline)throw new TransportError(503);return second.submit(...args);},
   revision:(...args)=>second.revision(...args),cancelOperation:(...args)=>second.cancelOperation(...args)};

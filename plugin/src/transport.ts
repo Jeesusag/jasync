@@ -79,6 +79,13 @@ export class Transport {
     if (!result || typeof result !== "object" || !validCursor((result as {cursor?: unknown}).cursor) || (result as {cursor:string}).cursor === "0") throw new Error("Invalid server response");
     return (result as {cursor:string}).cursor;
   }
+  /** Fail closed before exchanging revisions with an incompatible server. */
+  async requireSyncCapabilities():Promise<void>{
+    const value=await this.call("GET","capabilities");
+    if(!value || typeof value!=="object" || Array.isArray(value))throw new Error("Server does not advertise compatible synchronization");
+    const capabilities=value as Record<string,unknown>;
+    if(capabilities.version!==1 || capabilities.revision_protocol!==1 || capabilities.snapshot!==1 || capabilities.operation_cancellation!==1)throw new Error("Server does not advertise compatible synchronization");
+  }
   /** A 204 confirms cancellation, including an idempotent retry. A 409 must
    * remain an error: it may mean the operation was already committed. */
   async cancelOperation(operationId:string):Promise<void>{

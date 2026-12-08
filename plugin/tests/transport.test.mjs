@@ -32,6 +32,14 @@ test("cancellation never sends to servers without the required capability",async
     await assert.rejects(t.cancelOperation(op.operationId));assert.equal(calls.length,1);assert.equal(calls[0].method,"GET");
   }
 });
+test("synchronization requires compatible revision, snapshot and cancellation capabilities",async()=>{
+  const valid={version:1,revision_protocol:1,snapshot:1,operation_cancellation:1};let response=valid;
+  const t=new Transport("https://example.test",vault,token,async()=>({status:200,text:JSON.stringify(response)}));
+  await t.requireSyncCapabilities();
+  for(const change of [{version:2},{revision_protocol:2},{snapshot:0},{operation_cancellation:0},{revision_protocol:undefined}]){
+    response={...valid,...change};await assert.rejects(t.requireSyncCapabilities(),/compatible synchronization/);
+  }
+});
 test("requires TLS outside explicit loopback tests and rejects errors",async()=>{
   const request=async()=>({status:409,text:'sensitive server output'});
   assert.throws(()=>new Transport("http://example.test",vault,token,request));

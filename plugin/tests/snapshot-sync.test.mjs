@@ -30,7 +30,7 @@ async function setup(){
   const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),revisions=[],cancelled=new Set();
   const clients=devices.map(deviceId=>{
     const vault=new Vault(),stores=new Map();
-    const transport={offline:false,snapshotHook:null,
+    const transport={requireSyncCapabilities:async()=>{},offline:false,snapshotHook:null,
       changes:async after=>{if(transport.offline)throw new TransportError(503);return revisions.filter(r=>BigInt(r.cursor)>BigInt(after)).slice(0,1);},
       revision:async cursor=>{const r=revisions.find(r=>r.cursor===cursor);if(!r)throw new Error("missing revision");return r;},
       history:async (id,before="0")=>revisions.filter(r=>r.file_id===id && (before==="0" || BigInt(r.cursor)<BigInt(before))).slice(-1),
@@ -55,6 +55,21 @@ async function setup(){
   });
   return {clients,revisions};
 }
+
+test("incompatible servers cannot exchange revisions; offline changes still queue",async()=>{
+  const {clients,revisions}=await setup(),client=clients[0];
+  client.vault.files.set("local.md","synthetic local edit");
+  client.transport.requireSyncCapabilities=async()=>{throw new Error("Server does not advertise compatible synchronization");};
+  await assert.rejects(syncMarkdown(client.options),/compatible synchronization/);
+  assert.equal(revisions.length,0);assert.equal(client.vault.files.get("local.md"),"synthetic local edit");
+  const storage=client.options.storage(`out-${devices[0].replaceAll("-","")}`);
+  assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[]);
+  client.transport.requireSyncCapabilities=async()=>{throw new TransportError(503);};
+  await assert.rejects(syncMarkdown(client.options),TransportError);
+  assert.equal((await (await OperationJournal.load(storage)).pending()).length,1);assert.equal(revisions.length,0);
+  client.transport.requireSyncCapabilities=async()=>{};await syncMarkdown(client.options);
+  assert.equal((await (await OperationJournal.load(storage)).pending()).length,0);assert.equal(revisions.length,1);
+});
 
 test("snapshot reconstructs latest files, moves and tombstones, resumes failures and catches concurrent changes",async()=>{
   const {clients,revisions}=await setup(),[a,b]=clients;
