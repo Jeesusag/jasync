@@ -45,6 +45,15 @@ test("ambiguous and edited move destinations are rejected without enqueueing",as
   await assert.rejects(s.enqueue({type:"move",from:"old.md",to:"new.md"}),/collision/);
   assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[s.entry]);
 });
+test("excluded path changes stop before reading file contents or queuing operations",async()=>{
+  const s=await setup();let reads=0,scans=0;
+  s.source.readContent=async()=>{reads++;throw new Error("unexpected read");};
+  s.source.listPaths=async()=>{scans++;return ["temporary.tmp/new.md"];};
+  await assert.rejects(s.enqueue({type:"move",from:"old.md",to:"temporary.tmp/new.md"}),/Excluded path/);
+  await assert.rejects(enqueueFolderMove(s.source,s.catalog,async()=>s.index,s.journal,s.content,vault,"folder","temporary.tmp"),/Excluded path/);
+  await assert.rejects(enqueueFolderDelete(s.source,s.catalog,async()=>s.index,s.journal,s.content,vault,"temporary.tmp"),/Excluded path/);
+  assert.equal(reads,0);assert.equal(scans,0);assert.deepEqual(await s.journal.pending(),[]);
+});
 test("case-only moves accept the exact destination but reject collisions and recover remotely",async()=>{
   const s=await setup();s.source.paths=["OLD.md","old.md"];
   await assert.rejects(s.enqueue({type:"move",from:"old.md",to:"OLD.md"}),/still exists|collision/);

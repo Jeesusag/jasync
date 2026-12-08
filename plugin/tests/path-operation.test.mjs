@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { sealPathOperation,openPathOperation } from "../src/path-operation.ts";
+import { seal } from "../src/crypto.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",file="40000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
 const revision=op=>({cursor:"2",file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
@@ -22,4 +23,20 @@ test("path operations reject traversal, excluded paths, ambiguous type changes a
   await assert.rejects(create({version:3,type:"move",from:"a.md",path:"b.pdf",format:"markdown",content:"x"}));
   await assert.rejects(create({version:3,type:"move",from:"a.pdf",path:"b.pdf",format:"attachment",content:"AB=="}));
   await assert.rejects(sealPathOperation(key,vault,file,"0",{version:3,type:"delete",path:"a.md"}));
+});
+test("authenticated revisions cannot introduce excluded source or destination paths",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const payloads=[
+    {version:3,type:"move",from:"a.md",path:"cache.tmp/a.md",format:"markdown",content:"synthetic"},
+    {version:3,type:"move",from:"cache.tmp/a.md",path:"a.md",format:"markdown",content:"synthetic"},
+    {version:3,type:"restore",path:"cache.tmp/a.md",format:"markdown",content:"synthetic"},
+    {version:3,type:"delete",path:"cache.tmp/a.md"}
+  ];
+  for(const payload of payloads){
+    const operationId=crypto.randomUUID(),kind=payload.type==="delete"?"delete":"put";
+    const envelope=await seal(key,{vaultId:vault,fileId:file,operationId,baseRevision:"1",kind},new TextEncoder().encode(JSON.stringify(payload)));
+    const b64=value=>btoa(Array.from(value,byte=>String.fromCharCode(byte)).join(""));
+    const op={operationId,fileId:file,baseRevision:"1",kind,protocolVersion:1,nonce:b64(envelope.nonce),ciphertext:b64(envelope.ciphertext)};
+    await assert.rejects(openPathOperation(key,vault,revision(op)),/Excluded path|Invalid move operation/);
+  }
 });

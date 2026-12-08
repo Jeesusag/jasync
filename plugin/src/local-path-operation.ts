@@ -10,6 +10,7 @@ import { EncryptedIndex as Index } from "./encrypted-index.ts";
 import type { SyncEngineOptions } from "./sync-engine";
 import { encodeBase64 } from "./base64.ts";
 import { snapshotPending } from "./snapshot-bootstrap.ts";
+import { excludedPath } from "./scan.ts";
 
 /** Caller supplies a complete loaded-vault listing and exact current bytes. */
 export interface PathOperationSource {
@@ -37,6 +38,7 @@ export async function enqueuePathChange(source:PathOperationSource,catalog:Encry
 
 async function preparePathChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,change:ExplicitPathChange,configDir:string,snapshot?:FolderSnapshot):Promise<PendingOperation>{
   const from=change.type==="move"?change.from:change.path,target=collisionKey(from,configDir);
+  if(excludedPath(from,configDir) || (change.type==="move" && excludedPath(change.to,configDir)))throw new Error("Excluded path");
   const entries=snapshot?.entries??await catalog.list(),entry=snapshot?snapshot.byPath.get(from):entries.find(item=>item.path===from);
   if(!entry)throw new Error("Tracked path unavailable");
   if(snapshot?snapshot.pendingIds.has(entry.fileId):(await journal.pending()).some(item=>item.fileId===entry.fileId))throw new Error("File already has a pending operation");
@@ -67,13 +69,14 @@ async function preparePathChange(source:PathOperationSource,catalog:EncryptedCat
 /** Group tracked descendants into one durable journal write after a confirmed folder move. */
 export async function enqueueFolderMove(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,from:string,to:string,configDir=".obsidian"):Promise<number>{
   validatePath(from,configDir);validatePath(to,configDir);
+  if(excludedPath(from,configDir) || excludedPath(to,configDir))throw new Error("Excluded path");
   if(from===to || to.startsWith(from+"/") || from.startsWith(to+"/"))throw new Error("Invalid folder move");
   return enqueueFolderChange(source,catalog,indexFor,journal,key,vaultId,from,to,configDir);
 }
 
 /** Deletion requires an explicit confirmation and absent tracked descendants. */
 export async function enqueueFolderDelete(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,configDir=".obsidian"):Promise<number>{
-  validatePath(path,configDir);await requireAbsentFolder(source,path,configDir);
+  validatePath(path,configDir);if(excludedPath(path,configDir))throw new Error("Excluded path");await requireAbsentFolder(source,path,configDir);
   return enqueueFolderChange(source,catalog,indexFor,journal,key,vaultId,path,null,configDir);
 }
 
