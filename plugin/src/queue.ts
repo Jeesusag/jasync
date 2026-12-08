@@ -4,7 +4,7 @@
  * detect some torn writes but cannot guarantee filesystem durability. The
  * journal never stores plaintext, paths, credentials or keys.
  */
-import { isCanonicalBase64 } from "./base64.ts";
+import { isCanonicalBase64Async } from "./base64.ts";
 
 export interface AtomicStorage {
   read(): Promise<string | null>;
@@ -31,7 +31,7 @@ function validCursor(value: unknown): value is string {
   return typeof value === "string" && decimal.test(value) && BigInt(value) <= maxCursor;
 }
 
-function validOperation(value: unknown): value is PendingOperation {
+async function validOperation(value: unknown): Promise<boolean> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const op = value as Record<string, unknown>;
   const fields = ["operationId", "fileId", "baseRevision", "kind", "protocolVersion", "nonce", "ciphertext"];
@@ -41,10 +41,10 @@ function validOperation(value: unknown): value is PendingOperation {
     (op.kind === "put" || op.kind === "delete") && op.protocolVersion === 1 &&
     typeof op.nonce === "string" && /^[A-Za-z0-9+/]{16}$/.test(op.nonce) &&
     typeof op.ciphertext === "string" && op.ciphertext.length >= 24 && op.ciphertext.length <= 35_000_100 &&
-    isCanonicalBase64(op.ciphertext);
+    await isCanonicalBase64Async(op.ciphertext);
 }
 
-function parse(contents: string | null): State {
+async function parse(contents: string | null): Promise<State> {
   if (contents === null) return {version: 2, pending: [], confirmed: {}, cancelling: null};
   const value: unknown = JSON.parse(contents);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid journal");
@@ -54,7 +54,8 @@ function parse(contents: string | null): State {
   if ((!legacy && !current) || !Array.isArray(state.pending) ||
       !state.confirmed || typeof state.confirmed !== "object" || Array.isArray(state.confirmed)) throw new Error("Invalid journal");
   const confirmed = state.confirmed as Record<string, unknown>;
-  if (Object.entries(confirmed).some(([file, revision]) => !uuid.test(file) || !validCursor(revision)) || !state.pending.every(validOperation)) throw new Error("Invalid journal");
+  if (Object.entries(confirmed).some(([file, revision]) => !uuid.test(file) || !validCursor(revision))) throw new Error("Invalid journal");
+  for(const operation of state.pending)if(!await validOperation(operation))throw new Error("Invalid journal");
   const ids = new Set<string>(); const files = new Set<string>();
   for (const op of state.pending as PendingOperation[]) {
     if (ids.has(op.operationId) || files.has(op.fileId) || (confirmed[op.fileId] ?? "0") !== op.baseRevision) throw new Error("Inconsistent journal");
@@ -80,7 +81,7 @@ export class OperationJournal {
   private constructor(storage: AtomicStorage, state: State) { this.storage = storage; this.state = state; }
 
   static async load(storage: AtomicStorage): Promise<OperationJournal> {
-    return new OperationJournal(storage, parse(await storage.read()));
+    return new OperationJournal(storage, await parse(await storage.read()));
   }
 
   private run<T>(task: () => Promise<T>): Promise<T> {
@@ -171,13 +172,14 @@ export class OperationJournal {
 
   /** Persist a validated group together, so failure cannot enqueue only a prefix. */
   enqueueBatch(inputs: readonly PendingOperation[]): Promise<void> {
+    if(!inputs.length || inputs.length>10000)return Promise.reject(new Error("Invalid operation batch"));
+    // Capture the full batch before asynchronous validation can yield to the caller.
+    const captured=inputs.map(input=>({...input}));
     return this.run(async () => {
-      if(!inputs.length || inputs.length>10000)throw new Error("Invalid operation batch");
       const pending=this.state.pending.map(op=>({...op}));let changed=false;
       const byId=new Map(pending.map(op=>[op.operationId,op])),files=new Set(pending.map(op=>op.fileId));
-      for(const input of inputs){
-        if (!validOperation(input)) throw new Error("Invalid encrypted operation");
-        const op = {...input};
+      for(const op of captured){
+        if (!await validOperation(op)) throw new Error("Invalid encrypted operation");
         const existing = byId.get(op.operationId);
         if (existing) {
           if (existing.fileId === op.fileId && existing.baseRevision === op.baseRevision && existing.kind === op.kind && existing.protocolVersion === op.protocolVersion && existing.nonce === op.nonce && existing.ciphertext === op.ciphertext) continue;

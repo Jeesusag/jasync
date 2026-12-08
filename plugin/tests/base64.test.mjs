@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeBase64,encodeBase64,isCanonicalBase64 } from "../src/base64.ts";
+import { decodeBase64,encodeBase64,isCanonicalBase64,isCanonicalBase64Async } from "../src/base64.ts";
 import { OperationJournal } from "../src/queue.ts";
 
 test("validates canonical standard base64 without accepting invalid padding bits",()=>{
@@ -17,6 +17,24 @@ test("encoding matches standard base64 across chunk and padding boundaries",()=>
 test("decoding rejects noncanonical, oversized and disallowed empty inputs",()=>{
   assert.throws(()=>decodeBase64("AB==",1));assert.throws(()=>decodeBase64("AAAA",2));
   assert.throws(()=>decodeBase64("",0));assert.deepEqual(decodeBase64("",0,true),new Uint8Array());
+});
+test("incremental base64 validation preserves boundary and padding rules",async()=>{
+  for(const value of ["AAAA","AA==","AAA=","AB==","AAB=","A".repeat(65534)+"==AAAA","A".repeat(65536)+"AA==","A".repeat(65536)+"AA=A"]){
+    assert.equal(await isCanonicalBase64Async(value),isCanonicalBase64(value));
+  }
+});
+test("large journal validation yields and captures the submitted operation before waiting",async()=>{
+  let timerRan=false,firstWriteSawTimer=false;
+  const storage={data:null,async read(){return this.data;},async replace(value){firstWriteSawTimer=timerRan;this.data=value;}};
+  const journal=await OperationJournal.load(storage),ciphertext="A".repeat(2*1024*1024);
+  const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext};
+  setTimeout(()=>{timerRan=true;op.ciphertext="invalid";},0);
+  await journal.enqueue(op);assert.equal(firstWriteSawTimer,true);
+  let loadTimer=false;setTimeout(()=>{loadTimer=true;},0);
+  const reopened=await OperationJournal.load(storage);assert.equal(loadTimer,true);
+  assert.equal((await reopened.pending())[0].ciphertext,ciphertext);
+  const corrupt=JSON.parse(storage.data);corrupt.pending[0].ciphertext=ciphertext.slice(0,-4)+"AA!A";storage.data=JSON.stringify(corrupt);
+  await assert.rejects(OperationJournal.load(storage),/Invalid journal/);
 });
 test("journal validates and reloads an attachment-sized encrypted operation",async()=>{
   const storage={data:null,async read(){return this.data;},async replace(value){this.data=value;}};

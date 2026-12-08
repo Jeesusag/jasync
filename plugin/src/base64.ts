@@ -18,6 +18,19 @@ export function isCanonicalBase64(value:string):boolean{
   return padding===0 || (padding===1 ? (last&3)===0 : (last&15)===0);
 }
 
+/** Validate long canonical strings without monopolizing the event loop. */
+export async function isCanonicalBase64Async(value:string):Promise<boolean>{
+  if(value.length===0 || value.length%4!==0)return false;
+  const chunk=65536;let nextYield=1048576;
+  for(let start=0;start<value.length;start+=chunk){
+    const part=value.slice(start,start+chunk);
+    if(start+chunk<value.length && part.includes("="))return false;
+    if(!isCanonicalBase64(part))return false;
+    if(start+chunk<value.length && start+chunk>=nextYield){nextYield=start+chunk+1048576;await new Promise<void>(resolve=>setTimeout(resolve,0));}
+  }
+  return true;
+}
+
 /** Encode in 3-byte-aligned chunks on platforms without native toBase64. */
 export function encodeBase64(bytes:Uint8Array):string{
   const native=(bytes as Uint8Array & {toBase64?:()=>string}).toBase64;
