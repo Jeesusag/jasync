@@ -1,6 +1,6 @@
 import { collisionKey,validatePath } from "./paths.ts";
 import { sealPathOperation } from "./path-operation.ts";
-import type { EncryptedCatalog } from "./catalog";
+import type { CatalogEntry,EncryptedCatalog } from "./catalog";
 import type { EncryptedIndex } from "./encrypted-index";
 import type { OperationJournal,PendingOperation } from "./queue";
 import { OperationJournal as Journal } from "./queue.ts";
@@ -17,6 +17,16 @@ export interface PathOperationSource {
   readContent(path:string,format:"markdown"|"attachment"):Promise<string>;
 }
 export type ExplicitPathChange={type:"move";from:string;to:string}|{type:"delete";path:string};
+type FolderSnapshot={entries:CatalogEntry[];byPath:Map<string,CatalogEntry>;byKey:Map<string,CatalogEntry>;paths:string[];pathsByKey:Map<string,string[]>;pendingIds:Set<string>};
+
+async function folderSnapshot(source:PathOperationSource,catalog:EncryptedCatalog,journal:OperationJournal,configDir:string):Promise<FolderSnapshot>{
+  const entries=await catalog.list(),paths=await source.listPaths(),pending=await journal.pending();
+  if(paths.length>10000)throw new Error("Vault scan limit exceeded");
+  const byPath=new Map(entries.map(entry=>[entry.path,entry])),byKey=new Map(entries.map(entry=>[collisionKey(entry.path,configDir),entry]));
+  const pathsByKey=new Map<string,string[]>();
+  for(const path of paths){let key:string;try{key=collisionKey(path.normalize("NFC"),configDir);}catch{continue;}const matches=pathsByKey.get(key)??[];matches.push(path);pathsByKey.set(key,matches);}
+  return {entries,byPath,byKey,paths:[...paths],pathsByKey,pendingIds:new Set(pending.map(op=>op.fileId))};
+}
 
 /** Enqueue only an explicit user/event operation; never infer one from absence. */
 export async function enqueuePathChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,change:ExplicitPathChange,configDir=".obsidian"):Promise<PendingOperation>{
@@ -25,17 +35,18 @@ export async function enqueuePathChange(source:PathOperationSource,catalog:Encry
   return operation;
 }
 
-async function preparePathChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,change:ExplicitPathChange,configDir:string):Promise<PendingOperation>{
+async function preparePathChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,change:ExplicitPathChange,configDir:string,snapshot?:FolderSnapshot):Promise<PendingOperation>{
   const from=change.type==="move"?change.from:change.path,target=collisionKey(from,configDir);
-  const entries=await catalog.list(),entry=entries.find(item=>item.path===from);
+  const entries=snapshot?.entries??await catalog.list(),entry=snapshot?snapshot.byPath.get(from):entries.find(item=>item.path===from);
   if(!entry)throw new Error("Tracked path unavailable");
-  if((await journal.pending()).some(item=>item.fileId===entry.fileId))throw new Error("File already has a pending operation");
+  if(snapshot?snapshot.pendingIds.has(entry.fileId):(await journal.pending()).some(item=>item.fileId===entry.fileId))throw new Error("File already has a pending operation");
   const base=await (await indexFor(entry.fileId)).get();
   if(!base || base.path!==from || base.deleted)throw new Error("Authenticated base unavailable");
-  const paths=await source.listPaths();if(paths.length>10000)throw new Error("Vault scan limit exceeded");
+  const paths=snapshot?.paths??await source.listPaths();if(paths.length>10000)throw new Error("Vault scan limit exceeded");
   let destinationMatches=0;
   const destination=change.type==="move"?collisionKey(change.to,configDir):null;
-  for(const path of paths){
+  const candidates=snapshot?[...(snapshot.pathsByKey.get(target)??[]),...(destination===null || destination===target?[]:snapshot.pathsByKey.get(destination)??[])]:paths;
+  for(const path of candidates){
     let candidate:string;try{candidate=collisionKey(path.normalize("NFC"),configDir);}catch{continue;}
     // A case-only rename has the same portable collision key. The exact new
     // path is permitted; the old spelling and any third spelling are not.
@@ -45,7 +56,7 @@ async function preparePathChange(source:PathOperationSource,catalog:EncryptedCat
   let operation:PendingOperation;
   if(change.type==="move"){
     if(destinationMatches!==1)throw new Error("Move destination unavailable or ambiguous");
-    if(entries.some(item=>item.fileId!==entry.fileId && collisionKey(item.path,configDir)===destination))throw new Error("Catalog path collision");
+    if(snapshot?(snapshot.byKey.has(destination!) && snapshot.byKey.get(destination!)!.fileId!==entry.fileId):entries.some(item=>item.fileId!==entry.fileId && collisionKey(item.path,configDir)===destination))throw new Error("Catalog path collision");
     const format=from.toLowerCase().endsWith(".md")?"markdown":"attachment";
     if(await source.readContent(change.to,format)!==base.content)throw new Error("Moved file changed; review required");
     operation=await sealPathOperation(key,vaultId,entry.fileId,base.revision,{version:3,type:"move",from,path:change.to,format,content:base.content},configDir);
@@ -76,23 +87,27 @@ async function requireAbsentFolder(source:PathOperationSource,path:string,config
 }
 
 async function enqueueFolderChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,from:string,to:string|null,configDir:string):Promise<number>{
-  let entries=(await catalog.list()).filter(entry=>entry.path.startsWith(from+"/"));
+  const snapshot=await folderSnapshot(source,catalog,journal,configDir);
+  let entries=snapshot.entries.filter(entry=>entry.path.startsWith(from+"/"));
   if(to===null){
     const live=[];for(const entry of entries){const base=await (await indexFor(entry.fileId)).get();if(!base || base.path!==entry.path)throw new Error("Authenticated base unavailable");if(!base.deleted)live.push(entry);}
     entries=live;
   }
   if(!entries.length)throw new Error("No tracked descendants; empty folders are not synchronized");
-  if(entries.length>100)throw new Error("Folder move exceeds the 100-file batch limit");
   const operations:PendingOperation[]=[];
   let ciphertextChars=0;
   for(const entry of entries){
     const change:ExplicitPathChange=to===null?{type:"delete",path:entry.path}:{type:"move",from:entry.path,to:to+entry.path.slice(from.length)};
-    const operation=await preparePathChange(source,catalog,indexFor,journal,key,vaultId,change,configDir);
+    const operation=await preparePathChange(source,catalog,indexFor,journal,key,vaultId,change,configDir,snapshot);
     ciphertextChars+=operation.ciphertext.length;if(ciphertextChars>40_000_000)throw new Error("Folder move exceeds the encrypted batch size limit");
     operations.push(operation);
   }
   // Preparing encrypted operations can take time. Do not queue deletion if
   // any descendant, including an untracked one, reappeared during preparation.
+  const currentPaths=await source.listPaths(),currentEntries=await catalog.list();
+  const expectedPaths=[...snapshot.paths].sort();
+  if(currentPaths.length!==expectedPaths.length || [...currentPaths].sort().some((path,i)=>path!==expectedPaths[i]))throw new Error("Vault paths changed during folder operation; review required");
+  if(JSON.stringify(currentEntries)!==JSON.stringify(snapshot.entries))throw new Error("Catalog changed during folder operation; review required");
   if(to===null)await requireAbsentFolder(source,from,configDir);
   await journal.enqueueBatch(operations);return operations.length;
 }

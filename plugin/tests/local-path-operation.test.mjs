@@ -83,13 +83,54 @@ test("folder deletion refuses a descendant that reappears during preparation",as
   let scans=0;
   s.source.listPaths=async()=>++scans<3?[]:["FOLDER/untracked.md"];
   const run=()=>enqueueFolderDelete(s.source,s.catalog,async()=>index,s.journal,s.content,vault,"folder");
-  await assert.rejects(run(),/Folder still exists or collides/);
+  await assert.rejects(run(),/Vault paths changed|Folder still exists or collides/);
   assert.equal(scans,3);
   assert.deepEqual(await (await OperationJournal.load(s.store)).pending(),[]);
   s.source.listPaths=async()=>[];
   assert.equal(await run(),1);
   const [op]=await (await OperationJournal.load(s.store)).pending();
   assert.deepEqual(await openPathOperation(s.content,vault,revision(op)),{version:3,type:"delete",path});
+});
+test("large folder moves validate all descendants and persist them as one batch",async()=>{
+  const s=await setup(),indices=new Map(),paths=[];
+  for(let i=0;i<101;i++){
+    const path=`folder/${i}.md`,entry=await s.catalog.reserve(path),index=new EncryptedIndex(new Storage(),s.indexKey,vault,entry.fileId);
+    await index.put({fileId:entry.fileId,revision:"1",path,content:"base"},null);
+    await s.journal.advanceBase(entry.fileId,"1");indices.set(entry.fileId,index);paths.push(`renamed/${i}.md`);
+  }
+  s.source.paths=paths;
+  const run=journal=>enqueueFolderMove(s.source,s.catalog,async id=>indices.get(id),journal,s.content,vault,"folder","renamed");
+  s.source.readContent=async path=>path==="renamed/100.md"?"changed":"base";
+  await assert.rejects(run(s.journal),/changed/);assert.deepEqual(await s.journal.pending(),[]);
+  s.source.readContent=async()=>"base";s.store.fail=true;
+  await assert.rejects(run(s.journal),/disk full/);s.store.fail=false;
+  const recovered=await OperationJournal.load(s.store);assert.deepEqual(await recovered.pending(),[]);
+  assert.equal(await run(recovered),101);
+  const pending=await (await OperationJournal.load(s.store)).pending();assert.equal(pending.length,101);
+  assert.deepEqual(await openPathOperation(s.content,vault,revision(pending[100])),{version:3,type:"move",from:"folder/100.md",path:"renamed/100.md",format:"markdown",content:"base"});
+});
+test("large folder deletion persists every descendant together",async()=>{
+  const s=await setup(),indices=new Map();
+  for(let i=0;i<101;i++){
+    const path=`folder/${i}.md`,entry=await s.catalog.reserve(path),index=new EncryptedIndex(new Storage(),s.indexKey,vault,entry.fileId);
+    await index.put({fileId:entry.fileId,revision:"1",path,content:"base"},null);
+    await s.journal.advanceBase(entry.fileId,"1");indices.set(entry.fileId,index);
+  }
+  s.source.paths=[];
+  assert.equal(await enqueueFolderDelete(s.source,s.catalog,async id=>indices.get(id),s.journal,s.content,vault,"folder"),101);
+  const pending=await (await OperationJournal.load(s.store)).pending();assert.equal(pending.length,101);
+  assert.deepEqual(await openPathOperation(s.content,vault,revision(pending[100])),{version:3,type:"delete",path:"folder/100.md"});
+});
+test("folder preparation rejects changed vault paths and duplicate destinations",async()=>{
+  const s=await setup(),entry=await s.catalog.reserve("folder/a.md"),index=new EncryptedIndex(new Storage(),s.indexKey,vault,entry.fileId);
+  await index.put({fileId:entry.fileId,revision:"1",path:"folder/a.md",content:"base"},null);await s.journal.advanceBase(entry.fileId,"1");
+  const run=()=>enqueueFolderMove(s.source,s.catalog,async()=>index,s.journal,s.content,vault,"folder","renamed");
+  s.source.paths=["renamed/a.md","renamed/a.md"];await assert.rejects(run(),/ambiguous/);
+  let scans=0;s.source.listPaths=async()=>++scans===1?["renamed/a.md"]:["renamed/a.md","other.md"];
+  await assert.rejects(run(),/Vault paths changed/);assert.deepEqual(await s.journal.pending(),[]);
+  s.source.listPaths=async()=>["renamed/a.md"];
+  s.source.readContent=async()=>{await s.catalog.reserve("other.md");return "base";};
+  await assert.rejects(run(),/Catalog changed/);assert.deepEqual(await s.journal.pending(),[]);
 });
 test("confirmed move recovers if catalog persistence fails after the index advances",async()=>{
   const s=await setup(),op=await s.enqueue({type:"move",from:"old.md",to:"new.md"});
