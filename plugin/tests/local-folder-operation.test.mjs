@@ -6,6 +6,8 @@ import { EncryptedCatalog } from "../src/catalog.ts";
 import { EncryptedFolderIndex } from "../src/encrypted-folder-index.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
+import { FolderOutgoingCommitter } from "../src/folder-outgoing-committer.ts";
+import { Uploader } from "../src/upload.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -62,4 +64,21 @@ test("a cancellation fence blocks new folder work and catalog recovery",async()=
   await assert.rejects(recoverPendingFolderCreation(s.options(),op),/Cancellation recovery/);
   s.source.entries=[folder("a"),folder("b")];await assert.rejects(enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"b"}),/Cancellation recovery/);
   assert.deepEqual(await s.journal.pending(),[op]);assert.equal((await s.journal.cancellation()).operation.operationId,op.operationId);
+});
+test("folder uploader retries identical ciphertext after a lost server acknowledgement",async()=>{
+  const s=await setup();s.source.entries=[folder("a")];const op=await enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"a"});
+  let calls=0,stored;const transport={submit:async input=>{calls++;if(stored)assert.deepEqual(input,stored);else stored={...input};if(calls===1)throw new Error("response lost");return "1";}};
+  await assert.rejects(new Uploader(s.journal,transport,new FolderOutgoingCommitter(s.options())).flush(),/response lost/);
+  assert.deepEqual(await s.journal.pending(),[op]);await new Uploader(s.journal,transport,new FolderOutgoingCommitter(s.options())).flush();
+  assert.equal(calls,2);assert.deepEqual(await s.journal.pending(),[]);assert.equal((await (await s.indexFor(op.fileId)).get()).revision,"1");
+});
+test("folder uploader recovers a move after index commit and catalog failure",async()=>{
+  const s=await setup();s.source.entries=[folder("a")];const first=await enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"a"});
+  await new Uploader(s.journal,{submit:async()=>"1"},new FolderOutgoingCommitter(s.options())).flush();
+  s.source.entries=[folder("b")];const moved=await enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"move",from:"a",path:"b"});let calls=0;
+  const transport={submit:async input=>{assert.deepEqual(input,moved);calls++;if(calls===1)s.catStorage.fail=true;return "2";}};
+  await assert.rejects(new Uploader(s.journal,transport,new FolderOutgoingCommitter(s.options())).flush(),/disk full/);s.catStorage.fail=false;
+  assert.deepEqual(await s.journal.pending(),[moved]);assert.equal((await (await s.indexFor(first.fileId)).get()).revision,"2");assert.equal((await s.catalog().list())[0].path,"a");
+  await new Uploader(s.journal,transport,new FolderOutgoingCommitter(s.options())).flush();
+  assert.equal(calls,2);assert.equal((await s.catalog().list())[0].path,"b");assert.deepEqual(await s.journal.pending(),[]);
 });

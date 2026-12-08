@@ -28,7 +28,8 @@ import { resolveInitialCollision } from "../src/initial-collision-resolve.ts";
 import { sealFolderOperation,openFolderOperation } from "../src/folder-operation.ts";
 import { EncryptedFolderIndex } from "../src/encrypted-folder-index.ts";
 import { FolderRevisionApplier,previewFolderRevision } from "../src/folder-revision-applier.ts";
-import { enqueueReviewedFolderOperation,recoverPendingFolderCreation } from "../src/local-folder-operation.ts";
+import { enqueueReviewedFolderOperation } from "../src/local-folder-operation.ts";
+import { FolderOutgoingCommitter } from "../src/folder-outgoing-committer.ts";
 
 const vault=process.env.JASYNC_LIVE_VAULT, token=process.env.JASYNC_LIVE_TOKEN, url=process.env.JASYNC_LIVE_URL;
 const context={vaultId:vault,fileId:"53000000-0000-4000-8000-000000000001",operationId:"54000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
@@ -316,9 +317,8 @@ for(let i=0;i<localFolderActions.length;i++){
   const action=localFolderActions[i];localFolderView.entries=action.action==="delete"?[]:[{path:action.path,kind:"folder"}];
   const operation=await enqueueReviewedFolderOperation(localFolderOptions,action);localFolderId??=operation.fileId;
   assert.equal(operation.fileId,localFolderId);assert.equal(operation.baseRevision,localFolderBase);
-  const cursor=await transport.submit(operation),stored=await transport.revision(cursor),review=await previewFolderRevision(key,vault,stored);
-  const applier=new FolderRevisionApplier(vault,localFolderView,localFolderCatalog,localFolderIndexFor,async()=>key,()=>true);
-  await applier.applyReviewed(stored,review.proof);await localFolderJournal.confirm(operation.operationId,cursor);localFolderBase=cursor;
+  await new Uploader(localFolderJournal,transport,new FolderOutgoingCommitter(localFolderOptions)).flush();
+  const state=await (await localFolderIndexFor(localFolderId)).get();assert.ok(state);localFolderBase=state.revision;
 }
 assert.deepEqual(await localFolderJournal.pending(),[]);assert.equal((await (await localFolderIndexFor(localFolderId)).get()).revision,localFolderBase);
 assert.ok(digestRequests>0,"compact revision verification was not exercised");
