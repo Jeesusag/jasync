@@ -16,6 +16,26 @@ function DatabaseUrl([string]$project) {
     if ($LASTEXITCODE -ne 0 -or $address -notmatch '^127\.0\.0\.1:(\d+)$') { throw 'Could not determine database port' }
     return "postgres://jasync_test:${password}@127.0.0.1:$($Matches[1])/jasync_test?sslmode=disable"
 }
+function Test-RestoredRestrictedRole([string]$project) {
+    # The project and password are disposable; pass SQL through stdin only.
+    "CREATE ROLE jasync_restore_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '$password';" | docker compose -p $project -f $compose exec -T db psql -U jasync_test -d postgres -v ON_ERROR_STOP=1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create disposable restored API role' }
+    $adminUrl = $env:JASYNC_TEST_DATABASE_URL
+    $env:JASYNC_DATABASE_URL = $adminUrl
+    try {
+        go run ./cmd/jasync-admin grant-api -role jasync_restore_api
+        if ($LASTEXITCODE -ne 0) { throw 'Could not grant permissions on restored database' }
+        $restrictedUrl = [UriBuilder]::new($adminUrl)
+        $restrictedUrl.UserName = 'jasync_restore_api'; $restrictedUrl.Password = $password
+        $env:JASYNC_TEST_DATABASE_URL = $restrictedUrl.Uri.AbsoluteUri
+        $env:JASYNC_RESTORE_RESTRICTED = '1'
+        go test -count=1 -run '^TestRestoredSyntheticRevision$' ./internal/api
+        if ($LASTEXITCODE -ne 0) { throw 'Restricted role could not verify restored revision' }
+    } finally {
+        $env:JASYNC_TEST_DATABASE_URL = $adminUrl
+        Remove-Item Env:JASYNC_DATABASE_URL,Env:JASYNC_RESTORE_RESTRICTED -ErrorAction SilentlyContinue
+    }
+}
 try {
     foreach ($project in @($sourceProject,$targetProject)) {
         docker compose -p $project -f $compose up -d --wait
@@ -53,6 +73,9 @@ try {
         $env:JASYNC_RESTORE_TEST = '1'
         go test -count=1 -run '^TestRestoredSyntheticRevision$' ./internal/api
         if ($LASTEXITCODE -ne 0) { throw 'Operational restore verification failed' }
+        go test -count=1 -run '^TestGrantAPIUsesRestrictedRole$' ./cmd/jasync-admin
+        if ($LASTEXITCODE -ne 0) { throw 'Restricted API role failed on restored database' }
+        Test-RestoredRestrictedRole $sourceProject
         Remove-Item Env:JASYNC_RESTORE_TEST
         $env:JASYNC_TEST_DATABASE_URL = DatabaseUrl $sourceProject
         $source = docker compose -p $sourceProject -f $compose ps -q db
@@ -70,9 +93,12 @@ try {
         $env:JASYNC_RESTORE_TEST = '1'
         go test -count=1 -v -run '^TestRestoredSyntheticRevision$' ./internal/api
         if ($LASTEXITCODE -ne 0) { throw 'Restored data verification failed' }
+        go test -count=1 -run '^TestGrantAPIUsesRestrictedRole$' ./cmd/jasync-admin
+        if ($LASTEXITCODE -ne 0) { throw 'Restricted API role failed on separate restored database' }
+        Test-RestoredRestrictedRole $targetProject
     } finally { Pop-Location }
 } finally {
-    Remove-Item Env:JASYNC_TEST_DATABASE_URL,Env:JASYNC_RESTORE_TEST,Env:JASYNC_DATABASE_URL -ErrorAction SilentlyContinue
+    Remove-Item Env:JASYNC_TEST_DATABASE_URL,Env:JASYNC_RESTORE_TEST,Env:JASYNC_RESTORE_RESTRICTED,Env:JASYNC_DATABASE_URL -ErrorAction SilentlyContinue
     foreach ($project in @($sourceProject,$targetProject)) {
         docker compose -p $project -f $compose down --remove-orphans
         if ($LASTEXITCODE -ne 0) { Write-Warning "Could not remove temporary project $project" }

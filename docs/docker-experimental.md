@@ -34,6 +34,8 @@ Para ensayar una restauración sin sustituir la base activa, elegir un nombre nu
 ./scripts/restore-new-database.ps1 -Project jasync -BackupPath 'C:\respaldos-privados\jasync-2026-12-05.dump' -TargetDatabase jasync_restore_prueba
 ```
 
+Los scripts operativos restauran con `--no-privileges`: las concesiones del rol de la API no se trasladan a la base nueva. Para una prueba aislada hay que crear o seleccionar un rol seguro en ese servidor y ejecutar `jasync-admin grant-api -role jasync_api` con una URL administrativa que apunte expresamente a la base restaurada; después verificar con una conexión separada de ese rol. No cambiar las URL de la instalación activa como parte de esta prueba. La recuperación de roles y credenciales, la selección de la base y el cambio de servicio siguen necesitando un procedimiento operativo revisado.
+
 La restauración inspecciona el índice antes de crear una base separada y se niega a reemplazar una existente. Mantiene abierto el archivo y compara SHA-256 antes y después de la inspección y de la restauración; un cambio detectado interrumpe el proceso y deja cualquier base creada para inspección. El hash compara los bytes leídos y no acredita la procedencia del respaldo. El script no cambia la configuración de la API ni activa la base restaurada. Para usar una restauración real se necesita un procedimiento de cambio controlado y una comprobación con el complemento y la clave de recuperación; todavía no se ha validado ese procedimiento en producción. `./scripts/test-backup-restore.ps1` prueba ambos scripts con datos sintéticos y confirma que se rechazan destinos existentes y archivos con índice corrupto.
 
 ### Linux y macOS

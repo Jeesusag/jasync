@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/argon2"
+	"jasync/server/internal/dbrole"
 	"jasync/server/internal/store"
 	"jasync/server/migrations"
 )
@@ -228,6 +229,11 @@ func TestRestoredSyntheticRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
+	if os.Getenv("JASYNC_RESTORE_RESTRICTED") == "1" {
+		if err = dbrole.VerifyCurrent(ctx, conn, "jasync_restore_api"); err != nil {
+			t.Fatalf("restored API role: %v", err)
+		}
+	}
 	if err = migrations.Verify(ctx, conn); err != nil {
 		t.Fatalf("restored schema verification: %v", err)
 	}
@@ -273,7 +279,11 @@ func TestRestoredSyntheticRevision(t *testing.T) {
 			t.Fatal(err)
 		}
 		var rejected *pgconn.PgError
-		if !errors.As(mutationErr, &rejected) || rejected.Code != "55000" {
+		expectedCode := "55000"
+		if os.Getenv("JASYNC_RESTORE_RESTRICTED") == "1" {
+			expectedCode = "42501"
+		}
+		if !errors.As(mutationErr, &rejected) || rejected.Code != expectedCode {
 			t.Fatalf("restored history protection missing: %v", mutationErr)
 		}
 	}
