@@ -75,6 +75,12 @@ export class Transport {
     if (!result || typeof result !== "object" || !validCursor((result as {cursor?: unknown}).cursor) || (result as {cursor:string}).cursor === "0") throw new Error("Invalid server response");
     return (result as {cursor:string}).cursor;
   }
+  /** A 204 confirms cancellation, including an idempotent retry. A 409 must
+   * remain an error: it may mean the operation was already committed. */
+  async cancelOperation(operationId:string):Promise<void>{
+    if(!uuid.test(operationId))throw new Error("Invalid operation ID");
+    await this.call("POST",`operations/${operationId}/cancel`,undefined,true);
+  }
   async eventTicket():Promise<string>{
     const result=await this.call("POST","ws-ticket");
     if(!result || typeof result!=="object" || Array.isArray(result) || Object.keys(result).join(",")!=="ticket" || typeof (result as {ticket?:unknown}).ticket!=="string" || !/^[A-Za-z0-9_-]{43}$/.test((result as {ticket:string}).ticket))throw new Error("Invalid server response");

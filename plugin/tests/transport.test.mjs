@@ -11,6 +11,18 @@ test("sends stable encrypted operations and scopes authentication",async()=>{
   assert.equal(requests[0].url,`https://example.test/v1/vaults/${vault}/operations`);
   assert.ok(!requests[0].url.includes(token));
 });
+test("cancellation requires an exact acknowledgement and preserves ambiguous outcomes",async()=>{
+  const requests=[];let response={status:204,text:""};
+  const t=new Transport("https://example.test",vault,token,async r=>{requests.push(r);return response;});
+  await t.cancelOperation(op.operationId);await t.cancelOperation(op.operationId);
+  assert.equal(requests[0].url,`https://example.test/v1/vaults/${vault}/operations/${op.operationId}/cancel`);
+  assert.equal(requests[0].method,"POST");assert.equal(requests[0].headers.Authorization,`Bearer ${token}`);
+  assert.equal(requests[0].body,undefined);assert.deepEqual(requests[0],requests[1]);
+  await assert.rejects(t.cancelOperation("../invalid"));assert.equal(requests.length,2);
+  response={status:200,text:"{}"};await assert.rejects(t.cancelOperation(op.operationId),/Invalid server response/);
+  response={status:409,text:"conflict"};await assert.rejects(t.cancelOperation(op.operationId),error=>error instanceof TransportError && error.status===409);
+  response={status:503,text:"unavailable"};await assert.rejects(t.cancelOperation(op.operationId),error=>error instanceof TransportError && error.status===503);
+});
 test("requires TLS outside explicit loopback tests and rejects errors",async()=>{
   const request=async()=>({status:409,text:'sensitive server output'});
   assert.throws(()=>new Transport("http://example.test",vault,token,request));
