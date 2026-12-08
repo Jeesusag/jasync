@@ -36,3 +36,44 @@ test("catalog relocation preserves identity, is replayable and rejects stale or 
   assert.deepEqual(await new EncryptedCatalog(storage,key,vault,device).list(),[{...a,path:"new.md"},b]);
   assert.ok(!storage.data.includes("new.md"));
 });
+test("explicit folder identities survive reload and never alias file identities",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog"),storage=new Storage(),catalog=new EncryptedCatalog(storage,key,vault,device,".obsidian",true);
+  const folder="40000000-0000-4000-8000-000000000010",file="40000000-0000-4000-8000-000000000011";
+  await catalog.adopt(file,"old.md");await catalog.adoptFolder(folder,"folder.md");await catalog.adoptFolder(folder,"folder.md");
+  await assert.rejects(catalog.adopt(folder,"folder.md"),/type differs/);
+  await assert.rejects(catalog.adoptFolder(file,"old.md"),/type differs/);
+  await assert.rejects(catalog.reserve("folder.md"),/collision/);
+  await assert.rejects(catalog.releaseCancelledCreation(folder,"folder.md"),/type differs/);
+  await assert.rejects(catalog.adoptFolder(crypto.randomUUID(),"FOLDER.md"),/collision/);
+  await assert.rejects(catalog.checkRelocation(folder,"folder.md","folder.md/child"),/inside itself/);
+  await assert.rejects(catalog.checkRelocation(folder,"folder.md","FOLDER.MD/child"),/inside itself/);
+  await assert.rejects(catalog.relocate(folder,"folder.md","folder.md/child"),/inside itself/);
+  await catalog.relocate(folder,"folder.md","renamed");await catalog.relocate(folder,"folder.md","renamed");
+  assert.deepEqual(await new EncryptedCatalog(storage,key,vault,device,".obsidian",true).list(),[{fileId:file,path:"old.md"},{fileId:folder,path:"renamed",kind:"folder"}]);
+  await assert.rejects(new EncryptedCatalog(storage,key,vault,device).list(),/compatible client/);
+  assert.ok(!storage.data.includes("renamed"));
+});
+test("failed folder relocation retains its previous encrypted identity",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog"),storage=new Storage();
+  const open=()=>new EncryptedCatalog(storage,key,vault,device,".obsidian",true),id="40000000-0000-4000-8000-000000000010",catalog=open();
+  await catalog.adoptFolder(id,"old");storage.fail=true;await assert.rejects(catalog.relocate(id,"old","new"),/disk full/);
+  storage.fail=false;const recovered=open();assert.deepEqual(await recovered.list(),[{fileId:id,path:"old",kind:"folder"}]);
+  await recovered.relocate(id,"old","new");assert.deepEqual(await open().list(),[{fileId:id,path:"new",kind:"folder"}]);
+});
+test("a folder with tracked descendants cannot be relocated independently",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog"),storage=new Storage();
+  const catalog=new EncryptedCatalog(storage,key,vault,device,".obsidian",true),folder="40000000-0000-4000-8000-000000000010";
+  await catalog.adoptFolder(folder,"parent");await catalog.adopt("40000000-0000-4000-8000-000000000011","parent/child.md");
+  await assert.rejects(catalog.checkRelocation(folder,"parent","new"),/batch relocation/);
+  await assert.rejects(catalog.relocate(folder,"parent","new"),/batch relocation/);
+  assert.equal((await catalog.list())[0].path,"parent");
+});
+test("files cannot become ancestors of catalog entries",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog"),storage=new Storage();
+  const catalog=new EncryptedCatalog(storage,key,vault,device,".obsidian",true),a="40000000-0000-4000-8000-000000000010",b="40000000-0000-4000-8000-000000000011";
+  await catalog.adopt(a,"file");await assert.rejects(catalog.checkRemote(b,"FILE/child.md"),/blocks descendant/);
+  await assert.rejects(catalog.adoptFolder(b,"file/child"),/blocks descendant/);
+  await catalog.adopt(b,"other/child.md");await assert.rejects(catalog.checkRemote(crypto.randomUUID(),"other"),/blocks descendant/);
+  await assert.rejects(catalog.checkRelocation(a,"file","other"),/blocks descendant/);
+  assert.equal((await catalog.list()).length,2);
+});

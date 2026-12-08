@@ -2,7 +2,8 @@ import { collisionKey,validatePath } from "./paths.ts";
 import type { AtomicStorage } from "./queue";
 import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
 
-export type CatalogEntry={fileId:string;path:string};
+/** Legacy file entries have no kind; folder identity is always explicit. */
+export type CatalogEntry={fileId:string;path:string;kind?:"folder"};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const maxBytes=4*1024*1024,encoder=new TextEncoder();
 function decode(value:unknown,max:number):Uint8Array<ArrayBuffer>{
@@ -11,21 +12,25 @@ function decode(value:unknown,max:number):Uint8Array<ArrayBuffer>{
 }
 function validate(entries:unknown,configDir:string):asserts entries is CatalogEntry[]{
   if(!Array.isArray(entries)||entries.length>10000)throw new Error("Invalid catalog");
-  const ids=new Set<string>(),paths=new Set<string>();
+  const ids=new Set<string>(),paths=new Set<string>(),byPath=new Map<string,CatalogEntry>();
   for(const value of entries){
-    if(!value||typeof value!=="object"||Array.isArray(value) || Object.keys(value).sort().join(",")!=="fileId,path" || typeof value.fileId!=="string" || !uuid.test(value.fileId) || typeof value.path!=="string")throw new Error("Invalid catalog entry");
+    if(!value||typeof value!=="object"||Array.isArray(value) || (Object.keys(value).sort().join(",")!=="fileId,path" && !(Object.keys(value).sort().join(",")==="fileId,kind,path" && value.kind==="folder")) || typeof value.fileId!=="string" || !uuid.test(value.fileId) || typeof value.path!=="string")throw new Error("Invalid catalog entry");
     validatePath(value.path,configDir);const key=collisionKey(value.path,configDir);
-    if(ids.has(value.fileId)||paths.has(key))throw new Error("Duplicate catalog entry");ids.add(value.fileId);paths.add(key);
+    if(ids.has(value.fileId)||paths.has(key))throw new Error("Duplicate catalog entry");ids.add(value.fileId);paths.add(key);byPath.set(key,value as CatalogEntry);
+  }
+  for(const entry of entries as CatalogEntry[]){
+    const parts=collisionKey(entry.path,configDir).split("/");parts.pop();let parent="";
+    for(const part of parts){parent=parent?`${parent}/${part}`:part;const ancestor=byPath.get(parent);if(ancestor && ancestor.kind!=="folder")throw new Error("Catalog file blocks descendant");}
   }
 }
 
 /** Encrypted path-to-ID mapping. One runtime must own this store per vault. */
 export class EncryptedCatalog {
-  private readonly storage:AtomicStorage;private readonly key:CryptoKey;private readonly aad:Uint8Array<ArrayBuffer>;private readonly configDir:string;
+  private readonly storage:AtomicStorage;private readonly key:CryptoKey;private readonly aad:Uint8Array<ArrayBuffer>;private readonly configDir:string;private readonly allowFolders:boolean;
   private chain:Promise<void>=Promise.resolve();private poisoned=false;
-  constructor(storage:AtomicStorage,key:CryptoKey,vaultId:string,deviceId:string,configDir=".obsidian"){
+  constructor(storage:AtomicStorage,key:CryptoKey,vaultId:string,deviceId:string,configDir=".obsidian",allowFolders=false){
     if(!uuid.test(vaultId)||!uuid.test(deviceId)||key.type!=="secret"||key.algorithm.name!=="AES-GCM"||(key.algorithm as AesKeyAlgorithm).length!==256)throw new Error("Invalid catalog configuration");
-    this.storage=storage;this.key=key;this.configDir=configDir;this.aad=encoder.encode(JSON.stringify(["jasync-catalog",1,vaultId,deviceId]));
+    this.storage=storage;this.key=key;this.configDir=configDir;this.allowFolders=allowFolders;this.aad=encoder.encode(JSON.stringify(["jasync-catalog",1,vaultId,deviceId]));
   }
   private run<T>(task:()=>Promise<T>):Promise<T>{const result=this.chain.then(()=>{if(this.poisoned)throw new Error("Catalog must be reopened");return task();});this.chain=result.then(()=>undefined,()=>undefined);return result;}
   private async read():Promise<CatalogEntry[]>{
@@ -35,7 +40,7 @@ export class EncryptedCatalog {
     const data=envelope as Record<string,unknown>;if(Object.keys(data).sort().join(",")!=="ciphertext,nonce,version" || data.version!==1)throw new Error("Invalid catalog envelope");
     const nonce=decode(data.nonce,12),ciphertext=decode(data.ciphertext,maxBytes+16);if(nonce.length!==12 || ciphertext.length<16)throw new Error("Invalid catalog envelope");
     const plain=new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:nonce,additionalData:this.aad,tagLength:128},this.key,ciphertext));
-    try{const parsed:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain));validate(parsed,this.configDir);return parsed.map(value=>({...value}));}finally{plain.fill(0);}
+    try{const parsed:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain));validate(parsed,this.configDir);if(!this.allowFolders && parsed.some(entry=>entry.kind==="folder"))throw new Error("Folder catalog requires a compatible client");return parsed.map(value=>({...value}));}finally{plain.fill(0);}
   }
   list():Promise<CatalogEntry[]>{return this.run(()=>this.read());}
   private async write(entries:CatalogEntry[]):Promise<void>{
@@ -46,12 +51,16 @@ export class EncryptedCatalog {
       try{await this.storage.replace(JSON.stringify({version:1,nonce:b64(nonce),ciphertext:b64(new Uint8Array(cipher))}));}catch(error){this.poisoned=true;throw error;}
     }finally{plain.fill(0);}
   }
-  private check(entries:CatalogEntry[],fileId:string,path:string):boolean{
+  private check(entries:CatalogEntry[],fileId:string,path:string,kind?:"folder"):boolean{
     if(!uuid.test(fileId))throw new Error("Invalid file ID");validatePath(path,this.configDir);
-    const byId=entries.find(entry=>entry.fileId===fileId),key=collisionKey(path,this.configDir);
-    const byPath=entries.find(entry=>collisionKey(entry.path,this.configDir)===key);
+    const byId=entries.find(entry=>entry.fileId===fileId),key=collisionKey(path,this.configDir),byKey=new Map(entries.map(entry=>[collisionKey(entry.path,this.configDir),entry]));
+    const byPath=byKey.get(key);
+    if(byId && byId.kind!==kind)throw new Error("Catalog entry type differs");
     if(byId && byId.path!==path)throw new Error("Catalog move requires reconciliation");
     if(byPath && (byPath.path!==path || byPath.fileId!==fileId))throw new Error("Catalog path collision");
+    const parts=key.split("/");parts.pop();let parent="";
+    for(const part of parts){parent=parent?`${parent}/${part}`:part;const ancestor=byKey.get(parent);if(ancestor && ancestor.kind!=="folder")throw new Error("Catalog file blocks descendant");}
+    if(kind!=="folder" && entries.some(entry=>entry.fileId!==fileId && collisionKey(entry.path,this.configDir).startsWith(key+"/")))throw new Error("Catalog file blocks descendant");
     return !!byId;
   }
   /** Check before writing a remote file; this does not mutate the catalog. */
@@ -61,6 +70,12 @@ export class EncryptedCatalog {
     const entries=await this.read();if(this.check(entries,fileId,path))return;
     if(entries.length>=10000)throw new Error("Catalog entry limit reached");await this.write([...entries,{fileId,path}]);
   });}
+  /** Folder identities are reserved for a future negotiated folder protocol. */
+  adoptFolder(fileId:string,path:string):Promise<void>{return this.run(async()=>{
+    if(!this.allowFolders)throw new Error("Folder catalog requires a compatible client");
+    const entries=await this.read();if(this.check(entries,fileId,path,"folder"))return;
+    if(entries.length>=10000)throw new Error("Catalog entry limit reached");await this.write([...entries,{fileId,path,kind:"folder"}]);
+  });}
   /** Only after the caller proves server cancellation and preserves the queued
    * contents. Replays tolerate an already released entry, not changed identity. */
   releaseCancelledCreation(fileId:string,path:string):Promise<void>{return this.run(async()=>{
@@ -69,6 +84,7 @@ export class EncryptedCatalog {
     const target=collisionKey(path,this.configDir);
     if(entries.some(entry=>entry.fileId!==fileId && collisionKey(entry.path,this.configDir)===target))throw new Error("Catalog path collision");
     if(!current)return;
+    if(current.kind==="folder")throw new Error("Catalog entry type differs");
     if(current.path!==path)throw new Error("Catalog path changed");
     await this.write(entries.filter(entry=>entry.fileId!==fileId));
   });}
@@ -79,8 +95,11 @@ export class EncryptedCatalog {
     if(from===to)throw new Error("Move destination is unchanged");
     const entries=await this.read(),current=entries.find(entry=>entry.fileId===fileId);
     if(!current || (current.path!==from && current.path!==to))throw new Error("Catalog path changed");
+    if(current.kind==="folder" && collisionKey(to,this.configDir).startsWith(collisionKey(from,this.configDir)+"/"))throw new Error("Folder cannot move inside itself");
+    if(current.kind==="folder" && current.path===from && entries.some(entry=>entry.fileId!==fileId && collisionKey(entry.path,this.configDir).startsWith(collisionKey(from,this.configDir)+"/")))throw new Error("Folder descendants require batch relocation");
     const target=collisionKey(to,this.configDir);
     if(entries.some(entry=>entry.fileId!==fileId && collisionKey(entry.path,this.configDir)===target))throw new Error("Catalog path collision");
+    validate(entries.map(entry=>entry.fileId===fileId?{...entry,path:to}:entry),this.configDir);
   });}
   /** Move only an authenticated identity whose expected old path still matches. */
   relocate(fileId:string,from:string,to:string):Promise<void>{return this.run(async()=>{
@@ -89,18 +108,20 @@ export class EncryptedCatalog {
     if(from===to)throw new Error("Move destination is unchanged");
     const entries=await this.read(),current=entries.find(entry=>entry.fileId===fileId);
     if(!current)throw new Error("Catalog entry unavailable");
+    if(current.kind==="folder" && collisionKey(to,this.configDir).startsWith(collisionKey(from,this.configDir)+"/"))throw new Error("Folder cannot move inside itself");
+    if(current.kind==="folder" && current.path===from && entries.some(entry=>entry.fileId!==fileId && collisionKey(entry.path,this.configDir).startsWith(collisionKey(from,this.configDir)+"/")))throw new Error("Folder descendants require batch relocation");
     const target=collisionKey(to,this.configDir);
     if(entries.some(entry=>entry.fileId!==fileId && collisionKey(entry.path,this.configDir)===target))throw new Error("Catalog path collision");
     // Replaying the same committed relocation is safe after an interrupted write.
     if(current.path===to)return;
     if(current.path!==from)throw new Error("Catalog path changed");
-    await this.write(entries.map(entry=>entry.fileId===fileId?{fileId,path:to}:entry));
+    await this.write(entries.map(entry=>entry.fileId===fileId?{...entry,path:to}:entry));
   });}
   /** Reserve once before upload. Never treats disappearance as deletion. */
   reserve(path:string):Promise<CatalogEntry>{return this.run(async()=>{
     validatePath(path,this.configDir);const entries=await this.read(),key=collisionKey(path,this.configDir);
     const existing=entries.find(entry=>collisionKey(entry.path,this.configDir)===key);
-    if(existing){if(existing.path!==path)throw new Error("Catalog path collision");return {...existing};}
+    if(existing){if(existing.path!==path || existing.kind==="folder")throw new Error("Catalog path collision");return {...existing};}
     if(entries.length>=10000)throw new Error("Catalog entry limit reached");
     const entry={fileId:crypto.randomUUID(),path};if(entries.some(item=>item.fileId===entry.fileId))throw new Error("Catalog ID collision");
     await this.write([...entries,entry]);return {...entry};
