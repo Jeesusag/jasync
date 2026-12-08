@@ -8,6 +8,7 @@ import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { DownloadJournal } from "../src/download.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { applyPendingFolderReview } from "../src/review-pending-folder.ts";
+import { sealPathOperation } from "../src/path-operation.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001",folder="40000000-0000-4000-8000-000000000001";
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -86,4 +87,19 @@ test("inconsistent outgoing base blocks reviewed folder before metadata changes"
   const download=await DownloadJournal.load(new Storage()),outgoing=await OperationJournal.load(new Storage());await download.stage(rev);await outgoing.advanceBase(folder,"2");s.view.entries=[{path:"a",kind:"folder"}];
   await assert.rejects(applyPendingFolderReview(download,outgoing,s.applier(),proof,()=>true),/journal base differs/);
   assert.equal(download.snapshot().cursor,"0");assert.deepEqual(download.snapshot().inflight,rev);assert.equal(await s.index().get(),null);
+});
+test("an uncataloged pending creation blocks adopting a conflicting remote folder",async()=>{
+  const s=await setup(),rev=await s.revision({version:4,type:"folder",action:"create",path:"a"},"0","1"),proof=(await previewFolderRevision(s.key,vault,rev)).proof;
+  const download=await DownloadJournal.load(new Storage()),outgoing=await OperationJournal.load(new Storage());await download.stage(rev);
+  const local=await sealFolderOperation(s.key,vault,"40000000-0000-4000-8000-000000000002","0",{version:4,type:"folder",action:"create",path:"a"});await outgoing.enqueue(local);s.view.entries=[{path:"a",kind:"folder"}];
+  await assert.rejects(applyPendingFolderReview(download,outgoing,s.applier(),proof,()=>true),/Pending local operations require reconciliation/);
+  assert.deepEqual(await outgoing.pending(),[local]);assert.equal(download.snapshot().cursor,"0");assert.deepEqual(download.snapshot().inflight,rev);assert.equal(await s.index().get(),null);assert.deepEqual(await s.catalog().list(),[]);
+});
+test("a queued move with an uncataloged destination blocks folder review",async()=>{
+  const s=await setup(),rev=await s.revision({version:4,type:"folder",action:"create",path:"a"},"0","2"),proof=(await previewFolderRevision(s.key,vault,rev)).proof;
+  const downloadStorage=new Storage();downloadStorage.data=JSON.stringify({version:1,cursor:"1",inflight:null});const download=await DownloadJournal.load(downloadStorage),outgoing=await OperationJournal.load(new Storage());await download.stage(rev);
+  const file="40000000-0000-4000-8000-000000000002";await outgoing.advanceBase(file,"1");
+  const move=await sealPathOperation(s.key,vault,file,"1",{version:3,type:"move",from:"old.md",path:"a/new.md",format:"markdown",content:"synthetic"});await outgoing.enqueue(move);s.view.entries=[{path:"a",kind:"folder"}];
+  await assert.rejects(applyPendingFolderReview(download,outgoing,s.applier(),proof,()=>true),/Pending local operations require reconciliation/);
+  assert.deepEqual(await outgoing.pending(),[move]);assert.equal(download.snapshot().cursor,"1");assert.equal(await s.index().get(),null);assert.deepEqual(await s.catalog().list(),[]);
 });

@@ -12,6 +12,10 @@ export async function applyPendingFolderReview(download:DownloadJournal,outgoing
     const cancellation=await outgoing.cancellation(),pending=await outgoing.pending();check();
     if(cancellation)throw new Error("Cancellation recovery required");
     if(pending.some(item=>item.fileId===revision.file_id))throw new Error("Local operation conflicts with folder revision");
+    // Another queued creation may not yet be in the catalog; a queued move
+    // may also reserve a destination that the catalog has not adopted. Until
+    // all such paths can be authenticated together, do not adopt this folder.
+    if(pending.length)throw new Error("Pending local operations require reconciliation before folder review");
     const base=await outgoing.confirmedBase(revision.file_id);check();
     if(base!==revision.base_revision && base!==revision.cursor)throw new Error("Folder journal base differs");
     await applier.applyReviewed(revision,approvedProof);check();
