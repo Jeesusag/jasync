@@ -27,6 +27,8 @@ import { prepareSnapshotReview } from "./snapshot-review";
 import { prepareInitialQueuedReview } from "./initial-queue-review";
 import { prepareInitialCollisionReview } from "./initial-collision-review";
 import { resolveInitialCollision } from "./initial-collision-resolve";
+import { attemptObservedPath } from "./observed-path-buffer";
+import type { ObservedPathEvent } from "./observed-path-buffer";
 
 const deviceID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function validLink(value:unknown):value is DeviceLink {
@@ -79,7 +81,8 @@ export default class JasyncPlugin extends Plugin {
   private statusItem:HTMLElement|null=null;
   private lastSyncAt:Date|null=null;
   private statusMessage="Sin sincronizar";
-  private observedMoves:Array<({type:"move"|"folder-move";from:string;to:string}|{type:"delete"|"folder-delete";path:string})&{deferred?:boolean}>=[];
+  private observedMoves:ObservedPathEvent[]=[];
+  private observedBlocked=false;
   private moveTimer:number|null=null;
   private notifications:LiveNotifications|null=null;
 
@@ -99,6 +102,11 @@ export default class JasyncPlugin extends Plugin {
     this.renderStatus();
     this.addCommand({id:"show-sync-status",name:"Mostrar estado de sincronización",callback:()=>{
       void this.showSyncStatus().catch(()=>new Notice("Jasync: no se pudo leer el estado local; no se han descartado cambios.",10000));
+    }});
+    this.addCommand({id:"retry-observed-path-experimental",name:"Reintentar cambio de ruta observado",callback:()=>{
+      if(!this.observedMoves.length){new Notice("Jasync: no hay cambios observados en memoria.");return;}
+      this.observedBlocked=false;this.scheduleObservedMoves(0);
+      new Notice("Jasync: se reintentará el cambio observado; si requiere revisión, la sincronización permanecerá pausada.",10000);
     }});
     this.registerEvent(this.app.vault.on("create",()=>this.scheduleAutoSync()));
     this.registerEvent(this.app.vault.on("modify",()=>this.scheduleAutoSync()));
@@ -353,7 +361,7 @@ export default class JasyncPlugin extends Plugin {
     this.syncRunning=true;this.statusMessage="Sincronizando";this.renderStatus();
     try{
       await syncMarkdown(this.syncOptions());
-      this.autoPaused=false;this.lastSyncAt=new Date();this.statusMessage=this.observedMoves.length?"Cambios de ruta pendientes":"Ciclo de prueba completado";
+      this.autoPaused=this.observedBlocked;this.lastSyncAt=new Date();this.statusMessage=this.observedMoves.length?"Cambios de ruta pendientes":"Ciclo de prueba completado";
     }catch(error){this.statusMessage="Requiere atención";throw error;}
     finally{this.syncRunning=false;this.renderStatus();}
   }
@@ -363,7 +371,7 @@ export default class JasyncPlugin extends Plugin {
     const vault=new ObsidianMarkdownVault(this.app.vault),directory=`${this.app.vault.configDir}/plugins/jasync`;
     const source={list:()=>vault.listBinary(),readBinary:(path:string)=>vault.readBinary(path)};
     const binary=this.attachmentsEnabled?{source,vault:new GuardedBinaryVault(source,vault),reviewOnly:true}:undefined;
-    const deferredPaths=this.observedMoves.filter(move=>move.deferred).map(move=>"from" in move?{from:move.from,to:move.to,folder:move.type==="folder-move"}:{from:move.path,folder:move.type==="folder-delete"});
+    const deferredPaths=this.observedMoves.filter(move=>move.deferred || this.observedBlocked).map(move=>"from" in move?{from:move.from,to:move.to,folder:move.type==="folder-move"}:{from:move.path,folder:move.type==="folder-delete"});
     return {vaultId:link.vaultId,deviceId:link.deviceId,configDir:this.app.vault.configDir,source:vault,vault,binary,deferredPaths,storage:prefix=>new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix),transport:this.recoveryTransport(),deviceKey:(id,purpose)=>this.keySession.deviceKey(id,purpose),isActive:()=>this.alive && this.keySession.isUnlocked,approveNew:true};
   }
 
@@ -431,27 +439,32 @@ export default class JasyncPlugin extends Plugin {
   }
 
   private scheduleObservedMoves(delay=250):void{
-    if(!this.alive || this.moveTimer!==null || !this.observedMoves.length)return;
+    if(!this.alive || this.observedBlocked || this.moveTimer!==null || !this.observedMoves.length)return;
     this.moveTimer=window.setTimeout(()=>{
       this.moveTimer=null;
-      if(!this.alive || !this.observedMoves.length)return;
+      if(!this.alive || this.observedBlocked || !this.observedMoves.length)return;
       if(this.syncRunning || this.probeRunning){this.scheduleObservedMoves();return;}
-      if(!this.layoutReady || !this.deviceLink || !this.keySession.isUnlocked){this.observedMoves=[];return;}
-      const move=this.observedMoves.shift()!;this.syncRunning=true;
+      if(!this.layoutReady || !this.deviceLink || !this.keySession.isUnlocked)return;
+      this.syncRunning=true;
       let deferred=false;
-      const action=move.type==="move"?recordObservedMove(this.syncOptions(),move.from,move.to):move.type==="delete"?recordObservedDelete(this.syncOptions(),move.path):"from" in move?recordObservedFolderChange(this.syncOptions(),{type:"folder-move",from:move.from,to:move.to}):recordObservedFolderChange(this.syncOptions(),{type:"folder-delete",path:move.path});
+      const action=attemptObservedPath(this.observedMoves,move=>move.type==="move"?recordObservedMove(this.syncOptions(),move.from,move.to):move.type==="delete"?recordObservedDelete(this.syncOptions(),move.path):"from" in move?recordObservedFolderChange(this.syncOptions(),{type:"folder-move",from:move.from,to:move.to}):recordObservedFolderChange(this.syncOptions(),{type:"folder-delete",path:move.path}));
       void action.then(result=>{
         if(result==="recorded"){this.statusMessage="Cambio de ruta en cola";this.renderStatus();}
-        if(result==="deferred"){move.deferred=true;this.observedMoves.unshift(move);deferred=true;}
+        if(result==="deferred")deferred=true;
+        if(result==="review"){
+          this.observedBlocked=true;this.autoPaused=true;this.statusMessage="Cambio de ruta requiere revisión";this.renderStatus();
+          new Notice("Jasync: un cambio de ruta requiere revisión y sigue en memoria. Resuelve el problema y reinténtalo antes de sincronizar.",12000);
+        }
       }).catch(()=>{
-        this.autoPaused=true;this.statusMessage="Cambio de ruta requiere revisión";this.renderStatus();
+        this.observedBlocked=true;this.autoPaused=true;this.statusMessage="Cambio de ruta requiere revisión";this.renderStatus();
         new Notice("Jasync: no se pudo registrar un cambio de ruta de forma segura. Conserva los archivos y revisa las rutas.",12000);
       }).finally(()=>{this.syncRunning=false;this.scheduleObservedMoves(deferred?5000:250);this.scheduleAutoSync();});
     },delay);
   }
 
   scheduleAutoSync(delay=1500):void{
-    if(!this.alive || !this.layoutReady || !this.autoSync || this.autoPaused || !this.keySession.isUnlocked){this.stopNotifications();return;}
+    if(this.alive && this.layoutReady && this.keySession.isUnlocked)this.scheduleObservedMoves();
+    if(!this.alive || !this.layoutReady || !this.autoSync || this.autoPaused || this.observedBlocked || !this.keySession.isUnlocked){this.stopNotifications();return;}
     if(document.visibilityState==="visible" && navigator.onLine!==false)this.ensureNotifications();else this.stopNotifications();
     // Keep an existing timer, including the longer retry delay after outages.
     if(this.autoTimer!==null)return;
