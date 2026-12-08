@@ -117,6 +117,39 @@ export class EncryptedCatalog {
     if(current.path!==from)throw new Error("Catalog path changed");
     await this.write(entries.map(entry=>entry.fileId===fileId?{...entry,path:to}:entry));
   });}
+  /** Atomically relocate exactly the captured folder subtree. This prepares a
+   * future protocol and does not mutate filesystem paths or remote revisions. */
+  relocateFolderTree(fileId:string,from:string,to:string,expected:readonly CatalogEntry[]):Promise<void>{
+    const captured=expected.map(entry=>({...entry}));
+    return this.run(async()=>{
+      if(!this.allowFolders)throw new Error("Folder catalog requires a compatible client");
+      if(!uuid.test(fileId))throw new Error("Invalid file ID");
+      validatePath(from,this.configDir);validatePath(to,this.configDir);validate(captured,this.configDir);
+      if(from===to)throw new Error("Move destination is unchanged");
+      const fromKey=collisionKey(from,this.configDir),toKey=collisionKey(to,this.configDir);
+      if(toKey.startsWith(fromKey+"/") || fromKey.startsWith(toKey+"/"))throw new Error("Invalid overlapping folder move");
+      const root=captured.find(entry=>entry.fileId===fileId);
+      if(!root || root.kind!=="folder" || root.path!==from || captured.some(entry=>entry.path!==from && !entry.path.startsWith(from+"/")))throw new Error("Invalid folder snapshot");
+      const moved=captured.map(entry=>({...entry,path:to+entry.path.slice(from.length)}));validate(moved,this.configDir);
+      const entries=await this.read(),current=entries.find(entry=>entry.fileId===fileId);
+      if(!current || current.kind!=="folder")throw new Error("Folder identity unavailable");
+      const subtree=(path:string)=>{const key=collisionKey(path,this.configDir);return entries.filter(entry=>{const candidate=collisionKey(entry.path,this.configDir);return candidate===key || candidate.startsWith(key+"/");});};
+      const equal=(a:CatalogEntry[],b:CatalogEntry[])=>{
+        if(a.length!==b.length)return false;
+        const byId=new Map(a.map(entry=>[entry.fileId,entry]));
+        return b.every(entry=>{const prior=byId.get(entry.fileId);return !!prior && prior.path===entry.path && prior.kind===entry.kind;});
+      };
+      if(current.path===to){
+        if(!equal(subtree(to),moved) || (fromKey!==toKey && subtree(from).length!==0))throw new Error("Folder snapshot changed");
+        return;
+      }
+      if(current.path!==from || !equal(subtree(from),captured))throw new Error("Folder snapshot changed");
+      const ids=new Set(captured.map(entry=>entry.fileId));
+      if(entries.some(entry=>!ids.has(entry.fileId) && (collisionKey(entry.path,this.configDir)===toKey || collisionKey(entry.path,this.configDir).startsWith(toKey+"/"))))throw new Error("Folder destination collision");
+      const targets=new Map(moved.map(entry=>[entry.fileId,entry]));
+      await this.write(entries.map(entry=>targets.get(entry.fileId)??entry));
+    });
+  }
   /** Reserve once before upload. Never treats disappearance as deletion. */
   reserve(path:string):Promise<CatalogEntry>{return this.run(async()=>{
     validatePath(path,this.configDir);const entries=await this.read(),key=collisionKey(path,this.configDir);

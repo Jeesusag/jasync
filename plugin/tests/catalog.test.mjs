@@ -77,3 +77,37 @@ test("files cannot become ancestors of catalog entries",async()=>{
   await assert.rejects(catalog.checkRelocation(a,"file","other"),/blocks descendant/);
   assert.equal((await catalog.list()).length,2);
 });
+test("folder tree relocation preserves identities, rejects conflicts and replays after interruption",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog"),storage=new Storage();
+  const open=()=>new EncryptedCatalog(storage,key,vault,device,".obsidian",true),catalog=open();
+  const folder="40000000-0000-4000-8000-000000000010",nested="40000000-0000-4000-8000-000000000011",file="40000000-0000-4000-8000-000000000012";
+  await catalog.adoptFolder(folder,"old");await catalog.adoptFolder(nested,"old/sub");await catalog.adopt(file,"old/sub/note.md");
+  const snapshot=await catalog.list();
+  await assert.rejects(catalog.relocateFolderTree(folder,"old","old/sub/new",snapshot),/overlapping/);
+  await assert.rejects(catalog.relocateFolderTree(folder,"old","new",snapshot.slice(0,2)),/snapshot changed/);
+  storage.fail=true;await assert.rejects(catalog.relocateFolderTree(folder,"old","new",snapshot),/disk full/);storage.fail=false;
+  let reopened=open();assert.deepEqual(await reopened.list(),snapshot);
+  const replace=storage.replace.bind(storage);storage.replace=async value=>{await replace(value);throw new Error("response lost");};
+  await assert.rejects(reopened.relocateFolderTree(folder,"old","new",snapshot),/response lost/);storage.replace=replace;
+  reopened=open();await reopened.relocateFolderTree(folder,"old","new",snapshot);await reopened.relocateFolderTree(folder,"old","new",snapshot);
+  assert.deepEqual(await open().list(),snapshot.map(entry=>({...entry,path:"new"+entry.path.slice(3)})));
+  await reopened.adopt("40000000-0000-4000-8000-000000000013","old/new-file.md");
+  await assert.rejects(reopened.relocateFolderTree(folder,"old","new",snapshot),/snapshot changed/);
+});
+test("folder tree relocation rejects destination merges and stale snapshots",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog"),storage=new Storage();
+  const catalog=new EncryptedCatalog(storage,key,vault,device,".obsidian",true),folder="40000000-0000-4000-8000-000000000010";
+  await catalog.adoptFolder(folder,"old");const snapshot=await catalog.list();
+  await catalog.adopt("40000000-0000-4000-8000-000000000011","new/untracked.md");
+  await assert.rejects(catalog.relocateFolderTree(folder,"old","new",snapshot),/destination collision/);
+  await catalog.adopt("40000000-0000-4000-8000-000000000012","old/later.md");
+  await assert.rejects(catalog.relocateFolderTree(folder,"old","elsewhere",snapshot),/snapshot changed/);
+  assert.equal((await catalog.list()).find(entry=>entry.fileId===folder).path,"old");
+});
+test("folder tree relocation handles case-only moves without accepting a changed caller snapshot",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog"),storage=new Storage();
+  const catalog=new EncryptedCatalog(storage,key,vault,device,".obsidian",true),folder="40000000-0000-4000-8000-000000000010";
+  await catalog.adoptFolder(folder,"old");await catalog.adopt("40000000-0000-4000-8000-000000000011","old/note.md");
+  const snapshot=await catalog.list(),relocation=catalog.relocateFolderTree(folder,"old","OLD",snapshot);snapshot[1].path="unrelated.md";
+  await relocation;assert.deepEqual((await catalog.list()).map(entry=>entry.path),["OLD","OLD/note.md"]);
+});
