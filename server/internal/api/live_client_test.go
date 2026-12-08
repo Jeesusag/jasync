@@ -17,6 +17,45 @@ import (
 	"jasync/server/migrations"
 )
 
+func TestTypeScriptV2EnvelopeWithPostgres(t *testing.T) {
+	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires isolated PostgreSQL and Node 24")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err = migrations.Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	vault, device := "ea000000-0000-4000-8000-000000000001", "ea000000-0000-4000-8000-000000000002"
+	token := make([]byte, 32)
+	if _, err = rand.Read(token); err != nil {
+		t.Fatal(err)
+	}
+	s := store.Store{DB: pool}
+	if err = s.Bootstrap(ctx, vault, device, token); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetFolderCapability(ctx, vault, device, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `UPDATE vaults SET folder_v4_enabled=true WHERE id=$1`, vault); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer((API{Backend: s}).Handler())
+	defer server.Close()
+	cmd := exec.CommandContext(ctx, "node", "../../../plugin/tests/live-envelope-v2.mjs")
+	cmd.Env = append(os.Environ(), "JASYNC_LIVE_VAULT="+vault, "JASYNC_LIVE_DEVICE="+device, "JASYNC_LIVE_TOKEN="+base64.RawURLEncoding.EncodeToString(token), "JASYNC_LIVE_URL="+server.URL)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("synthetic v2 envelope interoperability failed: %v\n%s", err, output)
+	}
+}
+
 func TestTypeScriptClientWithPostgres(t *testing.T) {
 	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
 	if url == "" {
