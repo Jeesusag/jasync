@@ -1,6 +1,6 @@
 # ADR 006: recuperación de vinculación tras pérdida de respuesta
 
-Estado: **implementación parcial y experimental, no conectada al cliente**. El canje que utiliza actualmente el complemento sigue siendo de un solo uso y una respuesta perdida puede requerir otra invitación. La migración 008 impide reactivar una invitación ya consumida, pero no permite recuperar la credencial generada por el servidor. La migración 009 y una ruta de API diferenciada implementan la asociación inmutable de una identidad y el hash de su credencial; todavía no ofrecen recuperación de extremo a extremo.
+Estado: **implementación parcial y experimental, no integrada en el flujo del complemento**. El canje que utiliza actualmente el complemento sigue siendo de un solo uso y una respuesta perdida puede requerir otra invitación. La migración 008 impide reactivar una invitación ya consumida, pero no permite recuperar la credencial generada por el servidor. La migración 009 y una ruta de API diferenciada implementan la asociación inmutable de una identidad y el hash de su credencial. El complemento dispone de transporte y un registro local experimental que verifica la lectura tras guardar, pero todavía no los utiliza para vincular dispositivos ni ofrece recuperación de extremo a extremo.
 
 ## Problema
 

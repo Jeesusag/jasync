@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CancellationConflictError,CancellationQuotaError,QuotaError,RevisionConflictError,Transport, TransportError, redeemPairing } from "../src/transport.ts";
+import { CancellationConflictError,CancellationQuotaError,QuotaError,RevisionConflictError,Transport, TransportError, redeemPairing, redeemPairingRetryable } from "../src/transport.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { Uploader } from "../src/upload.ts";
 import { createHash } from "node:crypto";
@@ -240,6 +240,23 @@ test("redeems a code without placing it in the URL",async()=>{
   assert.equal(captured.url,"https://example.test/v1/pair/redeem"); assert.equal(JSON.parse(captured.body).code,token);
   assert.ok(!captured.url.includes(token));
   await assert.rejects(redeemPairing("http://example.test",token,async()=>({status:200,text:"{}"})));
+});
+test("retryable pairing repeats exact inputs and rejects ambiguous responses",async()=>{
+  const code="B".repeat(42)+"A",credential="C".repeat(42)+"A",calls=[];
+  const request=async r=>{calls.push(r);return {status:200,text:JSON.stringify({vault_id:vault,device_id:device})};};
+  assert.deepEqual(await redeemPairingRetryable("https://example.test",code,device,credential,request),{vaultId:vault,deviceId:device});
+  await redeemPairingRetryable("https://example.test",code,device,credential,request);
+  assert.equal(calls[0].body,calls[1].body);
+  assert.deepEqual(JSON.parse(calls[0].body),{code,device_id:device,token:credential});
+  assert.ok(!calls[0].url.includes(code) && !calls[0].url.includes(credential));
+  for(const text of ['{}',JSON.stringify({vault_id:vault,device_id:"20000000-0000-4000-8000-000000000002"}),JSON.stringify({vault_id:vault,device_id:device,token:credential}),`{"vault_id":"${vault}","device_id":"${device}","vault_id":"${vault}"}`]){
+    await assert.rejects(redeemPairingRetryable("https://example.test",code,device,credential,async()=>({status:200,text})),/Invalid server response/);
+  }
+  let attempted=false;
+  await assert.rejects(redeemPairingRetryable("https://example.test","B".repeat(43),device,credential,async()=>{attempted=true;}),/Invalid pairing request/);
+  assert.equal(attempted,false);
+  await assert.rejects(redeemPairingRetryable("https://example.test",code,device,credential,async()=>{throw new Error(code+credential);}),error=>!error.message.includes(code) && !error.message.includes(credential) && /unknown/.test(error.message));
+  await assert.rejects(redeemPairingRetryable("https://example.test",code,device,credential,async()=>({status:404,text:""})),error=>error instanceof TransportError && error.status===404);
 });
 test("stores and fetches only an encrypted recovery envelope",async()=>{
   const envelope={version:1,vaultId:vault,kdf:"argon2id-v19-m65536-t3-p1",salt:"A".repeat(22),nonce:"A".repeat(16),ciphertext:"A".repeat(64)};

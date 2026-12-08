@@ -1,0 +1,34 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { RetryPairingJournal, pairingPendingSecretId, retryPairingView } from "../src/retry-pairing-journal.ts";
+
+const code="B".repeat(42)+"A",vault="10000000-0000-4000-8000-000000000001";
+class Secrets{values=new Map();getSecret(id){return this.values.get(id)??null;}setSecret(id,value){this.values.set(id,value);}}
+
+test("retry journal persists identity and credential before request and survives reopen",()=>{
+  const secrets=new Secrets(),journal=new RetryPairingJournal(secrets);
+  const created=journal.prepare("https://example.test/",code);
+  assert.equal(created.serverUrl,"https://example.test");assert.equal(created.vaultId,null);
+  assert.match(created.token,/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/);
+  const reopened=new RetryPairingJournal(secrets),read=reopened.read();assert.deepEqual(read,created);
+  const view=retryPairingView(read);assert.ok(!JSON.stringify(view).includes(code));assert.ok(!JSON.stringify(view).includes(read.token));
+  assert.throws(()=>journal.prepare("https://example.test",code),/requires recovery/);
+  const confirmed=reopened.confirm(read,vault);assert.equal(confirmed.vaultId,vault);
+  assert.deepEqual(new RetryPairingJournal(secrets).read(),confirmed);
+  assert.throws(()=>reopened.confirm(read,vault),/changed/);
+  assert.throws(()=>reopened.confirm(confirmed,"10000000-0000-4000-8000-000000000002"),/destination changed/);
+});
+
+test("retry journal refuses overwrites, unsafe inputs and failed storage writes",()=>{
+  const secrets=new Secrets(),journal=new RetryPairingJournal(secrets);
+  assert.throws(()=>journal.prepare("http://example.test",code),/configuration/);
+  assert.throws(()=>journal.prepare("https://example.test","B".repeat(43)),/pairing code/);
+  secrets.setSecret(pairingPendingSecretId,JSON.stringify({version:1}));
+  assert.throws(()=>journal.prepare("https://example.test",code),/requires recovery/);
+  assert.throws(()=>journal.read(),/Invalid pending/);
+  secrets.setSecret(pairingPendingSecretId,"");
+  secrets.setSecret=()=>{throw new Error(code);};
+  assert.throws(()=>journal.prepare("https://example.test",code),error=>!error.message.includes(code) && /secure pairing/.test(error.message));
+  const mismatch=new Secrets();mismatch.setSecret=()=>{};
+  assert.throws(()=>new RetryPairingJournal(mismatch).prepare("https://example.test",code),/verify pending/);
+});

@@ -89,6 +89,23 @@ export async function redeemPairing(base: string, code: string, request: Request
   return {vaultId:result.vault_id,deviceId:result.device_id,token:result.token};
 }
 
+/** The caller must securely persist the same inputs before the first request. */
+export async function redeemPairingRetryable(base:string,code:string,deviceId:string,token:string,request:Requester,allowLoopbackHttp=false):Promise<{vaultId:string;deviceId:string}> {
+  const root=serverRoot(base,allowLoopbackHttp);
+  const canonical=/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+  if(!canonical.test(code) || !canonical.test(token) || !uuid.test(deviceId))throw new Error("Invalid pairing request");
+  let response:Awaited<ReturnType<Requester>>;
+  try{response=await request({url:`${root}/v1/pair/redeem-retryable`,method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({code,device_id:deviceId,token}),throw:false});}
+  catch{throw new Error("Pairing request failed; its result is unknown");}
+  if(response.status<200 || response.status>=300)throw new TransportError(response.status);
+  if(response.status!==200 || response.text.length>4096)throw new Error("Invalid server response");
+  let value:unknown;try{value=parseFlatJson(response.text);}catch{throw new Error("Invalid server response");}
+  if(!value || typeof value!=="object" || Array.isArray(value) || Object.keys(value).sort().join(",")!=="device_id,vault_id")throw new Error("Invalid server response");
+  const result=value as Record<string,unknown>;
+  if(typeof result.vault_id!=="string" || !uuid.test(result.vault_id) || result.device_id!==deviceId)throw new Error("Invalid server response");
+  return {vaultId:result.vault_id,deviceId};
+}
+
 export class TransportError extends Error {
   readonly status: number;
   constructor(status: number) { super(`Jasync server returned HTTP ${status}`); this.status = status; }
