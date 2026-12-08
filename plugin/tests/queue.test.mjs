@@ -58,7 +58,7 @@ test("cancellation fence survives restart and never discards the encrypted opera
   await q.beginCancellation(op.operationId);await q.beginCancellation(op.operationId);
   const reopened=await OperationJournal.load(storage);
   assert.deepEqual(await reopened.pending(),[op]);
-  assert.deepEqual(await reopened.cancellation(),op);
+  assert.deepEqual(await reopened.cancellation(),{operation:op,confirmed:false});
   await assert.rejects(reopened.pendingForUpload(),/Cancellation recovery/);
   await assert.rejects(reopened.confirm(op.operationId,"1"),/Cancellation recovery/);
   await assert.rejects(reopened.discardPreservedConflict(op.operationId,op.fileId,"0"),/Cancellation recovery/);

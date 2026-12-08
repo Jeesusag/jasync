@@ -125,6 +125,20 @@ test("first-use offline creation is not uploaded over a colliding server path",a
   assert.deepEqual(await (await OperationJournal.load(b.options.storage(`out-${suffix}`))).pending(),pending);
 });
 
+test("sync recovers a cancellation before touching snapshot, files or queued operations",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients;
+  a.vault.files.set("same.md","remote");await syncMarkdown(a.options);
+  b.transport.offline=true;b.vault.files.set("same.md","offline");await assert.rejects(syncMarkdown(b.options),TransportError);
+  const suffix=devices[1].replaceAll("-","");const out=b.options.storage(`out-${suffix}`),journal=await OperationJournal.load(out),pending=await journal.pending();
+  await journal.beginCancellation(pending[0].operationId);b.transport.offline=false;
+  let calls=0;b.transport.cancelOperation=async id=>{calls++;assert.equal(id,pending[0].operationId);};
+  await assert.rejects(syncMarkdown(b.options),/local reconciliation requires review/);
+  assert.equal(calls,1);assert.equal(revisions.length,1);assert.equal(b.vault.files.get("same.md"),"offline");
+  assert.deepEqual(await (await OperationJournal.load(out)).pending(),pending);
+  assert.equal((await (await OperationJournal.load(out)).cancellation()).confirmed,true);
+  await assert.rejects(syncMarkdown(b.options),/local reconciliation requires review/);assert.equal(calls,1);
+});
+
 test("outage during snapshot keeps the original retryable error and resumes without overwriting local edits",async()=>{
   const {clients}=await setup(),[a,b]=clients;
   a.vault.files.set("a.md","remote a");a.vault.files.set("b.md","remote b");await syncMarkdown(a.options);

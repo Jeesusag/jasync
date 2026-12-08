@@ -20,6 +20,7 @@ import { encodeBase64 } from "./base64.ts";
 import { bootstrapSnapshot,checkSnapshotCheckpoint,snapshotPending } from "./snapshot-bootstrap.ts";
 import { SnapshotApplier } from "./snapshot-applier.ts";
 import { checkInitialQueuedPaths } from "./preflight-initial.ts";
+import { recoverCancellation } from "./cancellation-recovery.ts";
 import type { AtomicStorage } from "./queue";
 import type { MarkdownVault } from "./apply-markdown";
 import type { LocalSource } from "./local-upload";
@@ -51,6 +52,10 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
   const [contentKey,indexKey,intentKey,catalogKey]=await Promise.all((["content","index","intent","catalog"] as const).map(p=>options.deviceKey(deviceId,p)));
   check();
   const journal=await OperationJournal.load(storage(`out-${suffix}`));
+  // A previous recovery intent must finish its server handshake before any
+  // upload or download can mutate state. The encrypted operation remains in
+  // the journal until a future reconciliation step has preserved its contents.
+  if(await recoverCancellation(journal,transport,check))throw new Error("Cancellation confirmed; local reconciliation requires review");
   const downloadStorage=storage(`in-${suffix}`),downloadWasAbsent=await downloadStorage.read()===null;
   const downloads=await DownloadJournal.load(downloadStorage),snapshotStorage=storage(`snap-${suffix}`);
   const catalog=new EncryptedCatalog(storage(`cat-${suffix}`),catalogKey,vaultId,deviceId,configDir);

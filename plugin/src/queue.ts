@@ -21,7 +21,8 @@ export type PendingOperation = {
   ciphertext: string;
 };
 
-type State = { version: 2; pending: PendingOperation[]; confirmed: Record<string, string>; cancelling: string | null };
+type Cancellation = { operationId:string; confirmed:boolean };
+type State = { version: 2; pending: PendingOperation[]; confirmed: Record<string, string>; cancelling: Cancellation | null };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const decimal = /^(0|[1-9][0-9]{0,18})$/;
 const maxCursor = 9223372036854775807n;
@@ -59,8 +60,16 @@ function parse(contents: string | null): State {
     if (ids.has(op.operationId) || files.has(op.fileId) || (confirmed[op.fileId] ?? "0") !== op.baseRevision) throw new Error("Inconsistent journal");
     ids.add(op.operationId); files.add(op.fileId);
   }
-  if(current && state.cancelling!==null && (typeof state.cancelling!=="string" || !ids.has(state.cancelling) || !(state.pending as PendingOperation[]).some(op=>op.operationId===state.cancelling && op.baseRevision==="0" && op.kind==="put")))throw new Error("Invalid cancellation intent");
-  return {version:2,pending:state.pending as PendingOperation[],confirmed:confirmed as Record<string,string>,cancelling:legacy?null:state.cancelling as string|null};
+  // The first version-2 journals used a string for an unconfirmed intent.
+  let cancelling:Cancellation|null=null;
+  if(current && state.cancelling!==null){
+    const raw=state.cancelling;
+    if(typeof raw==="string")cancelling={operationId:raw,confirmed:false};
+    else if(raw && typeof raw==="object" && !Array.isArray(raw) && Object.keys(raw).sort().join(",")==="confirmed,operationId" && typeof (raw as Cancellation).operationId==="string" && typeof (raw as Cancellation).confirmed==="boolean")cancelling={...(raw as Cancellation)};
+    else throw new Error("Invalid cancellation intent");
+    if(!ids.has(cancelling.operationId) || !(state.pending as PendingOperation[]).some(op=>op.operationId===cancelling!.operationId && op.baseRevision==="0" && op.kind==="put"))throw new Error("Invalid cancellation intent");
+  }
+  return {version:2,pending:state.pending as PendingOperation[],confirmed:confirmed as Record<string,string>,cancelling};
 }
 
 export class OperationJournal {
@@ -96,16 +105,28 @@ export class OperationJournal {
     return this.run(async()=>{
       const op=this.state.pending.find(item=>item.operationId===operationId);
       if(!op || op.baseRevision!=="0" || op.kind!=="put")throw new Error("Initial creation unavailable");
-      if(this.state.cancelling===operationId)return;
+      if(this.state.cancelling?.operationId===operationId)return;
       if(this.state.cancelling!==null)throw new Error("Another cancellation is pending");
-      await this.persist({...this.state,cancelling:operationId});
+      await this.persist({...this.state,cancelling:{operationId,confirmed:false}});
     });
   }
 
-  cancellation():Promise<PendingOperation|null>{
+  cancellation():Promise<{operation:PendingOperation;confirmed:boolean}|null>{
     return this.run(async()=>{
-      const op=this.state.pending.find(item=>item.operationId===this.state.cancelling);
-      return op?{...op}:null;
+      const intent=this.state.cancelling;
+      if(!intent)return null;
+      const op=this.state.pending.find(item=>item.operationId===intent.operationId);
+      if(!op)throw new Error("Invalid cancellation intent");
+      return {operation:{...op},confirmed:intent.confirmed};
+    });
+  }
+
+  /** Only call after receiving the server's exact 204 cancellation response. */
+  confirmCancellation(operationId:string):Promise<void>{
+    return this.run(async()=>{
+      const intent=this.state.cancelling;
+      if(!intent || intent.operationId!==operationId)throw new Error("Cancellation intent changed");
+      if(!intent.confirmed)await this.persist({...this.state,cancelling:{operationId,confirmed:true}});
     });
   }
 
@@ -147,7 +168,7 @@ export class OperationJournal {
       if (!validCursor(revision) || revision === "0") throw new Error("Invalid confirmation");
       const op = this.state.pending.find(item => item.operationId === operationId);
       if (!op) throw new Error("Unknown pending operation");
-      if(this.state.cancelling===operationId)throw new Error("Cancellation recovery required before confirmation");
+      if(this.state.cancelling?.operationId===operationId)throw new Error("Cancellation recovery required before confirmation");
       if (BigInt(revision) <= BigInt(op.baseRevision)) throw new Error("Invalid confirmation");
       await this.persist({...this.state, pending: this.state.pending.filter(item => item.operationId !== operationId), confirmed: {...this.state.confirmed, [op.fileId]: revision}});
     });
@@ -158,7 +179,7 @@ export class OperationJournal {
     return this.run(async()=>{
       const op=this.state.pending.find(item=>item.operationId===operationId);
       if(!op || op.fileId!==fileId || op.baseRevision!==baseRevision)throw new Error("Pending operation changed");
-      if(this.state.cancelling===operationId)throw new Error("Cancellation recovery required before discarding");
+      if(this.state.cancelling?.operationId===operationId)throw new Error("Cancellation recovery required before discarding");
       await this.persist({...this.state,pending:this.state.pending.filter(item=>item.operationId!==operationId)});
     });
   }

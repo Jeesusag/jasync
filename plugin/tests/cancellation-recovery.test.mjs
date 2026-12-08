@@ -1,0 +1,36 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { OperationJournal } from "../src/queue.ts";
+import { recoverCancellation } from "../src/cancellation-recovery.ts";
+
+const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
+class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
+const check=()=>{};
+
+test("lost server response is retried; confirmed cancellation retains the original operation",async()=>{
+  const storage=new Storage(),q=await OperationJournal.load(storage);await q.enqueue(op);await q.beginCancellation(op.operationId);
+  let requests=0;const cancelled=new Set();const server={cancelOperation:async id=>{requests++;cancelled.add(id);if(requests===1)throw new Error("response lost");}};
+  await assert.rejects(recoverCancellation(q,server,check),/response lost/);
+  let reopened=await OperationJournal.load(storage);assert.equal((await reopened.cancellation()).confirmed,false);
+  assert.deepEqual(await recoverCancellation(reopened,server,check),op);assert.equal(requests,2);assert.equal(cancelled.size,1);
+  reopened=await OperationJournal.load(storage);assert.deepEqual(await reopened.cancellation(),{operation:op,confirmed:true});
+  assert.deepEqual(await recoverCancellation(reopened,server,check),op);assert.equal(requests,2);
+  assert.deepEqual(await reopened.pending(),[op]);await assert.rejects(reopened.pendingForUpload(),/Cancellation recovery/);
+});
+
+test("local acknowledgement failure retries cancellation; conflict never clears the operation",async()=>{
+  const storage=new Storage(),q=await OperationJournal.load(storage);await q.enqueue(op);await q.beginCancellation(op.operationId);
+  await assert.rejects(recoverCancellation(q,{cancelOperation:async()=>{storage.fail=true;}},check),/disk full/);
+  storage.fail=false;let reopened=await OperationJournal.load(storage);assert.equal((await reopened.cancellation()).confirmed,false);
+  await assert.rejects(recoverCancellation(reopened,{cancelOperation:async()=>{throw new Error("409 committed");}},check),/409 committed/);
+  reopened=await OperationJournal.load(storage);assert.deepEqual(await reopened.pending(),[op]);assert.equal((await reopened.cancellation()).confirmed,false);
+  assert.deepEqual(await recoverCancellation(reopened,{cancelOperation:async()=>{}},check),op);
+});
+
+test("legacy cancellation intents remain unconfirmed and closed sessions cannot persist an acknowledgement",async()=>{
+  const storage=new Storage(),q=await OperationJournal.load(storage);await q.enqueue(op);await q.beginCancellation(op.operationId);
+  const state=JSON.parse(storage.data);state.cancelling=op.operationId;storage.data=JSON.stringify(state);
+  const reopened=await OperationJournal.load(storage);assert.equal((await reopened.cancellation()).confirmed,false);
+  let active=true;await assert.rejects(recoverCancellation(reopened,{cancelOperation:async()=>{active=false;}},()=>{if(!active)throw new Error("closed");}),/closed/);
+  assert.equal((await (await OperationJournal.load(storage)).cancellation()).confirmed,false);
+});
