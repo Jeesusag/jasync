@@ -10,6 +10,8 @@ import { OperationJournal } from "../src/queue.ts";
 import { restoreLocalMarkdown } from "../src/restore-local.ts";
 import { ObservedPathJournal } from "../src/observed-path-journal.ts";
 import { ObservedPathWorker } from "../src/observed-path-worker.ts";
+import { sealFolderOperation } from "../src/folder-operation.ts";
+import { DownloadJournal } from "../src/download.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000002"];
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(v){if(this.fail)throw new Error("disk full");this.data=v;}}
@@ -19,6 +21,17 @@ class Vault{
   async createText(p,t){if(this.files.has(p))throw new Error("exists");this.files.set(p,t);}
   async processText(p,fn){if(!this.files.has(p))throw new Error("missing");this.files.set(p,fn(this.files.get(p)));}
 }
+test("current engine retains an unsupported folder revision without advancing its cursor",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),writer=devices[0],reader=devices[1],key=await deriveDeviceKey(root,vaultId,writer,"content");
+  const op=await sealFolderOperation(key,vaultId,crypto.randomUUID(),"0",{version:4,type:"folder",action:"create",path:"empty"});
+  const revision={cursor:"1",file_id:op.fileId,operation_id:op.operationId,device_id:writer,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
+  const stores=new Map(),vault=new Vault(),options={vaultId,deviceId:reader,source:vault,vault,storage:prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);},transport:{requireSyncCapabilities:async()=>{},changes:async after=>after==="0"?[revision]:[],submit:async()=>{throw new Error("unexpected upload");}},deviceKey:(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose),isActive:()=>true,approveNew:true};
+  for(let i=0;i<2;i++){
+    await assert.rejects(syncMarkdown(options),/Unsupported encrypted revision/);
+    const state=(await DownloadJournal.load(options.storage(`in-${reader.replaceAll("-","")}`))).snapshot();
+    assert.equal(state.cursor,"0");assert.deepEqual(state.inflight,revision);assert.equal(vault.files.size,0);
+  }
+});
 test("large folder moves and deletes recover lost acknowledgements across clients",async()=>{
   const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),revisions=[];
   let loseAck=false,moveSubmissions=0,lostOperation=null;
