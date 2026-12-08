@@ -429,7 +429,7 @@ export default class JasyncPlugin extends Plugin {
     this.syncRunning=true;try{return await restoreLocalMarkdown(this.syncOptions(),path,revision);}finally{this.syncRunning=false;}
   }
 
-  get isSyncRunning():boolean{return this.syncRunning || this.observedSaving>0 || this.lockedSaving>0 || this.observedLoad!==null || this.observedFault;}
+  get isSyncRunning():boolean{return this.syncRunning || this.lockedReviewInProgress || this.observedSaving>0 || this.lockedSaving>0 || this.observedLoad!==null || this.observedFault;}
 
   lockKeySession():void{
     if(this.isSyncRunning)throw new Error("Hay cambios de ruta o almacenamiento pendientes de revisión");
@@ -521,7 +521,7 @@ export default class JasyncPlugin extends Plugin {
   }
 
   private async acknowledgeLockedPathReview(guard:LockedPathGuard,markerGeneration:number,observedGeneration:number):Promise<void>{
-    if(this.lockedReviewInProgress)throw new Error("Ya hay una revisión en curso");
+    if(this.isSyncRunning || this.probeRunning)throw new Error("Ya hay una operación en curso");
     this.lockedReviewInProgress=true;
     try{
       await this.lockedWrites;await this.observedWrites;

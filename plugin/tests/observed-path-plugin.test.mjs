@@ -159,3 +159,29 @@ test("a new event during acknowledgement re-dirties the marker",async()=>{
     assert.equal((await s.plugin.observedWorker.snapshot()).events.length,1);
   }finally{s.restore();}
 });
+
+test("locked path acknowledgement excludes sync, key locking and another acknowledgement",async()=>{
+  const s=await setup();try{
+    s.plugin.lockKeySession();s.handlers.get("delete")(new globalThis.__jasyncTestFile("old.md"));await s.plugin.lockedWrites;
+    s.session.isUnlocked=true;await s.plugin.loadObservedPaths();const guard=s.plugin.getLockedPathGuard(),state=await guard.snapshot();
+    const release=s.holdWrites(),ack=s.plugin.acknowledgeLockedPathReview(guard,state.generation,s.plugin.observedGeneration);
+    await release.entered;
+    assert.equal(s.plugin.isSyncRunning,true);
+    await assert.rejects(s.plugin.syncTestVault(),/Ya hay una prueba en curso/);
+    assert.throws(()=>s.plugin.lockKeySession(),/pendientes/);
+    await assert.rejects(s.plugin.acknowledgeLockedPathReview(guard,state.generation,s.plugin.observedGeneration),/operación en curso/);
+    release();await ack;assert.equal(s.plugin.isSyncRunning,false);assert.equal((await guard.snapshot()).dirty,false);
+  }finally{s.restore();}
+});
+
+test("locked path acknowledgement cannot start during sync or a probe",async()=>{
+  const s=await setup();try{
+    s.plugin.lockKeySession();s.handlers.get("delete")(new globalThis.__jasyncTestFile("old.md"));await s.plugin.lockedWrites;
+    s.session.isUnlocked=true;await s.plugin.loadObservedPaths();const guard=s.plugin.getLockedPathGuard(),state=await guard.snapshot();
+    for(const field of ["syncRunning","probeRunning"]){
+      s.plugin[field]=true;
+      await assert.rejects(s.plugin.acknowledgeLockedPathReview(guard,state.generation,s.plugin.observedGeneration),/operación en curso/);
+      s.plugin[field]=false;assert.equal((await guard.snapshot()).dirty,true);
+    }
+  }finally{s.restore();}
+});
