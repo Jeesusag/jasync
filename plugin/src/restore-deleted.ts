@@ -2,13 +2,12 @@ import { EncryptedCatalog } from "./catalog.ts";
 import { EncryptedIndex } from "./encrypted-index.ts";
 import { DownloadJournal } from "./download.ts";
 import { OperationJournal } from "./queue.ts";
-import { decryptMarkdownRevision } from "./apply-revision.ts";
-import { decryptAttachment } from "./attachment-payload.ts";
-import { openPathOperation,sealPathOperation } from "./path-operation.ts";
+import { sealPathOperation } from "./path-operation.ts";
 import { collisionKey,validatePath } from "./paths.ts";
 import type { SyncEngineOptions } from "./sync-engine";
 import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
 import { maxAttachmentBytes } from "./attachment-payload.ts";
+import { historicalMaterial } from "./historical-material.ts";
 
 function unb64(value:string):Uint8Array<ArrayBuffer>{return decodeBase64(value,maxAttachmentBytes,true);}
 
@@ -24,29 +23,20 @@ async function historical(options:SyncEngineOptions,path:string,cursor:string){
   const index=new EncryptedIndex(options.storage(`idx-${suffix}-${entry.fileId.replace(/-/g,"")}`),indexKey,options.vaultId,entry.fileId,options.configDir),base=await index.get();
   if(!base || !base.deleted || base.path!==path)throw new Error("Deleted file base unavailable");
   const latest=await options.transport.history(entry.fileId);if(latest.length!==1 || latest[0].cursor!==base.revision)throw new Error("Download current changes before restoring");
-  const old=await options.transport.revision(cursor);
-  if(old.file_id!==entry.fileId || old.kind!=="put" || BigInt(old.cursor)>=BigInt(base.revision))throw new Error("Invalid historical revision");
-  const key=await options.deviceKey(old.device_id,"content");let value:{path:string;format:"markdown"|"attachment";content:string};
-  try{const note=await decryptMarkdownRevision(key,options.vaultId,old);value={...note,format:"markdown"};}
-  catch(markdownError){
-    try{const attachment=await decryptAttachment(key,options.vaultId,old,options.configDir);value={path:attachment.path,format:"attachment",content:b64(attachment.bytes)};}
-    catch{
-      try{const op=await openPathOperation(key,options.vaultId,old,options.configDir);if(op.type==="delete")throw new Error("Cannot restore a deletion");value={path:op.path,format:op.format,content:op.content};}
-      catch{throw markdownError;}
-    }
-  }
+  if(!/^[1-9][0-9]{0,18}$/.test(cursor) || BigInt(cursor)>=BigInt(base.revision))throw new Error("Invalid historical revision");
+  const value=await historicalMaterial(options,entry.fileId,cursor);
   // The file identity, not its former path, identifies a historical version.
   // Restoring it keeps the current tombstone's path and never replays a move.
   if(path.toLowerCase().endsWith(".md")!==(value.format==="markdown"))throw new Error("Historical file type differs");
   if(value.format==="attachment" && !options.binary)throw new Error("Attachment synchronization is disabled");
-  check();return {entry,base,journal,old,value};
+  check();return {entry,base,journal,value};
 }
 
 /** Create an authenticated historical copy without replacing any local file. */
 export async function prepareDeletedRestore(options:SyncEngineOptions,path:string,cursor:string):Promise<string>{
-  const result=await historical(options,path,cursor),{old,value}=result;
+  const result=await historical(options,path,cursor),{value}=result;
   const extension=value.format==="markdown"?"md":path.match(/\.([a-zA-Z0-9]{1,12})$/)?.[1]??"bin";
-  const copy=`jasync-restore-${old.operation_id}.${extension}`,key=collisionKey(copy,options.configDir);let exists=false;
+  const copy=`jasync-restore-${value.operationId}.${extension}`,key=collisionKey(copy,options.configDir);let exists=false;
   for(const candidate of options.vault.allPaths()){
     let candidateKey:string;try{candidateKey=collisionKey(candidate.normalize("NFC"),options.configDir);}catch{continue;}
     if(candidateKey===key){if(candidate!==copy)throw new Error("Restore copy destination exists");exists=true;}

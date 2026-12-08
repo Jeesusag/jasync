@@ -145,9 +145,9 @@ test("two synthetic clients exchange attachment bytes and stop on concurrent edi
   await assert.rejects(syncMarkdown(clients[1].options),/requires review/);assert.equal((await preparePathReview(clients[1].options)).type,"delete");
   clients[1].vault.files.set("before-delete.pdf",clients[1].vault.files.get("moved.pdf"));clients[1].vault.files.delete("moved.pdf");
   await syncMarkdown(clients[1].options);await syncMarkdown(clients[0].options);
-  const restored=await prepareDeletedRestore(clients[0].options,"moved.pdf","1");
+  const restored=await prepareDeletedRestore(clients[0].options,"moved.pdf",moveCursor);
   clients[0].vault.files.set("moved.pdf",clients[0].vault.files.get(restored));
-  await enqueueDeletedRestore(clients[0].options,"moved.pdf","1");await syncMarkdown(clients[0].options);
+  await enqueueDeletedRestore(clients[0].options,"moved.pdf",moveCursor);await syncMarkdown(clients[0].options);
   await assert.rejects(syncMarkdown(clients[1].options),/destination requires review/);
   const restoreReview=await preparePathReview(clients[1].options);assert.equal(restoreReview.type,"restore");
   clients[1].vault.files.set("moved.pdf",clients[1].vault.files.get(restoreReview.copy));await syncMarkdown(clients[1].options);
