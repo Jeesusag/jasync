@@ -24,6 +24,17 @@ test("incremental checksums match legacy Web Crypto JSON encoding",async()=>{
     assert.equal(await new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync").read(),payload);
   }
 });
+test("hashing a large journal yields to other tasks before writing",async()=>{
+  const adapter=new Adapter(),storage=new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
+  let timerRan=false,firstWriteSawTimer=false;
+  setTimeout(()=>{timerRan=true;},0);
+  const write=adapter.write.bind(adapter);
+  adapter.write=async(path,value)=>{if(!adapter.files.size)firstWriteSawTimer=timerRan;await write(path,value);};
+  const payload="A".repeat(3*1024*1024);
+  await storage.replace(payload);
+  assert.equal(firstWriteSawTimer,true);
+  assert.equal(await new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync").read(),payload);
+});
 test("journal survives adapter reconstruction and stores no plaintext paths", async () => {
   const adapter = new Adapter(); const storage = () => new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
   const queue = await OperationJournal.load(storage()); await queue.enqueue(op);

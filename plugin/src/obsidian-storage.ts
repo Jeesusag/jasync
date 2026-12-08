@@ -9,11 +9,15 @@ async function checksum(sequence: number, payload: string): Promise<string> {
   // second UTF-8 buffer for the entire potentially large encrypted journal.
   const hash=sha256.create(),encoder=new TextEncoder(),chunkSize=65536;
   hash.update(encoder.encode(`["jasync-journal",1,${sequence},"`));
+  let nextYield=1048576;
   for(let start=0;start<payload.length;){
     let end=Math.min(start+chunkSize,payload.length);
     // JSON.stringify must see surrogate pairs together, including at chunk edges.
     if(end<payload.length && /[\uD800-\uDBFF]/.test(payload[end-1]) && /[\uDC00-\uDFFF]/.test(payload[end]))end--;
     hash.update(encoder.encode(JSON.stringify(payload.slice(start,end)).slice(1,-1)));start=end;
+    // Large journals are hashed on the UI thread; let input and lifecycle
+    // callbacks run rather than monopolizing it for an entire record.
+    if(start<payload.length && start>=nextYield){nextYield=start+1048576;await new Promise<void>(resolve=>setTimeout(resolve,0));}
   }
   hash.update(encoder.encode('"]'));
   const digest=hash.digest();
