@@ -4,8 +4,9 @@ import { decryptAttachment } from "./attachment-payload.ts";
 import { collisionKey } from "./paths.ts";
 import { openPathOperation } from "./path-operation.ts";
 import { EncryptedIndex } from "./encrypted-index.ts";
-import { decodeBase64 } from "./base64.ts";
-import { maxAttachmentBytes } from "./attachment-payload.ts";
+import { decodeBase64,encodeBase64 } from "./base64.ts";
+import { encodeAttachment,maxAttachmentBytes } from "./attachment-payload.ts";
+import { seal } from "./crypto.ts";
 import type { PendingOperation } from "./queue";
 import type { IndexEntry } from "./encrypted-index";
 import type { SyncEngineOptions } from "./sync-engine";
@@ -59,6 +60,19 @@ export async function preserveOperation(options:SyncEngineOptions,operation:Pend
   check();await journal.enqueue(operation);check();
   const reopened=await OperationJournal.load(options.storage(name)),items=await reopened.pending();check();
   if(items.length!==1 || Object.keys(operation).some(key=>items[0][key as keyof PendingOperation]!==operation[key as keyof PendingOperation]))throw new Error("Preserved operation verification failed");
+}
+
+/** Archive a local conflict independently of its editable vault copy. This
+ * ciphertext is for recovery only and is never placed on the upload queue. */
+export async function preserveLocalSnapshot(options:SyncEngineOptions,fileId:string,baseRevision:string,operationId:string,path:string,value:string|Uint8Array<ArrayBuffer>):Promise<void>{
+  const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};check();
+  const plain=typeof value==="string"?new TextEncoder().encode(JSON.stringify({version:1,path,content:value})):encodeAttachment(path,value,options.configDir);
+  try{
+    if(plain.byteLength>25*1024*1024)throw new Error("Encoded file exceeds size limit");
+    const key=await options.deviceKey(options.deviceId,"content");check();
+    const envelope=await seal(key,{vaultId:options.vaultId,fileId,operationId,baseRevision,kind:"put"},plain);check();
+    await preserveOperation(options,{operationId,fileId,baseRevision,kind:"put",protocolVersion:1,nonce:encodeBase64(envelope.nonce),ciphertext:encodeBase64(envelope.ciphertext)});check();
+  }finally{plain.fill(0);}
 }
 
 /** Export a retained operation only after authenticating its ciphertext. */

@@ -5,6 +5,7 @@ import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { DownloadJournal } from "../src/download.ts";
 import { EncryptedApplyIntent } from "../src/apply-intent.ts";
 import { preserveLocalConflict } from "../src/resolve-conflict.ts";
+import { preparePreservedOperation } from "../src/preserved-operation.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",deviceId="20000000-0000-4000-8000-000000000001",fileId="40000000-0000-4000-8000-000000000001",operationId="30000000-0000-4000-8000-000000000001";
 const b64=bytes=>btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(""));
@@ -24,6 +25,16 @@ test("a newer human edit during conflict resolution is never overwritten",async(
   const files=new Map([["test.md","local edit"]]);
   const source={list:async()=>[...files.keys()],readText:async path=>files.get(path)};
   const vault={allPaths:()=>[...files.keys()],createText:async(path,text)=>{files.set(path,text);},processText:async(path,fn)=>{files.set(path,"newer human edit");files.set(path,fn(files.get(path)));}};
-  await assert.rejects(preserveLocalConflict({vaultId,deviceId,configDir:".obsidian",source,vault,storage,deviceKey,isActive:()=>true}),/changed during/);
+  const options={vaultId,deviceId,configDir:".obsidian",source,vault,storage,deviceKey,isActive:()=>true};
+  await assert.rejects(preserveLocalConflict(options),/changed during/);
   assert.equal(files.get("test.md"),"newer human edit");assert.ok([...files.values()].includes("local edit"));
+  files.set("test.md","archive failure edit");let processed=false;
+  vault.processText=async()=>{processed=true;};
+  const failing={...options,storage:name=>name.startsWith("keep-")?{read:async()=>null,replace:async()=>{throw new Error("archive full");}}:storage(name)};
+  await assert.rejects(preserveLocalConflict(failing),/archive full/);assert.equal(files.get("test.md"),"archive failure edit");assert.equal(processed,false);
+  files.set("test.md","second local edit");
+  vault.processText=async(path,fn)=>{const copy=[...files.keys()].find(name=>name.startsWith("jasync-conflict-") && files.get(name)==="second local edit");files.set(copy,"copy changed concurrently");files.set(path,fn(files.get(path)));};
+  const copy=await preserveLocalConflict(options);assert.equal(files.get("test.md"),"remote");assert.equal(files.get(copy),"copy changed concurrently");
+  const id=copy.slice("jasync-conflict-".length,-".md".length),recovered=await preparePreservedOperation(options,id);
+  assert.equal(files.get(recovered),"second local edit");
 });

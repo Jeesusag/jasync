@@ -46,7 +46,12 @@ test("two synthetic clients exchange attachment bytes and stop on concurrent edi
   clients[1].vault.files.set("a.pdf",Uint8Array.of(2));
   await assert.rejects(syncMarkdown(clients[1].options),/changed locally/);
   assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(2));
+  clients[1].vault.beforeProcess=()=>{clients[1].vault.beforeProcess=null;const copy=[...clients[1].vault.files.keys()].find(name=>name.startsWith("jasync-conflict-"));clients[1].vault.files.set(copy,Uint8Array.of(99));};
   const copy=await preserveAttachmentConflict(clients[1].options);
+  assert.deepEqual(clients[1].vault.files.get(copy),Uint8Array.of(99));
+  const conflictId=copy.slice("jasync-conflict-".length,-".bin".length),recoveredConflict=await preparePreservedOperation(clients[1].options,conflictId);
+  assert.deepEqual(clients[1].vault.files.get(recoveredConflict),Uint8Array.of(2));
+  clients[1].vault.files.delete(recoveredConflict);clients[1].vault.files.set(copy,Uint8Array.of(2));
   assert.deepEqual(clients[1].vault.files.get(copy),Uint8Array.of(2));
   assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(1));
   await syncMarkdown(clients[1].options);

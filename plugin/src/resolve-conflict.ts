@@ -7,7 +7,7 @@ import { IndexedMarkdownApplier } from "./indexed-applier.ts";
 import { LocalConflict } from "./apply-markdown.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { collisionKey } from "./paths.ts";
-import { preserveOperation } from "./preserved-operation.ts";
+import { preserveLocalSnapshot,preserveOperation } from "./preserved-operation.ts";
 import type { SyncEngineOptions } from "./sync-engine";
 import type { PendingOperation } from "./queue";
 import type { RemoteRevision } from "./transport";
@@ -58,9 +58,11 @@ export async function preserveLocalConflict(options:SyncEngineOptions):Promise<s
   if(!intent || intent.expected===null || intent.revision!==revision.cursor || intent.baseRevision!==revision.base_revision || intent.path!==payload.path || intent.desired!==payload.content)throw new Error("No supported authenticated conflict");
   check();const local=await options.source.readText(intent.path);check();
   if(local===intent.expected || local===intent.desired)throw new Error("No local conflict to preserve");
-  const copy=`jasync-conflict-${crypto.randomUUID()}.md`,keyPath=collisionKey(copy,options.configDir);
+  const operationId=crypto.randomUUID(),copy=`jasync-conflict-${operationId}.md`,keyPath=collisionKey(copy,options.configDir);
   if(options.vault.allPaths().some(path=>{try{return collisionKey(path,options.configDir)===keyPath;}catch{return false;}}))throw new Error("Conflict copy destination exists");
   await options.vault.createText(copy,local);check();
+  if(await options.source.readText(copy)!==local)throw new Error("Conflict copy verification failed");
+  await preserveLocalSnapshot(options,revision.file_id,revision.base_revision,operationId,intent.path,local);check();
   if(await options.source.readText(copy)!==local)throw new Error("Conflict copy verification failed");
   check();await options.vault.processText(intent.path,current=>{
     check();if(current!==local)throw new Error("Local file changed during conflict preservation");return intent.desired;

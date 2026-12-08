@@ -11,7 +11,7 @@ import type { SyncEngineOptions } from "./sync-engine";
 import type { PendingOperation } from "./queue";
 import type { RemoteRevision } from "./transport";
 import { encodeBase64 as b64 } from "./base64.ts";
-import { preserveOperation } from "./preserved-operation.ts";
+import { preserveLocalSnapshot,preserveOperation } from "./preserved-operation.ts";
 
 function equal(a:Uint8Array,b:Uint8Array):boolean{return a.length===b.length && a.every((value,index)=>value===b[index]);}
 async function ensureCopy(options:SyncEngineOptions,path:string,bytes:Uint8Array<ArrayBuffer>):Promise<void>{
@@ -130,9 +130,11 @@ export async function preserveAttachmentConflict(options:SyncEngineOptions):Prom
   if(!intent || intent.expected===null || intent.revision!==revision.cursor || intent.baseRevision!==revision.base_revision || intent.path!==payload.path || intent.desired!==b64(payload.bytes))throw new Error("No supported authenticated conflict");
   check();const local=await binary.source.readBinary(intent.path);check();
   if(b64(local)===intent.expected || equal(local,payload.bytes))throw new Error("No local conflict to preserve");
-  const copy=`jasync-conflict-${crypto.randomUUID()}.bin`,target=collisionKey(copy,options.configDir);
+  const operationId=crypto.randomUUID(),copy=`jasync-conflict-${operationId}.bin`,target=collisionKey(copy,options.configDir);
   if(binary.vault.allPaths().some(path=>{try{return collisionKey(path.normalize("NFC"),options.configDir)===target;}catch{return false;}}))throw new Error("Conflict copy destination exists");
   await binary.vault.createBinary(copy,local);check();
+  if(!equal(await binary.source.readBinary(copy),local))throw new Error("Conflict copy verification failed");
+  await preserveLocalSnapshot(options,revision.file_id,revision.base_revision,operationId,intent.path,local);check();
   if(!equal(await binary.source.readBinary(copy),local))throw new Error("Conflict copy verification failed");
   check();await binary.vault.processBinary(intent.path,current=>{
     check();if(!equal(current,local))throw new Error("Local file changed during conflict preservation");return payload.bytes;
