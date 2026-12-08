@@ -1,0 +1,88 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { TransportV2 } from "../src/transport-v2.ts";
+import { OperationJournal } from "../src/queue.ts";
+import { Uploader } from "../src/upload.ts";
+
+const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001",token="A".repeat(43);
+const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:2,payloadFormat:4,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
+const revision={cursor:"1",file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:2,payload_format:4,nonce:op.nonce,ciphertext:op.ciphertext};
+function digest(operation=op){
+  const number=value=>{const bytes=Buffer.alloc(8);bytes.writeBigUInt64BE(BigInt(value));return bytes;};
+  const fields=[vault,device,operation.operationId,operation.fileId,operation.kind,number(operation.protocolVersion),number(operation.baseRevision),Buffer.from(operation.nonce,"base64"),Buffer.from(operation.ciphertext,"base64"),"jasync-payload-format-v2",number(operation.payloadFormat)];
+  const hash=createHash("sha256");for(const field of fields){const bytes=Buffer.from(field);hash.update(number(bytes.length));hash.update(bytes);}return hash.digest("base64");
+}
+const storage=()=>({data:null,async read(){return this.data;},async replace(value){this.data=value;}});
+
+test("v2 verifies the stored digest before confirming and retries a lost response",async()=>{
+  const disk=storage(),journal=await OperationJournal.load(disk);await journal.enqueue(op);
+  let lost=true,posts=0;
+  const t=new TransportV2("https://example.test",vault,device,token,async request=>{
+    if(request.method==="POST"){posts++;assert.equal(JSON.parse(request.body).payload_format,4);if(lost){lost=false;throw new Error("lost");}return {status:200,text:'{"cursor":"1"}'};}
+    return {status:200,text:JSON.stringify({cursor:"1",digest:digest()})};
+  });
+  await assert.rejects(new Uploader(journal,t).flush());
+  const reopened=await OperationJournal.load(disk);assert.deepEqual(await reopened.pending(),[op]);
+  assert.deepEqual(await new Uploader(reopened,t).flush(),{sent:1,remaining:0});assert.equal(posts,2);
+});
+
+test("v2 rejects ambiguous or mismatched acknowledgements while retaining the operation",async()=>{
+  for(const response of [
+    {status:201,text:'{"cursor":"1"}'},{status:200,text:'{"cursor":"1","cursor":"1"}'},{status:200,text:'{"cursor":"0"}'},
+    {status:200,text:'{"cursor":"1","extra":1}'},
+  ]){
+    const disk=storage(),q=await OperationJournal.load(disk);await q.enqueue(op);
+    const t=new TransportV2("https://example.test",vault,device,token,async()=>response);
+    await assert.rejects(new Uploader(q,t).flush());assert.deepEqual(await (await OperationJournal.load(disk)).pending(),[op]);
+  }
+  const disk=storage(),q=await OperationJournal.load(disk);await q.enqueue(op);
+  const t=new TransportV2("https://example.test",vault,device,token,async r=>r.method==="POST"?{status:200,text:'{"cursor":"1"}'}:{status:200,text:JSON.stringify({cursor:"1",digest:digest({...op,payloadFormat:3})})});
+  await assert.rejects(new Uploader(q,t).flush(),/does not match/);assert.deepEqual(await (await OperationJournal.load(disk)).pending(),[op]);
+});
+
+test("v2 falls back to an exact revision read and accepts historical revisions",async()=>{
+  let changed=false;
+  const t=new TransportV2("https://example.test",vault,device,token,async request=>{
+    if(request.method==="POST")return {status:200,text:'{"cursor":"1"}'};
+    if(request.url.endsWith("/digest"))return {status:404,text:""};
+    return {status:200,text:JSON.stringify(changed?{...revision,payload_format:3}:revision)};
+  });
+  assert.equal(await t.submit(op),"1");changed=true;await assert.rejects(t.submit(op),/does not match/);
+  const {payload_format:_,...old}=revision;old.protocol_version=1;
+  const historical=new TransportV2("https://example.test",vault,device,token,async()=>({status:200,text:JSON.stringify(old)}));
+  assert.deepEqual(await historical.revision("1"),old);
+});
+
+test("v2 rejects malformed, duplicated and out-of-order revision responses",async()=>{
+  let response={status:200,text:""};
+  const t=new TransportV2("https://example.test",vault,device,token,async()=>response);
+  for(const value of [{...revision,payload_format:5},{...revision,protocol_version:1},{...revision,extra:true},{...revision,cursor:"2"}]){
+    response={status:200,text:JSON.stringify([value])};await assert.rejects(t.changes("0"));
+  }
+  response={status:200,text:`[${JSON.stringify(revision).replace('"payload_format":4','"payload_format":4,"payload_format":4')}]`};
+  await assert.rejects(t.changes("0"));
+});
+
+test("v2 validates snapshot cuts, ordering and history identity",async()=>{
+  let value={cut:"1",items:[revision],next_after:op.fileId};
+  const t=new TransportV2("https://example.test",vault,device,token,async()=>({status:200,text:JSON.stringify(value)}));
+  assert.deepEqual(await t.snapshot(),{cut:"1",items:[revision],nextAfter:op.fileId});
+  value={cut:"0",items:[revision],next_after:op.fileId};await assert.rejects(t.snapshot());
+  value={cut:"1",items:[revision],next_after:""};await assert.rejects(t.snapshot());
+  value=[{...revision,file_id:"40000000-0000-4000-8000-000000000002"}];await assert.rejects(t.history(op.fileId));
+  value=[revision];await assert.rejects(t.history(op.fileId,"1"));
+});
+
+test("v2 cancellation requires advertised support and readback",async()=>{
+  const calls=[];let mode="ok";
+  const t=new TransportV2("https://example.test",vault,device,token,async request=>{
+    calls.push(request);
+    if(request.url.endsWith("/capabilities"))return {status:200,text:JSON.stringify({version:1,folder_revision_rest:1,operation_cancellation:1,cancellation_readback:mode==="no-readback"?0:1})};
+    if(request.method==="GET" && mode==="lost-readback")return {status:404,text:""};
+    return {status:204,text:""};
+  });
+  await t.cancelOperation(op.operationId);assert.deepEqual(calls.map(call=>call.method),["GET","POST","GET"]);
+  mode="no-readback";await assert.rejects(t.cancelOperation(op.operationId),/advertise/);
+  mode="lost-readback";await assert.rejects(t.cancelOperation(op.operationId),/404/);
+});

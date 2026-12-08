@@ -39,7 +39,7 @@ function validCursor(value: unknown): value is string {
   return typeof value === "string" && decimal.test(value) && BigInt(value) <= maxCursor;
 }
 
-async function validOperation(value: unknown): Promise<boolean> {
+export async function validOperation(value: unknown): Promise<boolean> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const op = value as Record<string, unknown>;
   const fields = ["operationId", "fileId", "baseRevision", "kind", "protocolVersion", "nonce", "ciphertext"];

@@ -13,8 +13,8 @@ export type RemoteRevision = {cursor: string; file_id: string; operation_id: str
 export type SnapshotPage={cut:string;items:RemoteRevision[];nextAfter:string};
 export type DeviceCapability={deviceId:string;folderV4:boolean|null};
 
-/** Version 1 matches the server's length-prefixed operation digest. */
-async function operationDigest(vault:string,device:string,op:PendingOperation):Promise<string>{
+/** Matches the server's versioned, length-prefixed operation digest. */
+export async function operationDigest(vault:string,device:string,op:PendingOperation):Promise<string>{
   const hash=sha256.create(),encoder=new TextEncoder();
   const length=(n:bigint)=>{const b=new Uint8Array(8);new DataView(b.buffer).setBigUint64(0,n);hash.update(b);};
   const field=(value:Uint8Array)=>{length(BigInt(value.length));hash.update(value);};
@@ -33,6 +33,7 @@ async function operationDigest(vault:string,device:string,op:PendingOperation):P
     hash.update(decodeBase64(value,chunk));
     if(start+chunk<op.ciphertext.length && start+chunk>=nextYield){nextYield=start+chunk+1048576;await new Promise<void>(resolve=>setTimeout(resolve,0));}
   }
+  if(op.protocolVersion===2){field(encoder.encode("jasync-payload-format-v2"));number(BigInt(op.payloadFormat));}
   return encodeBase64(hash.digest());
 }
 
@@ -69,7 +70,7 @@ export function validRemoteRevision(item: unknown):item is RemoteRevision {
     typeof r.ciphertext==="string" && r.ciphertext.length>=24 && r.ciphertext.length<=35_000_100 && isCanonicalBase64(r.ciphertext);
 }
 
-function serverRoot(base: string, allowLoopbackHttp: boolean): string {
+export function serverRoot(base: string, allowLoopbackHttp: boolean): string {
   const url = new URL(base);
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if ((url.protocol !== "https:" && !(allowLoopbackHttp && url.protocol === "http:" && loopback)) || url.username || url.password || url.search || url.hash) throw new Error("Invalid server configuration");
