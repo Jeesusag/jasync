@@ -58,8 +58,17 @@ export class PairingSettings extends PluginSettingTab {
       new Setting(container).addButton(button=>button.setButtonText("Confirmar y guardar sobre").onClick(()=>{
         button.setDisabled(true);
       void (async()=>session.publish(confirmation,this.plugin.recoveryTransport()))().then(()=>{confirmation="";new Notice("Jasync: clave de prueba desbloqueada.");this.plugin.renderStatus();this.plugin.scheduleAutoSync();this.display();})
-          .catch(()=>{new Notice("Jasync: no se pudo guardar el sobre. Comprueba el código, el servidor y si la bóveda ya tiene una clave.",10000);button.setDisabled(false);});
-      })).addButton(button=>button.setButtonText("Cancelar preparación").onClick(()=>{session.lock();this.display();}));
+          .catch(()=>{new Notice("Jasync: no se pudo confirmar el sobre. El servidor pudo haberlo guardado; conserva el código y reintenta o desbloquea con él.",12000);button.setDisabled(false);});
+      })).addButton(button=>button.setButtonText("Cancelar preparación").onClick(()=>{
+        if(session.isBusy){new Notice("Jasync: espera a que termine la publicación antes de cancelar.",10000);return;}
+        if(!session.pendingMayBePublished){session.lock();this.display();return;}
+        const warning=new Modal(this.app);warning.titleEl.setText("Conservar código de recuperación");
+        warning.contentEl.createEl("p",{text:"El servidor pudo guardar el sobre aunque la confirmación fallara. Conserva el código fuera de la bóveda: si lo descartas y el sobre quedó guardado, podrías perder el acceso a la clave."});
+        new Setting(warning.contentEl).addButton(confirm=>confirm.setButtonText("Conservo el código").onClick(()=>{
+          if(session.isBusy){new Notice("Jasync: espera a que termine la publicación antes de cancelar.",10000);return;}
+          session.lock();warning.close();this.display();
+        })).addButton(close=>close.setButtonText("Volver").onClick(()=>warning.close()));warning.open();
+      }));
       return;
     }
     new Setting(container).setName("Crear clave de prueba").setDesc("Solo para una bóveda del servidor que aún no tenga sobre de recuperación.").addButton(button=>button.setButtonText("Preparar").onClick(()=>{

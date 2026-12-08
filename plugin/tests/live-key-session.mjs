@@ -18,6 +18,7 @@ const request=async request=>{
 };
 const transport=new Transport(url,vault,token,request,true,device),first=new KeySession(),code=await first.prepare(vault);
 await assert.rejects(first.publish(code,transport));assert.equal(first.pendingCode,code);assert.equal(first.isUnlocked,false);
+mode="valid";const afterRestart=new KeySession();await afterRestart.unlock(code,vault,transport);assert.equal(afterRestart.isUnlocked,true);
 mode="different";await assert.rejects(first.publish(code,transport),/readback differs/);assert.equal(first.pendingCode,code);assert.equal(first.isUnlocked,false);
 mode="valid";await first.publish(code,transport);assert.equal(first.isUnlocked,true);assert.equal(first.pendingCode,null);
 assert.equal(writes,3);assert.equal(new Set(bodies).size,1);
@@ -25,4 +26,5 @@ const second=new KeySession();await second.unlock(code,vault,transport);
 const context={vaultId:vault,fileId:"83000000-0000-4000-8000-000000000001",operationId:"84000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"},plain=new TextEncoder().encode("synthetic");
 const encrypted=await seal(await first.deviceKey(device,"content"),context,plain);
 assert.deepEqual(await open(await second.deviceKey(device,"content"),context,encrypted),plain);
-first.lock();second.lock();
+assert.deepEqual(await open(await afterRestart.deviceKey(device,"content"),context,encrypted),plain);
+first.lock();second.lock();afterRestart.lock();

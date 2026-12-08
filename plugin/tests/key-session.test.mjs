@@ -23,6 +23,7 @@ test("key session requires confirmation, retries and unlocks without storing rec
 });
 test("publication retains the pending recovery material until exact server readback",async()=>{
   const session=new KeySession(),code=await session.prepare(vault);let stored=null,mode="missing",writes=0;
+  assert.equal(session.pendingMayBePublished,false);assert.equal(session.isBusy,false);
   const server={
     storeRecovery:async envelope=>{writes++;if(mode==="mutated")envelope.nonce="A".repeat(16);stored={...envelope};},
     recovery:async()=>{
@@ -34,10 +35,10 @@ test("publication retains the pending recovery material until exact server readb
   };
   for(const value of ["missing","different","extra","mutated"]){
     mode=value;await assert.rejects(session.publish(code,server));
-    assert.equal(session.pendingCode,code);assert.equal(session.isUnlocked,false);
+    assert.equal(session.pendingCode,code);assert.equal(session.isUnlocked,false);assert.equal(session.pendingMayBePublished,true);
   }
   mode="valid";await session.publish(code,server);assert.equal(writes,5);
-  assert.equal(session.pendingCode,null);assert.equal(session.isUnlocked,true);
+  assert.equal(session.pendingCode,null);assert.equal(session.isUnlocked,true);assert.equal(session.pendingMayBePublished,false);
   const restored=new KeySession();await restored.unlock(code,vault,server);
   assert.equal(restored.isUnlocked,true);restored.lock();session.lock();
 });

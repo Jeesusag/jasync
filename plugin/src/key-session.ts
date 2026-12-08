@@ -14,10 +14,13 @@ export class KeySession {
   private unlocked:CryptoKey|null=null;
   private vaultId:string|null=null;
   private busy=false;
+  private mayBePublished=false;
   private generation=0;
 
   get isUnlocked():boolean{return this.unlocked!==null;}
   get pendingCode():string|null{return this.pending?.code??null;}
+  get isBusy():boolean{return this.busy;}
+  get pendingMayBePublished():boolean{return this.pending!==null && this.mayBePublished;}
   async deviceKey(deviceId:string,purpose:"content"|"index"|"intent"|"catalog"):Promise<CryptoKey>{
     const root=this.unlocked,vault=this.vaultId,generation=this.generation;
     if(!root || !vault)throw new Error("Key session is locked");
@@ -47,6 +50,7 @@ export class KeySession {
       // Keep the code and original key until the server reads back the exact
       // envelope; a lost response or false acknowledgement must be retryable.
       const expected={...pending.envelope};
+      this.mayBePublished=true;
       await transport.storeRecovery({...expected});this.ensureCurrent(generation);
       const stored=await transport.recovery();this.ensureCurrent(generation);
       if(!stored || Object.keys(stored).sort().join(",")!=="ciphertext,kdf,nonce,salt,vaultId,version" ||
@@ -54,7 +58,7 @@ export class KeySession {
         stored.salt!==expected.salt || stored.nonce!==expected.nonce || stored.ciphertext!==expected.ciphertext)throw new Error("Recovery envelope readback differs");
       const key=await importVaultRoot(pending.masterKey);
       this.ensureCurrent(generation);
-      pending.masterKey.fill(0);this.pending=null;this.unlocked=key;this.vaultId=pending.envelope.vaultId;
+      pending.masterKey.fill(0);this.pending=null;this.mayBePublished=false;this.unlocked=key;this.vaultId=pending.envelope.vaultId;
     });
   }
 
@@ -77,6 +81,6 @@ export class KeySession {
   lock():void {
     this.generation++;
     if(this.pending)this.pending.masterKey.fill(0);
-    this.pending=null;this.unlocked=null;this.vaultId=null;
+    this.pending=null;this.mayBePublished=false;this.unlocked=null;this.vaultId=null;
   }
 }
