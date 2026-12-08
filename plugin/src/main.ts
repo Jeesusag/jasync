@@ -561,7 +561,7 @@ export default class JasyncPlugin extends Plugin {
         if(result==="deferred"){if(this.observedMoves[0])this.observedMoves[0].deferred=true;deferred=true;}
         if(result==="review"){
           this.observedBlocked=true;this.autoPaused=true;this.statusMessage="Cambio de ruta requiere revisión";this.renderStatus();
-          new Notice("Jasync: un cambio de ruta requiere revisión y sigue en memoria. Resuelve el problema y reinténtalo antes de sincronizar.",12000);
+          new Notice("Jasync: un cambio de ruta guardado requiere revisión. Resuelve el problema y reinténtalo antes de sincronizar.",12000);
         }
       }).catch(()=>{
         this.observedBlocked=true;this.autoPaused=true;this.statusMessage="Cambio de ruta requiere revisión";this.renderStatus();

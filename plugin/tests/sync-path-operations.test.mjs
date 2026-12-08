@@ -8,6 +8,8 @@ import { RevisionConflictError,TransportError } from "../src/transport.ts";
 import { enqueueDeletedRestore,prepareDeletedRestore } from "../src/restore-deleted.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { restoreLocalMarkdown } from "../src/restore-local.ts";
+import { ObservedPathJournal } from "../src/observed-path-journal.ts";
+import { ObservedPathWorker } from "../src/observed-path-worker.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000002"];
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(v){if(this.fail)throw new Error("disk full");this.data=v;}}
@@ -190,10 +192,15 @@ test("two clients reconcile explicit move and delete while preserving local edit
   clients[0].transport.offline=true;clients[0].vault.files.set("deferred.md","queued before delete");
   await assert.rejects(syncMarkdown(clients[0].options),TransportError);
   clients[0].vault.files.delete("deferred.md");
-  assert.equal(await recordObservedDelete(clients[0].options,"deferred.md"),"deferred");
+  const observedStorage=clients[0].options.storage(`observed-${devices[0].replaceAll("-","")}`);
+  const observedKey=await clients[0].options.deviceKey(devices[0],"intent");
+  const openWorker=()=>new ObservedPathWorker(new ObservedPathJournal(observedStorage,observedKey,vaultId,devices[0]),event=>event.type==="delete"?recordObservedDelete(clients[0].options,event.path):recordObservedMove(clients[0].options,event.from,event.to));
+  let worker=openWorker();await worker.record({type:"delete",path:"deferred.md"});
+  assert.equal(await worker.process(),"deferred");
+  worker=openWorker();assert.equal((await worker.snapshot()).events[0].event.deferred,true);
   clients[0].transport.offline=false;
-  await syncMarkdown({...clients[0].options,deferredPaths:[{from:"deferred.md"}]});
-  assert.equal(await recordObservedDelete(clients[0].options,"deferred.md"),"recorded");await syncMarkdown(clients[0].options);
+  await syncMarkdown(clients[0].options);
+  assert.equal(await worker.process(),"recorded");assert.equal((await worker.snapshot()).events.length,0);await syncMarkdown(clients[0].options);
   assert.equal(await recordObservedDelete(clients[0].options,"deferred.md"),"untracked");
   await assert.rejects(syncMarkdown(clients[1].options),/requires review/);
   assert.equal(clients[1].vault.files.get("deferred.md"),"queued before delete");
@@ -201,10 +208,11 @@ test("two clients reconcile explicit move and delete while preserving local edit
   clients[0].transport.offline=true;clients[0].vault.files.set("deferred-move.md","queued before move");
   await assert.rejects(syncMarkdown(clients[0].options),TransportError);
   clients[0].vault.files.delete("deferred-move.md");clients[0].vault.files.set("deferred-moved.md","queued before move");
-  assert.equal(await recordObservedMove(clients[0].options,"deferred-move.md","deferred-moved.md"),"deferred");
+  await worker.record({type:"move",from:"deferred-move.md",to:"deferred-moved.md"});
+  assert.equal(await worker.process(),"deferred");worker=openWorker();assert.equal((await worker.snapshot()).events[0].event.deferred,true);
   clients[0].transport.offline=false;
-  await syncMarkdown({...clients[0].options,deferredPaths:[{from:"deferred-move.md",to:"deferred-moved.md"}]});
-  assert.equal(await recordObservedMove(clients[0].options,"deferred-move.md","deferred-moved.md"),"recorded");
+  await syncMarkdown(clients[0].options);
+  assert.equal(await worker.process(),"recorded");assert.equal((await worker.snapshot()).events.length,0);
   await syncMarkdown(clients[0].options);assert.equal(clients[0].vault.files.get("deferred-moved.md"),"queued before move");
   clients[0].vault.files.set("overlap/a.md","one");clients[0].vault.files.set("overlap/b.md","two");await syncMarkdown(clients[0].options);
   clients[0].vault.files.delete("overlap/a.md");clients[0].vault.files.delete("overlap/b.md");
