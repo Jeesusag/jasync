@@ -4,12 +4,15 @@ import type { RemoteRevision } from "./transport";
 
 /** Update metadata only. The caller must first reconcile the catalog and
  * filesystem and serialize this with all other operations for the vault. */
+export async function folderRevisionProof(vaultId:string,revision:RemoteRevision):Promise<string>{
+  const proofBytes=new TextEncoder().encode(JSON.stringify(["jasync-folder-revision",1,vaultId,revision.cursor,revision.file_id,revision.operation_id,revision.device_id,revision.base_revision,revision.kind,revision.protocol_version,revision.nonce,revision.ciphertext]));
+  const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",proofBytes));
+  return Array.from(hash,byte=>byte.toString(16).padStart(2,"0")).join("");
+}
 export async function commitFolderIndexRevision(index:EncryptedFolderIndex,key:CryptoKey,vaultId:string,input:RemoteRevision,configDir=".obsidian"):Promise<void>{
   const revision={...input};
   const operation=await openFolderOperation(key,vaultId,revision,configDir);
-  const proofBytes=new TextEncoder().encode(JSON.stringify(["jasync-folder-revision",1,vaultId,revision.cursor,revision.file_id,revision.operation_id,revision.device_id,revision.base_revision,revision.kind,revision.protocol_version,revision.nonce,revision.ciphertext]));
-  const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",proofBytes));
-  const proof=Array.from(hash,byte=>byte.toString(16).padStart(2,"0")).join("");
+  const proof=await folderRevisionProof(vaultId,revision);
   const current=await index.get(),deleted=operation.action==="delete";
   if(current?.revision===revision.cursor){
     if(current.proof!==proof || current.path!==operation.path || !!current.deleted!==deleted)throw new Error("Folder revision differs from recorded state");

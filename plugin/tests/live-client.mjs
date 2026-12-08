@@ -27,7 +27,7 @@ import { sealPathOperation } from "../src/path-operation.ts";
 import { resolveInitialCollision } from "../src/initial-collision-resolve.ts";
 import { sealFolderOperation,openFolderOperation } from "../src/folder-operation.ts";
 import { EncryptedFolderIndex } from "../src/encrypted-folder-index.ts";
-import { commitFolderIndexRevision } from "../src/folder-index-transition.ts";
+import { FolderRevisionApplier,previewFolderRevision } from "../src/folder-revision-applier.ts";
 
 const vault=process.env.JASYNC_LIVE_VAULT, token=process.env.JASYNC_LIVE_TOKEN, url=process.env.JASYNC_LIVE_URL;
 const context={vaultId:vault,fileId:"53000000-0000-4000-8000-000000000001",operationId:"54000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
@@ -286,7 +286,9 @@ assert.equal(committedVault.files.get("preserved-committed.md"),"later fixture")
 assert.equal(committedVault.files.get(`jasync-initial-queued-${committedOp.operationId}.md`),"queued fixture");
 // The experimental folder format is only tested as opaque server data; no
 // existing sync engine is enabled to apply it in this fixture.
-const folderId=crypto.randomUUID(),folderIndexKey=await deriveDeviceKey(root,vault,writerId,"index"),folderIndex=new EncryptedFolderIndex(new MemoryStorage(),folderIndexKey,vault,folderId);let folderBase="0";
+const folderId=crypto.randomUUID(),folderIndexKey=await deriveDeviceKey(root,vault,writerId,"index"),folderIndex=new EncryptedFolderIndex(new MemoryStorage(),folderIndexKey,vault,folderId);
+const folderCatalogKey=await deriveDeviceKey(root,vault,writerId,"catalog"),folderCatalog=new EncryptedCatalog(new MemoryStorage(),folderCatalogKey,vault,writerId,".obsidian",true),folderView={entries:[],async listEntries(){return this.entries;}};
+const folderApplier=new FolderRevisionApplier(vault,folderView,folderCatalog,async()=>folderIndex,async()=>key,()=>true);let folderBase="0";
 for(const value of [
   {version:4,type:"folder",action:"create",path:"empty"},
   {version:4,type:"folder",action:"move",from:"empty",path:"renamed-empty"},
@@ -297,7 +299,8 @@ for(const value of [
   const cursor=await transport.submit(operation),stored=await transport.revision(cursor);
   assert.equal(stored.file_id,folderId);assert.equal(stored.base_revision,folderBase);
   assert.deepEqual(await openFolderOperation(key,vault,stored),{...value});
-  await commitFolderIndexRevision(folderIndex,key,vault,stored);await commitFolderIndexRevision(folderIndex,key,vault,stored);
+  folderView.entries=value.action==="delete"?[]:[{path:value.path,kind:"folder"}];
+  const review=await previewFolderRevision(key,vault,stored);await folderApplier.applyReviewed(stored,review.proof);await folderApplier.applyReviewed(stored,review.proof);
   const state=await folderIndex.get();assert.equal(state.revision,cursor);assert.equal(state.path,value.path);assert.equal(!!state.deleted,value.action==="delete");folderBase=cursor;
 }
 assert.ok(digestRequests>0,"compact revision verification was not exercised");

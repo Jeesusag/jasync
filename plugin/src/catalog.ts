@@ -65,6 +65,10 @@ export class EncryptedCatalog {
   }
   /** Check before writing a remote file; this does not mutate the catalog. */
   checkRemote(fileId:string,path:string):Promise<void>{return this.run(async()=>{this.check(await this.read(),fileId,path);});}
+  checkFolder(fileId:string,path:string):Promise<void>{return this.run(async()=>{
+    if(!this.allowFolders)throw new Error("Folder catalog requires a compatible client");
+    this.check(await this.read(),fileId,path,"folder");
+  });}
   /** Record a remote file only after its content and base have been preserved. */
   adopt(fileId:string,path:string):Promise<void>{return this.run(async()=>{
     const entries=await this.read();if(this.check(entries,fileId,path))return;

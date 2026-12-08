@@ -9,7 +9,7 @@ export interface FolderPathSource{listEntries():Promise<FolderPathEntry[]>;}
 /** Verify the local result of an explicitly reviewed operation. This is a
  * read-only check, not authorization to delete, move, merge or create data.
  * The caller must separately reconcile contents, catalog and durable intent. */
-export async function verifyResolvedFolderPath(source:FolderPathSource,operation:FolderOperation,configDir=".obsidian"):Promise<void>{
+export async function verifyResolvedFolderPath(source:FolderPathSource,operation:FolderOperation,configDir=".obsidian",requireEmpty=false):Promise<void>{
   if(!operation || operation.version!==4 || operation.type!=="folder" || !["create","move","delete","restore"].includes(operation.action))throw new Error("Invalid folder operation");
   validatePath(operation.path,configDir);if(excludedPath(operation.path,configDir))throw new Error("Excluded folder path");
   const target=collisionKey(operation.path,configDir);
@@ -37,6 +37,7 @@ export async function verifyResolvedFolderPath(source:FolderPathSource,operation
     parent=parent?`${parent}/${part}`:part;const matches=byKey.get(collisionKey(parent,configDir))??[];
     if(matches.length!==1 || matches[0].path!==parent || matches[0].kind!=="folder")throw new Error("Folder destination requires review");
   }
+  if(requireEmpty && [...byKey.keys()].some(key=>key.startsWith(target+"/")))throw new Error("Folder contents require review");
   if(operation.action==="move" && from!==undefined){
     for(const [key,items] of byKey){
       if(!within(key,from))continue;
