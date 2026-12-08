@@ -31,12 +31,47 @@ test("explicit move retains identity and encrypts its paths in the durable queue
   assert.deepEqual(await (await OperationJournal.load(s.store)).pending(),[op]);
   assert.deepEqual(await s.catalog.list(),[s.entry]);
 });
+test("v2 observed move authenticates its sender and applies only the reviewed path",async()=>{
+  const s=await setup(),op=await enqueuePathChange(s.source,s.catalog,async()=>s.index,s.journal,s.content,vault,{type:"move",from:"old.md",to:"new.md"},".obsidian",{deviceId:device});
+  assert.equal(op.protocolVersion,2);assert.equal(op.payloadFormat,3);
+  const r={...revision(op),protocol_version:2,payload_format:3},applier=new IndexedPathApplier(s.source,vault,async()=>s.content,async()=>s.index,s.catalog);
+  await assert.rejects(applier.apply({...r,device_id:crypto.randomUUID()}));assert.equal((await s.index.get()).path,"old.md");
+  s.source.content="local edit";await assert.rejects(applier.apply(r),/changed locally/);assert.equal((await s.index.get()).path,"old.md");
+  s.source.content="base";await applier.apply(r);await applier.apply(r);assert.equal((await s.index.get()).path,"new.md");
+  assert.deepEqual(await (await OperationJournal.load(s.store)).pending(),[op]);
+});
+test("v2 path preparation retains the selected device across asynchronous reads",async()=>{
+  const s=await setup(),options={deviceId:device},change={type:"move",from:"old.md",to:"new.md"};s.source.readContent=async()=>{options.deviceId=crypto.randomUUID();change.to="elsewhere.md";return "base";};
+  const op=await enqueuePathChange(s.source,s.catalog,async()=>s.index,s.journal,s.content,vault,change,".obsidian",options);
+  assert.equal((await openPathOperation(s.content,vault,{...revision(op),protocol_version:2,payload_format:3})).path,"new.md");
+});
+test("v2 folder moves queue all authenticated descendants together",async()=>{
+  const s=await setup(),indices=new Map();
+  for(const path of ["folder/a.md","folder/sub/b.md"]){
+    const entry=await s.catalog.reserve(path),index=new EncryptedIndex(new Storage(),s.indexKey,vault,entry.fileId);
+    await index.put({fileId:entry.fileId,revision:"1",path,content:"base"},null);await s.journal.advanceBase(entry.fileId,"1");indices.set(entry.fileId,index);
+  }
+  s.source.paths=["renamed/a.md","renamed/sub/b.md"];
+  assert.equal(await enqueueFolderMove(s.source,s.catalog,async id=>indices.get(id),s.journal,s.content,vault,"folder","renamed",".obsidian",{deviceId:device}),2);
+  const pending=await (await OperationJournal.load(s.store)).pending();assert.equal(pending.length,2);
+  for(const op of pending){
+    assert.equal(op.protocolVersion,2);assert.equal(op.payloadFormat,3);
+    const payload=await openPathOperation(s.content,vault,{...revision(op),protocol_version:2,payload_format:3});assert.equal(payload.type,"move");assert.ok(payload.path.startsWith("renamed/"));
+  }
+});
 test("explicit delete requires an absent tracked file and never follows from a scan alone",async()=>{
   const s=await setup();s.source.paths=["old.md"];
   await assert.rejects(s.enqueue({type:"delete",path:"old.md"}),/still exists/);
   s.source.paths=[];const op=await s.enqueue({type:"delete",path:"old.md"});
   assert.equal(op.kind,"delete");assert.deepEqual(await openPathOperation(s.content,vault,revision(op)),{version:3,type:"delete",path:"old.md"});
   assert.equal((await s.index.get()).content,"base");
+});
+test("v2 deletion is explicit and cannot advance while a local path remains",async()=>{
+  const s=await setup();s.source.paths=[];
+  const op=await enqueuePathChange(s.source,s.catalog,async()=>s.index,s.journal,s.content,vault,{type:"delete",path:"old.md"},".obsidian",{deviceId:device});
+  const r={...revision(op),protocol_version:2,payload_format:3},applier=new IndexedPathApplier(s.source,vault,async()=>s.content,async()=>s.index,s.catalog);
+  s.source.paths=["old.md"];await assert.rejects(applier.apply(r),/requires review/);assert.equal((await s.index.get()).revision,"1");
+  s.source.paths=[];await applier.apply(r);assert.equal((await s.index.get()).deleted,true);assert.deepEqual(await s.journal.pending(),[op]);
 });
 test("ambiguous and edited move destinations are rejected without enqueueing",async()=>{
   const s=await setup();s.source.content="human edit";

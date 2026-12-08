@@ -4,7 +4,7 @@ import { LocalConflict } from "./apply-markdown.ts";
 import type { EncryptedIndex } from "./encrypted-index";
 import type { EncryptedCatalog } from "./catalog";
 import type { PathOperationSource } from "./local-path-operation";
-import type { RemoteRevision } from "./transport";
+import type { CompatibleRevision } from "./transport-v2";
 
 /**
  * Reconciles explicit path operations without deleting or renaming files.
@@ -18,11 +18,11 @@ export class IndexedPathApplier {
   constructor(source:PathOperationSource,vaultId:string,keyFor:(id:string)=>Promise<CryptoKey>,indexFor:(id:string)=>Promise<EncryptedIndex>,catalog:EncryptedCatalog,configDir=".obsidian"){
     this.source=source;this.vaultId=vaultId;this.keyFor=keyFor;this.indexFor=indexFor;this.catalog=catalog;this.configDir=configDir;
   }
-  async apply(revision:RemoteRevision):Promise<void>{
+  async apply(revision:CompatibleRevision):Promise<void>{
     if(this.busy)throw new Error("Vault application already in progress");this.busy=true;
     try{await this.applyOne(revision);}finally{this.busy=false;}
   }
-  private async applyOne(revision:RemoteRevision):Promise<void>{
+  private async applyOne(revision:CompatibleRevision):Promise<void>{
     const operation=await openPathOperation(await this.keyFor(revision.device_id),this.vaultId,revision,this.configDir);
     const index=await this.indexFor(revision.file_id),entry=await index.get();
     if(!entry)throw new LocalConflict("Authenticated base unavailable");

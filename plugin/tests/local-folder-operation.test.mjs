@@ -88,6 +88,12 @@ test("v2 folder uploader retains its operation across a lost acknowledgement",as
   await new Uploader(s.journal,transport,mixed).flush();
   assert.equal((await (await s.indexFor(op.fileId)).get()).revision,"1");assert.deepEqual(await s.journal.pending(),[]);
 });
+test("v2 folder enqueue captures device identity before filesystem inspection",async()=>{
+  const s=await setup(),options=s.options();s.source.listEntries=async()=>{options.deviceId=crypto.randomUUID();return [folder("a")];};
+  const op=await enqueueReviewedFolderOperation(options,{version:4,type:"folder",action:"create",path:"a"},2);
+  const r={...rev(op,"1"),protocol_version:2,payload_format:4};
+  assert.equal((await previewFolderRevision(s.keys.content,vault,r)).operation.path,"a");
+});
 test("v2 folder creation recovers after catalog persistence fails",async()=>{
   const s=await setup();s.source.entries=[folder("a")];s.catStorage.fail=true;
   await assert.rejects(enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"a"},2),/disk full/);

@@ -47,6 +47,17 @@ test("v2 notes and attachments authenticate and commit their own formats",async(
   assert.equal((await (await s.indexFor(note.fileId)).get()).content,"synthetic note");
   assert.equal((await (await s.indexFor(attachment.fileId)).get()).content,"AAH/");
 });
+test("v2 writers capture device identity before asynchronous reads and never downgrade",async()=>{
+  const s=await setup(),other=crypto.randomUUID(),noteOptions={deviceId:device},attachmentOptions={deviceId:device};
+  const note=await enqueueLocalMarkdown({list:async()=>{noteOptions.deviceId=other;return ["note.md"];},readText:async()=>"synthetic"},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"note.md",true,".obsidian",noteOptions);
+  const attachment=await enqueueAttachment({list:async()=>{attachmentOptions.deviceId=other;return ["fixture.bin"];},readBinary:async()=>Uint8Array.of(1)},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"fixture.bin",true,".obsidian",attachmentOptions);
+  assert.equal(note.protocolVersion,2);assert.equal(attachment.protocolVersion,2);
+  assert.equal((await decryptMarkdownRevision(s.keys.content,vault,revision(note,"1"))).content,"synthetic");
+  assert.deepEqual((await decryptAttachment(s.keys.content,vault,revision(attachment,"2"))).bytes,Uint8Array.of(1));
+  const before=await s.journal.pending();
+  await assert.rejects(enqueueLocalMarkdown({list:async()=>["other.md"],readText:async()=>"synthetic"},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"other.md",true,".obsidian",{}));
+  assert.deepEqual(await s.journal.pending(),before);
+});
 
 test("v2 path operations keep sender and format bound to validated content",async()=>{
   const s=await setup(),fileId=crypto.randomUUID(),payload={version:3,type:"move",from:"a.md",path:"b.md",format:"markdown",content:"synthetic"};

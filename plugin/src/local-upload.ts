@@ -13,6 +13,7 @@ export interface LocalSource { list():Promise<string[]>; readText(path:string):P
  * can reconstruct the mapping by decrypting the still-pending operation.
  */
 export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian",v2?:{deviceId:string}):Promise<PendingOperation|null>{
+  const v2Options=v2===undefined?undefined:{deviceId:v2.deviceId};
   validatePath(path,configDir);
   if(excludedPath(path,configDir)||!path.toLowerCase().endsWith(".md"))throw new Error("Path is excluded or unsupported");
   const paths=await source.list(),target=collisionKey(path,configDir);let matches=0;
@@ -35,7 +36,7 @@ export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedC
   if(plain.byteLength>25*1024*1024){plain.fill(0);throw new Error("Encoded file exceeds size limit");}
   let op:PendingOperation;
   try{
-    op=await sealPendingEnvelope(key,{vaultId,fileId,operationId,baseRevision:base,kind:"put"},plain,v2?{deviceId:v2.deviceId,payloadFormat:1}:undefined);
+    op=await sealPendingEnvelope(key,{vaultId,fileId,operationId,baseRevision:base,kind:"put"},plain,v2Options?{deviceId:v2Options.deviceId,payloadFormat:1}:undefined);
   }finally{plain.fill(0);}
   await journal.enqueue(op);
   await catalog.adopt(fileId,path);

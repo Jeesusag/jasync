@@ -30,13 +30,13 @@ async function folderSnapshot(source:PathOperationSource,catalog:EncryptedCatalo
 }
 
 /** Enqueue only an explicit user/event operation; never infer one from absence. */
-export async function enqueuePathChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,change:ExplicitPathChange,configDir=".obsidian"):Promise<PendingOperation>{
-  const operation=await preparePathChange(source,catalog,indexFor,journal,key,vaultId,change,configDir);
+export async function enqueuePathChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,change:ExplicitPathChange,configDir=".obsidian",v2?:{deviceId:string}):Promise<PendingOperation>{
+  const operation=await preparePathChange(source,catalog,indexFor,journal,key,vaultId,{...change},configDir,undefined,v2===undefined?undefined:{deviceId:v2.deviceId});
   await journal.enqueue(operation);
   return operation;
 }
 
-async function preparePathChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,change:ExplicitPathChange,configDir:string,snapshot?:FolderSnapshot):Promise<PendingOperation>{
+async function preparePathChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,change:ExplicitPathChange,configDir:string,snapshot?:FolderSnapshot,v2?:{deviceId:string}):Promise<PendingOperation>{
   const from=change.type==="move"?change.from:change.path,target=collisionKey(from,configDir);
   if(excludedPath(from,configDir) || (change.type==="move" && excludedPath(change.to,configDir)))throw new Error("Excluded path");
   const entries=snapshot?.entries??await catalog.list(),entry=snapshot?snapshot.byPath.get(from):entries.find(item=>item.path===from);
@@ -61,23 +61,25 @@ async function preparePathChange(source:PathOperationSource,catalog:EncryptedCat
     if(snapshot?(snapshot.byKey.has(destination!) && snapshot.byKey.get(destination!)!.fileId!==entry.fileId):entries.some(item=>item.fileId!==entry.fileId && collisionKey(item.path,configDir)===destination))throw new Error("Catalog path collision");
     const format=from.toLowerCase().endsWith(".md")?"markdown":"attachment";
     if(await source.readContent(change.to,format)!==base.content)throw new Error("Moved file changed; review required");
-    operation=await sealPathOperation(key,vaultId,entry.fileId,base.revision,{version:3,type:"move",from,path:change.to,format,content:base.content},configDir);
-  }else operation=await sealPathOperation(key,vaultId,entry.fileId,base.revision,{version:3,type:"delete",path:from},configDir);
+    operation=await sealPathOperation(key,vaultId,entry.fileId,base.revision,{version:3,type:"move",from,path:change.to,format,content:base.content},configDir,v2);
+  }else operation=await sealPathOperation(key,vaultId,entry.fileId,base.revision,{version:3,type:"delete",path:from},configDir,v2);
   return operation;
 }
 
 /** Group tracked descendants into one durable journal write after a confirmed folder move. */
-export async function enqueueFolderMove(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,from:string,to:string,configDir=".obsidian"):Promise<number>{
+export async function enqueueFolderMove(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,from:string,to:string,configDir=".obsidian",v2?:{deviceId:string}):Promise<number>{
+  const v2Options=v2===undefined?undefined:{deviceId:v2.deviceId};
   validatePath(from,configDir);validatePath(to,configDir);
   if(excludedPath(from,configDir) || excludedPath(to,configDir))throw new Error("Excluded path");
   if(from===to || to.startsWith(from+"/") || from.startsWith(to+"/"))throw new Error("Invalid folder move");
-  return enqueueFolderChange(source,catalog,indexFor,journal,key,vaultId,from,to,configDir);
+  return enqueueFolderChange(source,catalog,indexFor,journal,key,vaultId,from,to,configDir,v2Options);
 }
 
 /** Deletion requires an explicit confirmation and absent tracked descendants. */
-export async function enqueueFolderDelete(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,configDir=".obsidian"):Promise<number>{
+export async function enqueueFolderDelete(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,configDir=".obsidian",v2?:{deviceId:string}):Promise<number>{
+  const v2Options=v2===undefined?undefined:{deviceId:v2.deviceId};
   validatePath(path,configDir);if(excludedPath(path,configDir))throw new Error("Excluded path");await requireAbsentFolder(source,path,configDir);
-  return enqueueFolderChange(source,catalog,indexFor,journal,key,vaultId,path,null,configDir);
+  return enqueueFolderChange(source,catalog,indexFor,journal,key,vaultId,path,null,configDir,v2Options);
 }
 
 async function requireAbsentFolder(source:PathOperationSource,path:string,configDir:string):Promise<void>{
@@ -89,7 +91,7 @@ async function requireAbsentFolder(source:PathOperationSource,path:string,config
   }
 }
 
-async function enqueueFolderChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,from:string,to:string|null,configDir:string):Promise<number>{
+async function enqueueFolderChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,from:string,to:string|null,configDir:string,v2?:{deviceId:string}):Promise<number>{
   const snapshot=await folderSnapshot(source,catalog,journal,configDir);
   let entries=snapshot.entries.filter(entry=>entry.path.startsWith(from+"/"));
   if(to===null){
@@ -101,7 +103,7 @@ async function enqueueFolderChange(source:PathOperationSource,catalog:EncryptedC
   let ciphertextChars=0;
   for(const entry of entries){
     const change:ExplicitPathChange=to===null?{type:"delete",path:entry.path}:{type:"move",from:entry.path,to:to+entry.path.slice(from.length)};
-    const operation=await preparePathChange(source,catalog,indexFor,journal,key,vaultId,change,configDir,snapshot);
+    const operation=await preparePathChange(source,catalog,indexFor,journal,key,vaultId,change,configDir,snapshot,v2);
     ciphertextChars+=operation.ciphertext.length;if(ciphertextChars>40_000_000)throw new Error("Folder move exceeds the encrypted batch size limit");
     operations.push(operation);
   }

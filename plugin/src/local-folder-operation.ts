@@ -13,7 +13,7 @@ type Dependencies={vaultId:string;deviceId:string;source:FolderPathSource;catalo
  * is not connected to the engine; compatibility must be negotiated first. */
 export async function enqueueReviewedFolderOperation(options:Dependencies,input:FolderOperation,protocol:1|2=1):Promise<PendingOperation>{
   if(protocol!==1 && protocol!==2)throw new Error("Unsupported folder protocol");
-  const operation={...input},configDir=options.configDir??".obsidian",check=()=>{if(!options.isActive())throw new Error("Sync session closed");};check();
+  const operation={...input},deviceId=options.deviceId,configDir=options.configDir??".obsidian",check=()=>{if(!options.isActive())throw new Error("Sync session closed");};check();
   const entries=await options.catalog.list(),pending=await options.journal.pending(),cancellation=await options.journal.cancellation();check();
   if(cancellation)throw new Error("Cancellation recovery required");
   const known=new Set(entries.map(entry=>entry.fileId));
@@ -35,7 +35,7 @@ export async function enqueueReviewedFolderOperation(options:Dependencies,input:
   const roots=[collisionKey(from,configDir),collisionKey(operation.path,configDir)];
   if(entries.some(item=>item.fileId!==id && roots.some(root=>collisionKey(item.path,configDir).startsWith(root+"/"))))throw new Error("Folder descendants require review");
   await verifyResolvedFolderPath(options.source,operation,configDir,true);check();
-  const sealed=protocol===2?await sealFolderOperationV2(options.contentKey,options.vaultId,options.deviceId,id,base,operation,configDir):await sealFolderOperation(options.contentKey,options.vaultId,id,base,operation,configDir);check();
+  const sealed=protocol===2?await sealFolderOperationV2(options.contentKey,options.vaultId,deviceId,id,base,operation,configDir):await sealFolderOperation(options.contentKey,options.vaultId,id,base,operation,configDir);check();
   await verifyResolvedFolderPath(options.source,operation,configDir,true);check();
   await options.journal.enqueue(sealed);check();
   if(operation.action==="create"){await options.catalog.adoptFolder(id,operation.path);check();}

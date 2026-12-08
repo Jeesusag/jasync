@@ -13,6 +13,7 @@ export interface AttachmentSource {
 
 /** Persist an attachment revision before updating the catalog. */
 export async function enqueueAttachment(source:AttachmentSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian",v2?:{deviceId:string}):Promise<PendingOperation|null>{
+  const v2Options=v2===undefined?undefined:{deviceId:v2.deviceId};
   validatePath(path,configDir);
   const target=collisionKey(path,configDir),paths=await source.list();let matches=0;
   for(const existing of paths){
@@ -36,7 +37,7 @@ export async function enqueueAttachment(source:AttachmentSource,catalog:Encrypte
   let operation:PendingOperation;
   try{
     const baseRevision=base?.revision??"0";
-    operation=await sealPendingEnvelope(key,{vaultId,fileId,operationId,baseRevision,kind:"put"},plain,v2?{deviceId:v2.deviceId,payloadFormat:2}:undefined);
+    operation=await sealPendingEnvelope(key,{vaultId,fileId,operationId,baseRevision,kind:"put"},plain,v2Options?{deviceId:v2Options.deviceId,payloadFormat:2}:undefined);
   }finally{plain.fill(0);}
   await journal.enqueue(operation);
   await catalog.adopt(fileId,path);
@@ -44,8 +45,9 @@ export async function enqueueAttachment(source:AttachmentSource,catalog:Encrypte
 }
 
 /** Compatibility wrapper for callers that require a newly reserved path. */
-export async function enqueueNewAttachment(source:AttachmentSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian"):Promise<PendingOperation>{
+export async function enqueueNewAttachment(source:AttachmentSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian",v2?:{deviceId:string}):Promise<PendingOperation>{
+  const v2Options=v2===undefined?undefined:{deviceId:v2.deviceId};
   if((await catalog.list()).some(item=>collisionKey(item.path,configDir)===collisionKey(path,configDir)))throw new Error("Existing attachment requires reconciliation");
-  const operation=await enqueueAttachment(source,catalog,indexFor,journal,key,vaultId,path,approveNew,configDir);
+  const operation=await enqueueAttachment(source,catalog,indexFor,journal,key,vaultId,path,approveNew,configDir,v2Options);
   if(!operation)throw new Error("Unexpected unchanged attachment");return operation;
 }
