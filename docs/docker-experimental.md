@@ -22,7 +22,7 @@ Los scripts requieren PowerShell 7, Docker Compose y las mismas variables de rut
 ./scripts/backup.ps1 -Project jasync -OutputPath 'C:\respaldos-privados\jasync-2026-12-05.dump'
 ```
 
-El archivo es un archivo PostgreSQL de formato personalizado. Incluye metadatos y datos de autenticación del servidor además de revisiones cifradas: protegerlo y conservar una copia externa. La clave o código de recuperación del complemento debe guardarse por separado; el respaldo de PostgreSQL no sustituye esa clave. El script comprueba la cabecera del archivo, pero eso no demuestra por sí solo que el respaldo completo sea recuperable.
+El archivo es un archivo PostgreSQL de formato personalizado. Incluye metadatos y datos de autenticación del servidor además de revisiones cifradas: protegerlo y conservar una copia externa. La clave o código de recuperación del complemento debe guardarse por separado; el respaldo de PostgreSQL no sustituye esa clave. El script comprueba la cabecera y el índice mediante `pg_restore --list`, pero eso no demuestra por sí solo que el respaldo completo sea recuperable.
 
 Para ensayar una restauración sin sustituir la base activa, elegir un nombre nuevo que comience por `jasync_restore_` y contenga solo letras minúsculas, números o guiones bajos:
 
@@ -30,7 +30,7 @@ Para ensayar una restauración sin sustituir la base activa, elegir un nombre nu
 ./scripts/restore-new-database.ps1 -Project jasync -BackupPath 'C:\respaldos-privados\jasync-2026-12-05.dump' -TargetDatabase jasync_restore_prueba
 ```
 
-La restauración crea una base separada y se niega a reemplazar una existente. Si falla, deja la nueva base para inspección. No cambia la configuración de la API ni activa la base restaurada. Para usar una restauración real se necesita un procedimiento de cambio controlado y una comprobación con el complemento y la clave de recuperación; todavía no se ha validado ese procedimiento en producción. `./scripts/test-backup-restore.ps1` prueba ambos scripts con datos sintéticos y confirma que se rechazan destinos existentes.
+La restauración inspecciona el índice antes de crear una base separada y se niega a reemplazar una existente. Mantiene abierto el archivo y compara SHA-256 antes y después de la inspección y de la restauración; un cambio detectado interrumpe el proceso y deja cualquier base creada para inspección. El hash compara los bytes leídos y no acredita la procedencia del respaldo. El script no cambia la configuración de la API ni activa la base restaurada. Para usar una restauración real se necesita un procedimiento de cambio controlado y una comprobación con el complemento y la clave de recuperación; todavía no se ha validado ese procedimiento en producción. `./scripts/test-backup-restore.ps1` prueba ambos scripts con datos sintéticos y confirma que se rechazan destinos existentes y archivos con índice corrupto.
 
 ### Linux y macOS
 

@@ -9,6 +9,7 @@ $sourceProject = "jasync-bak-src-$suffix"
 $targetProject = "jasync-bak-dst-$suffix"
 $dump = Join-Path ([IO.Path]::GetTempPath()) "jasync-test-$suffix.dump"
 $operationalDump = Join-Path ([IO.Path]::GetTempPath()) "jasync-operational-test-$suffix.dump"
+$invalidDump = Join-Path ([IO.Path]::GetTempPath()) "jasync-invalid-test-$suffix.dump"
 $env:JASYNC_TEST_PASSWORD = $password
 function DatabaseUrl([string]$project) {
     $address = docker compose -p $project -f $compose port db 5432
@@ -40,6 +41,13 @@ try {
         $refused = $false
         try { & (Join-Path $root 'scripts/restore-new-database.ps1') -BackupPath $operationalDump -TargetDatabase $restoreName -Project $sourceProject -ComposeFile $compose -DatabaseUser 'jasync_test' } catch { $refused = $true }
         if (-not $refused) { throw 'Restore unexpectedly replaced an existing database' }
+        [IO.File]::WriteAllBytes($invalidDump, [Text.Encoding]::ASCII.GetBytes('PGDMPbroken'))
+        $invalidName = "jasync_restore_bad_$suffix"
+        $refused = $false
+        try { & (Join-Path $root 'scripts/restore-new-database.ps1') -BackupPath $invalidDump -TargetDatabase $invalidName -Project $sourceProject -ComposeFile $compose -DatabaseUser 'jasync_test' } catch { $refused = $true }
+        if (-not $refused) { throw 'Invalid archive index was unexpectedly accepted' }
+        $count = docker compose -p $sourceProject -f $compose exec -T db psql -U jasync_test -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname='$invalidName'"
+        if ($LASTEXITCODE -ne 0 -or $count.Trim() -cne '0') { throw 'Invalid archive created a restore database' }
         $sourceUrl = [UriBuilder]::new((DatabaseUrl $sourceProject)); $sourceUrl.Path = "/$restoreName"
         $env:JASYNC_TEST_DATABASE_URL = $sourceUrl.Uri.AbsoluteUri
         $env:JASYNC_RESTORE_TEST = '1'
@@ -72,4 +80,5 @@ try {
     Remove-Item Env:JASYNC_TEST_PASSWORD -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $dump) { Remove-Item -LiteralPath $dump -Force }
     if (Test-Path -LiteralPath $operationalDump) { Remove-Item -LiteralPath $operationalDump -Force }
+    if (Test-Path -LiteralPath $invalidDump) { Remove-Item -LiteralPath $invalidDump -Force }
 }
