@@ -4,6 +4,7 @@ import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { syncMarkdown } from "../src/sync-engine.ts";
 import { enqueueExplicitPathChange,recordObservedDelete,recordObservedFolderChange,recordObservedMove } from "../src/local-path-operation.ts";
 import { preparePathReview } from "../src/review-path-operation.ts";
+import { preparePreservedOperation } from "../src/preserved-operation.ts";
 import { RevisionConflictError,TransportError } from "../src/transport.ts";
 import { enqueueDeletedRestore,prepareDeletedRestore } from "../src/restore-deleted.ts";
 import { OperationJournal } from "../src/queue.ts";
@@ -128,6 +129,10 @@ test("two clients reconcile explicit move and delete while preserving local edit
   await enqueueExplicitPathChange(clients[0].options,{type:"move",from:"new.md",to:"final.md"});await syncMarkdown(clients[0].options);
   clients[1].transport.offline=false;await assert.rejects(syncMarkdown(clients[1].options));
   const outgoing=clients[1].options.storage(`out-${devices[1].replaceAll("-","")}`),beforeReview=clients[1].vault.files.size;
+  const queuedOperation=(await (await OperationJournal.load(outgoing)).pending())[0];
+  const preservedBase=clients[1].options.storage(`base-${devices[1].replaceAll("-","")}-${queuedOperation.operationId.replaceAll("-","")}`);
+  preservedBase.fail=true;await assert.rejects(preparePathReview(clients[1].options),/disk full/);preservedBase.fail=false;
+  assert.equal((await (await OperationJournal.load(outgoing)).pending()).length,1);
   outgoing.fail=true;await assert.rejects(preparePathReview(clients[1].options),/disk full/);
   assert.equal((await (await OperationJournal.load(outgoing)).pending()).length,1);assert.equal(clients[1].vault.files.size,beforeReview+2);
   outgoing.fail=false;
@@ -135,6 +140,8 @@ test("two clients reconcile explicit move and delete while preserving local edit
   assert.equal(clients[1].vault.files.size,beforeReview+2);
   assert.equal(queuedMove.type,"move");assert.equal(queuedMove.queued,true);assert.equal(queuedMove.queuedKind,"edit");
   assert.equal(clients[1].vault.files.get(queuedMove.queuedCopy),"queued edit");assert.equal(clients[1].vault.files.get("new.md"),"later edit");
+  const restoredQueued=await preparePreservedOperation(clients[1].options,queuedOperation.operationId);
+  assert.equal(clients[1].vault.files.get(restoredQueued),"queued edit");clients[1].vault.files.delete(restoredQueued);
   clients[1].vault.files.set("later-edit.md",clients[1].vault.files.get("new.md"));clients[1].vault.files.delete("new.md");clients[1].vault.files.set("final.md",clients[1].vault.files.get(queuedMove.copy));
   await syncMarkdown(clients[1].options);await syncMarkdown(clients[0].options);
   assert.equal(clients[0].vault.files.get(queuedMove.queuedCopy),"queued edit");assert.equal(clients[0].vault.files.get("later-edit.md"),"later edit");

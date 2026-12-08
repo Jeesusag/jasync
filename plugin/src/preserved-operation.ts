@@ -2,7 +2,12 @@ import { OperationJournal } from "./queue.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { decryptAttachment } from "./attachment-payload.ts";
 import { collisionKey } from "./paths.ts";
+import { openPathOperation } from "./path-operation.ts";
+import { EncryptedIndex } from "./encrypted-index.ts";
+import { decodeBase64 } from "./base64.ts";
+import { maxAttachmentBytes } from "./attachment-payload.ts";
 import type { PendingOperation } from "./queue";
+import type { IndexEntry } from "./encrypted-index";
 import type { SyncEngineOptions } from "./sync-engine";
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -33,12 +38,24 @@ export async function listPreservedOperations(device:string|null,directory:strin
 }
 /** Retain the original ciphertext independently of an editable review copy.
  * It is never sent automatically or removed by this module. */
-export async function preserveOperation(options:SyncEngineOptions,operation:PendingOperation):Promise<void>{
+export async function preserveOperation(options:SyncEngineOptions,operation:PendingOperation,base?:IndexEntry):Promise<void>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};check();
+  if(operation.kind==="delete" && !base)throw new Error("Preserved deletion requires its authenticated base");
+  if(base){
+    if(base.fileId!==operation.fileId || base.revision!==operation.baseRevision)throw new Error("Preserved base differs");
+    const baseName=`base-${options.deviceId.replace(/-/g,"")}-${operation.operationId.replace(/-/g,"")}`;
+    prefix(options.deviceId,operation.operationId);
+    const key=await options.deviceKey(options.deviceId,"index");check();
+    const saved=new EncryptedIndex(options.storage(baseName),key,options.vaultId,operation.fileId,options.configDir),current=await saved.get();check();
+    if(!current)await saved.put(base,null);
+    else if(JSON.stringify(current)!==JSON.stringify(base))throw new Error("Preserved base differs");
+    check();const reopenedBase=await new EncryptedIndex(options.storage(baseName),key,options.vaultId,operation.fileId,options.configDir).get();check();
+    if(JSON.stringify(reopenedBase)!==JSON.stringify(base))throw new Error("Preserved base verification failed");
+  }
   const name=prefix(options.deviceId,operation.operationId),journal=await OperationJournal.load(options.storage(name));check();
-  const base=await journal.confirmedBase(operation.fileId);check();
-  if(base==="0" && operation.baseRevision!=="0")await journal.advanceBase(operation.fileId,operation.baseRevision);
-  else if(base!==operation.baseRevision)throw new Error("Preserved operation base differs");
+  const journalBase=await journal.confirmedBase(operation.fileId);check();
+  if(journalBase==="0" && operation.baseRevision!=="0")await journal.advanceBase(operation.fileId,operation.baseRevision);
+  else if(journalBase!==operation.baseRevision)throw new Error("Preserved operation base differs");
   check();await journal.enqueue(operation);check();
   const reopened=await OperationJournal.load(options.storage(name)),items=await reopened.pending();check();
   if(items.length!==1 || Object.keys(operation).some(key=>items[0][key as keyof PendingOperation]!==operation[key as keyof PendingOperation]))throw new Error("Preserved operation verification failed");
@@ -48,13 +65,26 @@ export async function preserveOperation(options:SyncEngineOptions,operation:Pend
 export async function preparePreservedOperation(options:SyncEngineOptions,operationId:string,sourceDeviceId=options.deviceId):Promise<string>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};check();
   const journal=await OperationJournal.load(options.storage(prefix(sourceDeviceId,operationId))),items=await journal.pending();check();
-  if(items.length!==1 || items[0].operationId!==operationId || items[0].kind!=="put")throw new Error("Preserved operation unavailable");
+  if(items.length!==1 || items[0].operationId!==operationId)throw new Error("Preserved operation unavailable");
   const op=items[0],cursor=(BigInt(op.baseRevision)+1n).toString();
   const revision={cursor,file_id:op.fileId,operation_id:op.operationId,device_id:sourceDeviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
   const key=await options.deviceKey(sourceDeviceId,"content");check();
   let content:string|undefined,bytes:Uint8Array<ArrayBuffer>|undefined,path:string;
   try{const payload=await decryptMarkdownRevision(key,options.vaultId,revision);path=payload.path;content=payload.content;}
-  catch{const payload=await decryptAttachment(key,options.vaultId,revision,options.configDir);path=payload.path;bytes=payload.bytes;}
+  catch{
+    try{const payload=await decryptAttachment(key,options.vaultId,revision,options.configDir);path=payload.path;bytes=payload.bytes;}
+    catch{
+      const change=await openPathOperation(key,options.vaultId,revision,options.configDir);check();
+      if(change.type==="delete"){
+        const baseName=`base-${sourceDeviceId.replace(/-/g,"")}-${operationId.replace(/-/g,"")}`,indexKey=await options.deviceKey(sourceDeviceId,"index");check();
+        const base=await new EncryptedIndex(options.storage(baseName),indexKey,options.vaultId,op.fileId,options.configDir).get();check();
+        if(!base || base.deleted || base.revision!==op.baseRevision || base.path!==change.path)throw new Error("Preserved deletion base unavailable");
+        path=base.path;if(path.toLowerCase().endsWith(".md"))content=base.content;else bytes=decodeBase64(base.content,maxAttachmentBytes,true);
+      }else{
+        path=change.path;if(change.format==="markdown")content=change.content;else bytes=decodeBase64(change.content,maxAttachmentBytes,true);
+      }
+    }
+  }
   check();
   const ext=content!==undefined?"md":path.match(/\.([a-zA-Z0-9]{1,12})$/)?.[1]??"bin";
   const copy=`jasync-preserved-${operationId}.${ext}`,target=collisionKey(copy,options.configDir);let exists=false;

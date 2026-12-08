@@ -4,6 +4,7 @@ import { preserveOperation,preparePreservedOperation,listPreservedOperations } f
 import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { seal } from "../src/crypto.ts";
 import { encodeBase64 } from "../src/base64.ts";
+import { sealPathOperation } from "../src/path-operation.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",deviceId="20000000-0000-4000-8000-000000000001",fileId="40000000-0000-4000-8000-000000000001",operationId="30000000-0000-4000-8000-000000000001";
 class Storage{data=null;fail=false;writes=0;failAt=0;async read(){return this.data;}async replace(value){if(this.fail || ++this.writes===this.failAt)throw new Error("disk full");this.data=value;}}
@@ -44,4 +45,28 @@ test("inventory finds complete and interrupted archives without reading or chang
   await assert.rejects(listPreservedOperations(deviceId,directory,{list:async()=>({files:[`${stem}unexpected`],folders:[]})},()=>true),/Unrecognized/);
   await assert.rejects(listPreservedOperations(deviceId,directory,{list:async()=>({files:[files[0],files[0]],folders:[]})},()=>true),/Duplicate/);
   let active=true;await assert.rejects(listPreservedOperations(deviceId,directory,{list:async()=>{active=false;return {files,folders:[]};}},()=>active),/session closed/);
+});
+test("preserved deletes retain authenticated base bytes for Markdown and attachments",async()=>{
+  for(const [path,original] of [["sample.md","synthetic text"],["image.bin",encodeBase64(Uint8Array.of(0,128,255))]]){
+    const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),deviceKey=(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose);
+    const key=await deviceKey(deviceId,"content"),op=await sealPathOperation(key,vaultId,fileId,"7",{version:3,type:"delete",path});
+    const stores=new Map(),textFiles=new Map(),binaryFiles=new Map(),storage=name=>{if(!stores.has(name))stores.set(name,new Storage());return stores.get(name);};
+    const vault={allPaths:()=>[...textFiles.keys(),...binaryFiles.keys()],createText:async(p,value)=>{textFiles.set(p,value);}};
+    const binary={vault:{createBinary:async(p,value)=>{binaryFiles.set(p,value.slice());}},source:{readBinary:async p=>binaryFiles.get(p).slice()}};
+    const options={vaultId,deviceId,configDir:".obsidian",deviceKey,storage,vault,binary,source:{readText:async p=>textFiles.get(p)},isActive:()=>true};
+    const base={fileId,revision:"7",path,content:original};
+    await assert.rejects(preserveOperation(options,op),/requires its authenticated base/);
+    await preserveOperation(options,op,base);
+    const copy=await preparePreservedOperation(options,op.operationId);
+    if(path.endsWith(".md"))assert.equal(textFiles.get(copy),original);else assert.deepEqual(binaryFiles.get(copy),Uint8Array.of(0,128,255));
+  }
+});
+test("preserved move and restore operations export their authenticated content",async()=>{
+  for(const change of [{version:3,type:"move",from:"old.md",path:"new.md",format:"markdown",content:"moved"},{version:3,type:"restore",path:"old.md",format:"markdown",content:"restored"}]){
+    const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),deviceKey=(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose);
+    const op=await sealPathOperation(await deviceKey(deviceId,"content"),vaultId,fileId,"7",change);
+    const stores=new Map(),files=new Map(),storage=name=>{if(!stores.has(name))stores.set(name,new Storage());return stores.get(name);};
+    const options={vaultId,deviceId,configDir:".obsidian",deviceKey,storage,vault:{allPaths:()=>[...files.keys()],createText:async(path,value)=>{files.set(path,value);}},source:{readText:async path=>files.get(path)},isActive:()=>true};
+    await preserveOperation(options,op);const copy=await preparePreservedOperation(options,op.operationId);assert.equal(files.get(copy),change.content);
+  }
 });

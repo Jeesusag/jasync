@@ -11,6 +11,7 @@ import type { RemoteRevision } from "./transport";
 import type { PathOperation } from "./path-operation";
 import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
 import { maxAttachmentBytes } from "./attachment-payload.ts";
+import { preserveOperation } from "./preserved-operation.ts";
 
 type QueuedReview={queued:boolean;queuedCopy?:string;queuedKind?:string};
 export type PathReview=({type:"delete";path:string}|{type:"move";from:string;path:string;copy:string}|{type:"restore";path:string;copy:string})&QueuedReview;
@@ -53,6 +54,12 @@ async function preserveQueued(options:SyncEngineOptions,revision:RemoteRevision,
     const bytes=decodeBase64(saved.content,maxAttachmentBytes,true);
     if(!exists)await binary.vault.createBinary(copy,bytes);check();
     if(b64(await binary.source.readBinary(copy))!==saved.content)throw new Error("Queued copy verification failed");
+  }
+  check();await preserveOperation(options,pending,base);check();
+  if(saved.format==="markdown"){
+    if(await options.source.readText(copy)!==saved.content)throw new Error("Queued copy verification failed");
+  }else{
+    if(!options.binary || b64(await options.binary.source.readBinary(copy))!==saved.content)throw new Error("Queued copy verification failed");
   }
   check();await journal.discardPreservedConflict(pending.operationId,pending.fileId,pending.baseRevision);check();
   return {queuedCopy:copy,queuedKind:saved.kind};

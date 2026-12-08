@@ -188,7 +188,7 @@ export default class JasyncPlugin extends Plugin {
     }});
     this.addCommand({id:"recover-preserved-operation-experimental",name:"Recuperar operación conservada",callback:()=>{
       const modal=new Modal(this.app);modal.titleEl.setText("Recuperar operación conservada");
-      modal.contentEl.createEl("p",{text:"Introduce los identificadores del inventario. Si la operación pertenece al dispositivo actual, deja vacío el identificador de dispositivo. Se necesita la clave original de la bóveda."});
+      modal.contentEl.createEl("p",{text:"Introduce los identificadores del inventario. Si la operación pertenece al dispositivo actual, deja vacío el identificador de dispositivo. Se necesita la clave original de la bóveda. Para un borrado se recupera el contenido anterior, sin borrar archivos."});
       let id="",sourceDevice="";new Setting(modal.contentEl).setName("Identificador de operación").addText(input=>input.onChange(value=>{id=value.trim();}));
       new Setting(modal.contentEl).setName("Dispositivo original (opcional)").addText(input=>input.onChange(value=>{sourceDevice=value.trim();}));
       new Setting(modal.contentEl).addButton(button=>button.setButtonText("Preparar copia").onClick(()=>{
