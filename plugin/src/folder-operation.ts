@@ -16,6 +16,14 @@ export type FolderOperationV2 = PendingOperationV2 & {payloadFormat:4};
 export type FolderRevisionV2 = Omit<RemoteRevision,"protocol_version"> & {protocol_version:2;payload_format:4};
 export type CompatibleFolderRevision = RemoteRevision|FolderRevisionV2;
 
+/** A pending operation is authenticated by the reader before it is used. */
+export function pendingFolderRevision(op:PendingOperation,deviceId:string,cursor:string):CompatibleFolderRevision{
+  const common={cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,nonce:op.nonce,ciphertext:op.ciphertext};
+  if(op.protocolVersion===1)return {...common,protocol_version:1};
+  if(op.protocolVersion===2 && op.payloadFormat===4)return {...common,protocol_version:2,payload_format:4};
+  throw new Error("Queued operation is not a supported folder format");
+}
+
 const encoder=new TextEncoder(),maxPlain=65536,cursor=/^(0|[1-9][0-9]{0,18})$/;
 function canonical(value:unknown,configDir:string):FolderOperation{
   if(!value || typeof value!=="object" || Array.isArray(value))throw new Error("Invalid folder operation");

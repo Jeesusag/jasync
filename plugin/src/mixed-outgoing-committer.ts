@@ -6,11 +6,11 @@ import type { UploadCommitter } from "./upload";
  * prepare and commit; the version here is only an authenticated discriminator.
  * The owner must serialize queue mutations and negotiate compatibility first. */
 export class MixedOutgoingCommitter implements UploadCommitter {
-  private readonly key:CryptoKey;private readonly vaultId:string;private readonly files:UploadCommitter;private readonly folders:UploadCommitter;
-  constructor(key:CryptoKey,vaultId:string,files:UploadCommitter,folders:UploadCommitter){this.key=key;this.vaultId=vaultId;this.files=files;this.folders=folders;}
+  private readonly key:CryptoKey;private readonly vaultId:string;private readonly files:UploadCommitter;private readonly folders:UploadCommitter;private readonly deviceId:string|undefined;
+  constructor(key:CryptoKey,vaultId:string,files:UploadCommitter,folders:UploadCommitter,deviceId?:string){this.key=key;this.vaultId=vaultId;this.files=files;this.folders=folders;this.deviceId=deviceId;}
 
   private async delegate(operation:PendingOperation):Promise<UploadCommitter>{
-    return await pendingOperationVersion(this.key,this.vaultId,operation)===4?this.folders:this.files;
+    return await pendingOperationVersion(this.key,this.vaultId,operation,this.deviceId)===4?this.folders:this.files;
   }
   async prepare(input:PendingOperation):Promise<void>{
     const op={...input},delegate=await this.delegate(op);

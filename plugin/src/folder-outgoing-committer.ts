@@ -1,12 +1,11 @@
-import { requireLegacyOperation } from "./queue.ts";
-import { openFolderOperation } from "./folder-operation.ts";
+import { openCompatibleFolderOperation,pendingFolderRevision } from "./folder-operation.ts";
 import { folderRevisionProof } from "./folder-index-transition.ts";
 import { FolderRevisionApplier,previewFolderRevision } from "./folder-revision-applier.ts";
 import { recoverPendingFolderCreation } from "./local-folder-operation.ts";
 import { verifyResolvedFolderPath } from "./folder-path-check.ts";
 import { collisionKey } from "./paths.ts";
 import type { PendingOperation } from "./queue";
-import type { RemoteRevision } from "./transport";
+import type { CompatibleFolderRevision } from "./folder-operation";
 
 type Dependencies=Parameters<typeof recoverPendingFolderCreation>[0];
 
@@ -15,9 +14,8 @@ type Dependencies=Parameters<typeof recoverPendingFolderCreation>[0];
 export class FolderOutgoingCommitter{
   constructor(privateOptions:Dependencies){this.options=privateOptions;}
   private readonly options:Dependencies;
-  private revision(op:PendingOperation,cursor:string):RemoteRevision{
-    requireLegacyOperation(op);
-    return {cursor,file_id:op.fileId,operation_id:op.operationId,device_id:this.options.deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
+  private revision(op:PendingOperation,cursor:string):CompatibleFolderRevision{
+    return pendingFolderRevision(op,this.options.deviceId,cursor);
   }
   private async requireQueued(op:PendingOperation):Promise<void>{
     const pending=(await this.options.journal.pending()).find(item=>item.operationId===op.operationId),cancellation=await this.options.journal.cancellation();
@@ -27,7 +25,7 @@ export class FolderOutgoingCommitter{
   async prepare(input:PendingOperation):Promise<void>{
     const op={...input},options=this.options,configDir=options.configDir??".obsidian",check=()=>{if(!options.isActive())throw new Error("Sync session closed");};check();
     await this.requireQueued(op);check();
-    const candidate=(BigInt(op.baseRevision)+1n).toString(),operation=await openFolderOperation(options.contentKey,options.vaultId,this.revision(op,candidate),configDir);check();
+    const candidate=(BigInt(op.baseRevision)+1n).toString(),operation=await openCompatibleFolderOperation(options.contentKey,options.vaultId,this.revision(op,candidate),configDir);check();
     if(operation.action==="create")await recoverPendingFolderCreation(options,op);check();
     const entries=await options.catalog.list(),known=entries.find(entry=>entry.fileId===op.fileId),index=await (await options.indexFor(op.fileId)).get();check();
     const from=operation.action==="move"?operation.from:operation.path;

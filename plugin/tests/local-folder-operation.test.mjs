@@ -76,6 +76,38 @@ test("folder uploader retries identical ciphertext after a lost server acknowled
   assert.deepEqual(await s.journal.pending(),[op]);await new Uploader(s.journal,transport,new FolderOutgoingCommitter(s.options())).flush();
   assert.equal(calls,2);assert.deepEqual(await s.journal.pending(),[]);assert.equal((await (await s.indexFor(op.fileId)).get()).revision,"1");
 });
+test("v2 folder uploader retains its operation across a lost acknowledgement",async()=>{
+  const s=await setup();s.source.entries=[folder("a")];const op=await enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"a"},2);
+  assert.equal(op.protocolVersion,2);assert.equal(op.payloadFormat,4);
+  const folders=new FolderOutgoingCommitter(s.options()),files={prepare:async()=>{throw new Error("wrong delegate");},commit:async()=>{throw new Error("wrong delegate");}};
+  await assert.rejects(new MixedOutgoingCommitter(s.keys.content,vault,files,folders).prepare(op),/Device identity required/);
+  const mixed=new MixedOutgoingCommitter(s.keys.content,vault,files,folders,device);let calls=0;
+  const transport={submit:async input=>{assert.deepEqual(input,op);if(++calls===1)throw new Error("lost response");return "1";}};
+  await assert.rejects(new Uploader(s.journal,transport,mixed).flush(),/lost response/);
+  assert.deepEqual(await (await OperationJournal.load(s.queueStorage)).pending(),[op]);
+  await new Uploader(s.journal,transport,mixed).flush();
+  assert.equal((await (await s.indexFor(op.fileId)).get()).revision,"1");assert.deepEqual(await s.journal.pending(),[]);
+});
+test("v2 folder creation recovers after catalog persistence fails",async()=>{
+  const s=await setup();s.source.entries=[folder("a")];s.catStorage.fail=true;
+  await assert.rejects(enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"a"},2),/disk full/);
+  s.catStorage.fail=false;const [op]=await (await OperationJournal.load(s.queueStorage)).pending();assert.equal(op.protocolVersion,2);
+  await recoverPendingFolderCreation(s.options(),op);assert.equal((await s.catalog().list())[0].fileId,op.fileId);
+  await new Uploader(s.journal,{submit:async()=>"1"},new FolderOutgoingCommitter(s.options())).flush();
+  assert.equal((await (await s.indexFor(op.fileId)).get()).revision,"1");
+});
+test("v2 reviewed folder operations retain identity through move, delete and restore",async()=>{
+  const s=await setup();let id;
+  const actions=[{version:4,type:"folder",action:"create",path:"a"},{version:4,type:"folder",action:"move",from:"a",path:"b"},{version:4,type:"folder",action:"delete",path:"b"},{version:4,type:"folder",action:"restore",path:"b"}];
+  for(let i=0;i<actions.length;i++){
+    const action=actions[i];s.source.entries=action.action==="delete"?[]:[folder(action.path)];
+    const op=await enqueueReviewedFolderOperation(s.options(),action,2);id??=op.fileId;
+    assert.equal(op.fileId,id);assert.equal(op.baseRevision,String(i));assert.equal(op.payloadFormat,4);
+    await new Uploader(s.journal,{submit:async()=>String(i+1)},new FolderOutgoingCommitter(s.options())).flush();
+    const state=await (await s.indexFor(id)).get();assert.equal(state.revision,String(i+1));assert.equal(!!state.deleted,action.action==="delete");
+  }
+  assert.deepEqual(await s.journal.pending(),[]);
+});
 test("folder uploader recovers a move after index commit and catalog failure",async()=>{
   const s=await setup();s.source.entries=[folder("a")];const first=await enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"a"});
   await new Uploader(s.journal,{submit:async()=>"1"},new FolderOutgoingCommitter(s.options())).flush();

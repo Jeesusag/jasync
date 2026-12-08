@@ -11,13 +11,23 @@ import { FolderRevisionApplier,previewFolderRevision } from "../src/folder-revis
 import { applyPendingFolderReview } from "../src/review-pending-folder.ts";
 import { ObservedPathJournal } from "../src/observed-path-journal.ts";
 import { LockedPathGuard } from "../src/locked-path-guard.ts";
+import { enqueueReviewedFolderOperation } from "../src/local-folder-operation.ts";
+import { FolderOutgoingCommitter } from "../src/folder-outgoing-committer.ts";
+import { MixedOutgoingCommitter } from "../src/mixed-outgoing-committer.ts";
 
 const { JASYNC_LIVE_VAULT:vault, JASYNC_LIVE_DEVICE:device, JASYNC_LIVE_TOKEN:token, JASYNC_LIVE_URL:url } = process.env;
 const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
 const payload={version:4,type:"folder",action:"create",path:"synthetic-empty"};
-const op=await sealFolderOperationV2(key,vault,device,"ea000000-0000-4000-8000-000000000003","0",payload);
 const storage={data:null,async read(){return this.data;},async replace(value){this.data=value;}};
-const journal=await OperationJournal.load(storage);await journal.enqueue(op);
+const empty=()=>({data:null,async read(){return this.data;},async replace(value){this.data=value;}});
+const sendCatalogKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),sendIndexKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+const sendCatalogStorage=empty(),sendIndexStores=new Map(),sendCatalog=()=>new EncryptedCatalog(sendCatalogStorage,sendCatalogKey,vault,device,".obsidian",true);
+const sendIndex=async id=>{if(!sendIndexStores.has(id))sendIndexStores.set(id,empty());return new EncryptedFolderIndex(sendIndexStores.get(id),sendIndexKey,vault,id);};
+const sendSource={async listEntries(){return [{path:payload.path,kind:"folder"}];}};
+const journal=await OperationJournal.load(storage),sendOptions=journal=>({vaultId:vault,deviceId:device,source:sendSource,catalog:sendCatalog(),indexFor:sendIndex,journal,contentKey:key,isActive:()=>true});
+const op=await enqueueReviewedFolderOperation(sendOptions(journal),payload,2);
+const files={prepare:async()=>{throw new Error("unexpected file");},commit:async()=>{throw new Error("unexpected file");}};
+const committer=journal=>new MixedOutgoingCommitter(key,vault,files,new FolderOutgoingCommitter(sendOptions(journal)),device);
 let lost=true;
 const transport=new TransportV2(url,vault,device,token,async request=>{
   const response=await fetch(request.url,{method:request.method,headers:request.headers,body:request.body,redirect:"error"});
@@ -25,9 +35,10 @@ const transport=new TransportV2(url,vault,device,token,async request=>{
   if(request.method==="POST" && response.ok && lost){lost=false;throw new Error("synthetic lost acknowledgement");}
   return {status:response.status,text};
 },true);
-await assert.rejects(new Uploader(journal,transport).flush());
+await assert.rejects(new Uploader(journal,transport,committer(journal)).flush());
 const reopened=await OperationJournal.load(storage);assert.deepEqual(await reopened.pending(),[op]);
-assert.deepEqual(await new Uploader(reopened,transport).flush(),{sent:1,remaining:0});
+assert.deepEqual(await new Uploader(reopened,transport,committer(reopened)).flush(),{sent:1,remaining:0});
+assert.equal((await (await sendIndex(op.fileId)).get()).revision,"1");
 const revision=await transport.revision("1");
 assert.deepEqual(await transport.changes("0"),[revision]);
 const unrelated=await sealFolderOperationV2(key,vault,device,"ea000000-0000-4000-8000-000000000007","0",{version:4,type:"folder",action:"create",path:"synthetic-other"});
@@ -40,7 +51,6 @@ const catalog=()=>new EncryptedCatalog(catalogStore,catalogKey,vault,device,".ob
 const view={async listEntries(){return [{path:payload.path,kind:"folder"}];}};
 const folderApplier=()=>new FolderRevisionApplier(vault,view,catalog(),async()=>index(),async()=>key,()=>true),proof=(await previewFolderRevision(key,vault,revision)).proof;
 const applier={applyReviewed:async(item,approved)=>{applied++;await folderApplier().applyReviewed(item,approved);}};
-const empty=()=>({data:null,async read(){return this.data;},async replace(value){this.data=value;}});
 const intentKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
 const pathState={observed:new ObservedPathJournal(empty(),intentKey,vault,device),locked:new LockedPathGuard(empty())};
 const guard={vaultId:vault,deviceId:device,contentKey:key,keyFor:async()=>key,isActive:()=>true};
