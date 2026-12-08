@@ -53,6 +53,7 @@ func (a API) Handler() http.Handler {
 	pairing := newPairingLimiter()
 	mux.HandleFunc("POST /v1/pair/redeem", pairing.wrap(a.redeem))
 	mux.HandleFunc("POST /v1/pair/redeem-retryable", pairing.wrap(a.redeemRetryable))
+	mux.HandleFunc("POST /v1/pair/redeem-folder-v4", pairing.wrap(a.redeemFolderV4))
 	mux.HandleFunc("POST /v1/pair/cancel-retryable", pairing.wrap(a.cancelPairingRetryable))
 	mux.HandleFunc("POST /v1/vaults/{vault}/ws-ticket", tickets.wrap(a.issueEventTicket))
 	mux.HandleFunc("GET /v1/vaults/{vault}/events", streams.wrap(a.eventStream))
@@ -412,6 +413,10 @@ type retryablePairingBackend interface {
 	RedeemPairingRetryable(context.Context, []byte, string, []byte) (store.PairingResult, error)
 }
 
+type folderPairingBackend interface {
+	RedeemPairingWithFolderSupport(context.Context, []byte, string, []byte) (store.PairingResult, error)
+}
+
 type cancelPairingBackend interface {
 	CancelPairingRetryable(context.Context, []byte, string, []byte) error
 }
@@ -468,19 +473,36 @@ func (a API) cancelPairingRetryable(w http.ResponseWriter, r *http.Request) {
 // The requester must persist the invitation, identity and credential before
 // sending this request. This endpoint does not provide client-side durability.
 func (a API) redeemRetryable(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
 	backend, ok := a.Backend.(retryablePairingBackend)
 	if !ok {
+		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	a.redeemBound(w, r, backend.RedeemPairingRetryable)
+}
+
+// This separate route binds a folder-v4 declaration to the redemption. It is
+// reserved for clients that implement the full protocol; it is not attestation.
+func (a API) redeemFolderV4(w http.ResponseWriter, r *http.Request) {
+	backend, ok := a.Backend.(folderPairingBackend)
+	if !ok {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	a.redeemBound(w, r, backend.RedeemPairingWithFolderSupport)
+}
+
+func (a API) redeemBound(w http.ResponseWriter, r *http.Request, redeem func(context.Context, []byte, string, []byte) (store.PairingResult, error)) {
+	w.Header().Set("Cache-Control", "no-store")
 	code, device, token, ok := pairingRequest(w, r)
 	if !ok {
 		return
 	}
 	defer clear(code)
 	defer clear(token)
-	result, err := backend.RedeemPairingRetryable(r.Context(), code, device, token)
+	result, err := redeem(r.Context(), code, device, token)
 	if err != nil {
 		if errors.Is(err, store.ErrUnauthorized) {
 			http.Error(w, "invalid pairing", http.StatusUnauthorized)

@@ -87,6 +87,43 @@ paths:
         '401': {description: Invitación, identidad o credencial no aceptadas}
         '429': {description: Límite experimental compartido por conexión}
         '503': {description: Servicio no disponible}
+  /v1/pair/redeem-folder-v4:
+    post:
+      security: []
+      description: >-
+        Experimental y reservado a futuros clientes que implementen el
+        protocolo completo de carpetas versión 4. Declara esa capacidad en el
+        canje y la vincula a sus reintentos; no activa el formato ni constituye
+        una atestación. El complemento actual no debe utilizar esta ruta.
+        El cliente debe guardar los datos antes del primer envío y nunca
+        cambiar automáticamente de ruta tras un resultado incierto.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, device_id, token]
+              properties:
+                code: {$ref: '#/components/schemas/Token'}
+                device_id: {$ref: '#/components/schemas/UUID'}
+                token: {$ref: '#/components/schemas/Token'}
+      responses:
+        '200':
+          description: Identidad compatible vinculada o confirmada; no contiene la credencial.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [vault_id, device_id]
+                properties:
+                  vault_id: {$ref: '#/components/schemas/UUID'}
+                  device_id: {$ref: '#/components/schemas/UUID'}
+        '400': {description: Solicitud inválida}
+        '401': {description: Invitación, identidad, credencial o protocolo no aceptados}
+        '429': {description: Límite experimental compartido por conexión}
+        '503': {description: Servicio no disponible}
   /v1/pair/cancel-retryable:
     post:
       security: []

@@ -18,6 +18,57 @@ type retryPairBackend struct {
 	err   error
 }
 
+type folderPairBackend struct {
+	fakeBackend
+	calls int
+	err   error
+}
+
+func (b *folderPairBackend) RedeemPairingWithFolderSupport(_ context.Context, code []byte, id string, token []byte) (store.PairingResult, error) {
+	b.calls++
+	if len(code) != 32 || len(token) != 32 || id != device {
+		return store.PairingResult{}, errors.New("unexpected input")
+	}
+	return store.PairingResult{VaultID: vault, DeviceID: id}, b.err
+}
+
+func TestFolderPairingContractAndSharedLimit(t *testing.T) {
+	b := &folderPairBackend{}
+	h := (API{Backend: b}).Handler()
+	encoded := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	body := `{"code":"` + encoded + `","device_id":"` + device + `","token":"` + encoded + `"}`
+	request := func(path, value string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(value)))
+		return w
+	}
+	path := "/v1/pair/redeem-folder-v4"
+	if w := request(path, body+` {}`); w.Code != http.StatusBadRequest || b.calls != 0 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("ambiguous request: %d", w.Code)
+	}
+	if w := request(path, body); w.Code != http.StatusOK || b.calls != 1 || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), encoded) {
+		t.Fatalf("response: %d", w.Code)
+	}
+	b.err = store.ErrUnauthorized
+	if w := request(path, body); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthorized: %d", w.Code)
+	}
+	b.err = errors.New("synthetic backend error")
+	if w := request(path, body); w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "synthetic") {
+		t.Fatalf("backend error: %d", w.Code)
+	}
+	if w := request(path, strings.Replace(body, device, "invalid", 1)); w.Code != http.StatusUnauthorized || b.calls != 3 {
+		t.Fatalf("invalid input: %d", w.Code)
+	}
+	if w := request("/v1/pair/cancel-retryable", body); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("limit not shared: %d", w.Code)
+	}
+	h = (API{Backend: &fakeBackend{}}).Handler()
+	if w := request(path, body); w.Code != http.StatusServiceUnavailable || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unsupported backend: %d", w.Code)
+	}
+}
+
 type cancelPairBackend struct {
 	fakeBackend
 	calls int
