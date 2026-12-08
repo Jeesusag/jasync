@@ -38,6 +38,7 @@ const maxRequest = 36 * 1024 * 1024
 func (a API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	bulk := newConcurrencyLimiter(4)
+	cancellations := newConcurrencyLimiter(4)
 	a.events = newEventHub(a.Context, a.AllowedOrigin)
 	a.authFailures = newPairingLimiter()
 	a.authFailures.limit = 60
@@ -51,7 +52,7 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/vaults/{vault}/ws-ticket", tickets.wrap(a.issueEventTicket))
 	mux.HandleFunc("GET /v1/vaults/{vault}/events", streams.wrap(a.eventStream))
 	mux.HandleFunc("POST /v1/vaults/{vault}/operations", bulk.wrap(a.write))
-	mux.HandleFunc("POST /v1/vaults/{vault}/operations/{operation}/cancel", a.cancelOperation)
+	mux.HandleFunc("POST /v1/vaults/{vault}/operations/{operation}/cancel", cancellations.wrap(a.cancelOperation))
 	mux.HandleFunc("GET /v1/vaults/{vault}/changes", bulk.wrap(a.changes))
 	mux.HandleFunc("GET /v1/vaults/{vault}/snapshot", bulk.wrap(a.snapshot))
 	mux.HandleFunc("GET /v1/vaults/{vault}/recovery", a.getRecovery)

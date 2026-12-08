@@ -2,7 +2,7 @@ package api
 
 import "net/http"
 
-// A bounded in-process gate limits simultaneous large revision requests.
+// A bounded in-process gate limits simultaneous requests in a handler group.
 // It does not replace operator-configured network limits or storage quotas.
 type concurrencyLimiter struct{ slots chan struct{} }
 

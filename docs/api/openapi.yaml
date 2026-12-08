@@ -89,13 +89,13 @@ paths:
       description: >-
         Cancela de forma idempotente una operación todavía no confirmada. Si
         gana la carrera contra una escritura tardía, esta será rechazada. El
-        complemento todavía no integra este endpoint en el flujo de conflictos.
+        El complemento lo usa en la resolución experimental de colisiones iniciales.
       responses:
         '204': {description: Cancelación registrada o repetida por el mismo dispositivo}
         '400': {description: Identificador inválido}
         '401': {description: Credencial inválida o revocada}
         '409': {description: Operación confirmada o cancelación de otro dispositivo}
-        '429': {description: Límite de autenticación o de cancelaciones de la bóveda}
+        '429': {description: Límite de autenticación o concurrencia, o cuota de cancelaciones de la bóveda; la cuota responde con texto cancellation quota exceeded.}
         '503': {description: Servicio no disponible}
   /v1/vaults/{vault}/ws-ticket:
     parameters:

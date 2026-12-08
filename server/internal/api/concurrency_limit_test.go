@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"jasync/server/internal/store"
@@ -105,5 +106,69 @@ func TestAuthenticationGateBoundsConcurrentDatabaseChecks(t *testing.T) {
 	close(b.release)
 	for i := 0; i < 16; i++ {
 		<-done
+	}
+}
+
+type blockingCancelBackend struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b blockingCancelBackend) Authenticate(context.Context, string, []byte) (string, error) {
+	return device, nil
+}
+func (b blockingCancelBackend) Apply(context.Context, store.Operation) (int64, error) { return 1, nil }
+func (b blockingCancelBackend) Changes(context.Context, string, string, int64, int) ([]store.Revision, error) {
+	return nil, nil
+}
+func (b blockingCancelBackend) CancelOperation(ctx context.Context, _, _, _ string) error {
+	b.entered <- struct{}{}
+	select {
+	case <-b.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestCancellationConcurrencyBoundDoesNotBlockRevisionRequests(t *testing.T) {
+	b := blockingCancelBackend{entered: make(chan struct{}, 4), release: make(chan struct{})}
+	var release sync.Once
+	defer release.Do(func() { close(b.release) })
+	handler := (API{Backend: b}).Handler()
+	token := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	request := func(method, path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	path := "/v1/vaults/" + vault + "/operations/30000000-0000-4000-8000-000000000001/cancel"
+	done := make(chan int, 4)
+	for i := 0; i < 4; i++ {
+		go func() { done <- request("POST", path).Code }()
+	}
+	for i := 0; i < 4; i++ {
+		<-b.entered
+	}
+	limited := request("POST", path)
+	if limited.Code != http.StatusTooManyRequests || limited.Header().Get("Retry-After") == "" || limited.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("cancellation not bounded: %d", limited.Code)
+	}
+	if response := request("GET", "/v1/vaults/"+vault+"/changes"); response.Code != http.StatusOK {
+		t.Fatalf("revision requests blocked by cancellation traffic: %d", response.Code)
+	}
+	if response := request("GET", "/healthz"); response.Code != http.StatusNoContent {
+		t.Fatalf("health blocked by cancellation traffic: %d", response.Code)
+	}
+	release.Do(func() { close(b.release) })
+	for i := 0; i < 4; i++ {
+		if code := <-done; code != http.StatusNoContent {
+			t.Fatalf("cancellation failed: %d", code)
+		}
+	}
+	if response := request("POST", path); response.Code != http.StatusNoContent {
+		t.Fatalf("cancellation slot not released: %d", response.Code)
 	}
 }

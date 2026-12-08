@@ -49,6 +49,9 @@ export class TransportError extends Error {
 export class QuotaError extends TransportError {
   constructor(){super(429);this.name="QuotaError";this.message="La cuota de revisiones cifradas está llena; el operador debe revisarla.";}
 }
+export class CancellationQuotaError extends QuotaError {
+  constructor(){super();this.name="CancellationQuotaError";this.message="La cuota de cancelaciones está llena; el operador debe revisarla.";}
+}
 
 /** Credentials remain in memory; only loopback can opt in to insecure HTTP. */
 export class Transport {
@@ -65,6 +68,7 @@ export class Transport {
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const result = await this.request({url: `${this.root}/v1/vaults/${this.vault}/${endpoint}`,method,headers,body,throw:false});
     if (result.status === 429 && result.text.trim() === "quota exceeded") throw new QuotaError();
+    if (result.status === 429 && result.text.trim() === "cancellation quota exceeded") throw new CancellationQuotaError();
     if (result.status < 200 || result.status >= 300) throw new TransportError(result.status);
     if(noContent) { if(result.status!==204) throw new Error("Invalid server response"); return null; }
     try { return JSON.parse(result.text); } catch { throw new Error("Invalid server response"); }

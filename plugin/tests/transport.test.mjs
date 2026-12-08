@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { QuotaError,Transport, TransportError, redeemPairing } from "../src/transport.ts";
+import { CancellationQuotaError,QuotaError,Transport, TransportError, redeemPairing } from "../src/transport.ts";
 
 const vault="10000000-0000-4000-8000-000000000001", token="A".repeat(43);
 const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
@@ -21,6 +21,8 @@ test("cancellation requires an exact acknowledgement and preserves ambiguous out
   await assert.rejects(t.cancelOperation("../invalid"));assert.equal(requests.length,2);
   response={status:200,text:"{}"};await assert.rejects(t.cancelOperation(op.operationId),/Invalid server response/);
   response={status:409,text:"conflict"};await assert.rejects(t.cancelOperation(op.operationId),error=>error instanceof TransportError && error.status===409);
+  response={status:429,text:"cancellation quota exceeded\n"};await assert.rejects(t.cancelOperation(op.operationId),CancellationQuotaError);
+  response={status:429,text:"too many requests\n"};await assert.rejects(t.cancelOperation(op.operationId),error=>error instanceof TransportError && !(error instanceof QuotaError));
   response={status:503,text:"unavailable"};await assert.rejects(t.cancelOperation(op.operationId),error=>error instanceof TransportError && error.status===503);
 });
 test("requires TLS outside explicit loopback tests and rejects errors",async()=>{
