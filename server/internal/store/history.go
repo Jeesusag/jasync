@@ -27,7 +27,7 @@ func (s Store) revision(ctx context.Context, vaultID, deviceID string, cursor in
 		return Revision{}, err
 	}
 	var r Revision
-	err = tx.QueryRow(ctx, `SELECT cursor,file_id::text,operation_id::text,device_id::text,base_cursor,kind,protocol_version,nonce,ciphertext FROM revisions WHERE vault_id=$1 AND cursor=$2`, vaultID, cursor).Scan(&r.Cursor, &r.FileID, &r.OperationID, &r.DeviceID, &r.Base, &r.Kind, &r.ProtocolVersion, &r.Nonce, &r.Ciphertext)
+	err = tx.QueryRow(ctx, `SELECT cursor,file_id::text,operation_id::text,device_id::text,base_cursor,kind,protocol_version,nonce,ciphertext,payload_format FROM revisions WHERE vault_id=$1 AND cursor=$2`, vaultID, cursor).Scan(&r.Cursor, &r.FileID, &r.OperationID, &r.DeviceID, &r.Base, &r.Kind, &r.ProtocolVersion, &r.Nonce, &r.Ciphertext, &r.PayloadFormat)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Revision{}, ErrNotFound
 	}
@@ -60,14 +60,14 @@ func (s Store) history(ctx context.Context, vaultID, deviceID, fileID string, be
 	if err = lockRevisionDevice(ctx, tx, vaultID, deviceID, folderV4); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT cursor,file_id::text,operation_id::text,device_id::text,base_cursor,kind,protocol_version,nonce,ciphertext FROM revisions WHERE vault_id=$1 AND file_id=$2 AND ($3=0 OR cursor<$3) ORDER BY cursor DESC LIMIT 1`, vaultID, fileID, before)
+	rows, err := tx.Query(ctx, `SELECT cursor,file_id::text,operation_id::text,device_id::text,base_cursor,kind,protocol_version,nonce,ciphertext,payload_format FROM revisions WHERE vault_id=$1 AND file_id=$2 AND ($3=0 OR cursor<$3) ORDER BY cursor DESC LIMIT 1`, vaultID, fileID, before)
 	if err != nil {
 		return nil, err
 	}
 	var result []Revision
 	for rows.Next() {
 		var r Revision
-		if err = rows.Scan(&r.Cursor, &r.FileID, &r.OperationID, &r.DeviceID, &r.Base, &r.Kind, &r.ProtocolVersion, &r.Nonce, &r.Ciphertext); err != nil {
+		if err = rows.Scan(&r.Cursor, &r.FileID, &r.OperationID, &r.DeviceID, &r.Base, &r.Kind, &r.ProtocolVersion, &r.Nonce, &r.Ciphertext, &r.PayloadFormat); err != nil {
 			rows.Close()
 			return nil, err
 		}

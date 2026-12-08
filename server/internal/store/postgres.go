@@ -41,6 +41,7 @@ type Operation struct {
 	VaultID, DeviceID, ID, FileID string
 	Kind                          string
 	ProtocolVersion               int
+	PayloadFormat                 int // zero means absent on historical version 1
 	Base                          int64
 	Nonce, Ciphertext             []byte
 }
@@ -53,6 +54,7 @@ type Revision struct {
 	Base            int64  `json:"base_revision,string"`
 	Kind            string `json:"kind"`
 	ProtocolVersion int    `json:"protocol_version"`
+	PayloadFormat   *int   `json:"payload_format,omitempty"`
 	Nonce           []byte `json:"nonce"`
 	Ciphertext      []byte `json:"ciphertext"`
 }
@@ -124,14 +126,14 @@ func (s Store) changes(ctx context.Context, vaultID, deviceID string, after int6
 	if after > cursor {
 		return nil, ErrInvalid
 	}
-	rows, err := tx.Query(ctx, `SELECT cursor,file_id::text,operation_id::text,device_id::text,base_cursor,kind,protocol_version,nonce,ciphertext FROM revisions WHERE vault_id=$1 AND cursor>$2 ORDER BY cursor LIMIT $3`, vaultID, after, limit)
+	rows, err := tx.Query(ctx, `SELECT cursor,file_id::text,operation_id::text,device_id::text,base_cursor,kind,protocol_version,nonce,ciphertext,payload_format FROM revisions WHERE vault_id=$1 AND cursor>$2 ORDER BY cursor LIMIT $3`, vaultID, after, limit)
 	if err != nil {
 		return nil, err
 	}
 	var revisions []Revision
 	for rows.Next() {
 		var r Revision
-		if err := rows.Scan(&r.Cursor, &r.FileID, &r.OperationID, &r.DeviceID, &r.Base, &r.Kind, &r.ProtocolVersion, &r.Nonce, &r.Ciphertext); err != nil {
+		if err := rows.Scan(&r.Cursor, &r.FileID, &r.OperationID, &r.DeviceID, &r.Base, &r.Kind, &r.ProtocolVersion, &r.Nonce, &r.Ciphertext, &r.PayloadFormat); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -151,7 +153,11 @@ func (s Store) changes(ctx context.Context, vaultID, deviceID string, after int6
 // digest encodes each field with a length prefix to prevent ambiguous concatenation.
 func digest(op Operation) [32]byte {
 	h := sha256.New()
-	for _, field := range [][]byte{[]byte(op.VaultID), []byte(op.DeviceID), []byte(op.ID), []byte(op.FileID), []byte(op.Kind), binary.BigEndian.AppendUint64(nil, uint64(op.ProtocolVersion)), binary.BigEndian.AppendUint64(nil, uint64(op.Base)), op.Nonce, op.Ciphertext} {
+	fields := [][]byte{[]byte(op.VaultID), []byte(op.DeviceID), []byte(op.ID), []byte(op.FileID), []byte(op.Kind), binary.BigEndian.AppendUint64(nil, uint64(op.ProtocolVersion)), binary.BigEndian.AppendUint64(nil, uint64(op.Base)), op.Nonce, op.Ciphertext}
+	if op.ProtocolVersion == 2 {
+		fields = append(fields, []byte("jasync-payload-format-v2"), binary.BigEndian.AppendUint64(nil, uint64(op.PayloadFormat)))
+	}
+	for _, field := range fields {
 		var size [8]byte
 		binary.BigEndian.PutUint64(size[:], uint64(len(field)))
 		h.Write(size[:])
@@ -166,7 +172,11 @@ func digest(op Operation) [32]byte {
 // same framed fields as operation deduplication. It is not an authentication
 // mechanism for an untrusted server.
 func RevisionDigest(vaultID string, revision Revision) [32]byte {
-	return digest(Operation{VaultID: vaultID, DeviceID: revision.DeviceID, ID: revision.OperationID, FileID: revision.FileID, Kind: revision.Kind, ProtocolVersion: revision.ProtocolVersion, Base: revision.Base, Nonce: revision.Nonce, Ciphertext: revision.Ciphertext})
+	format := 0
+	if revision.PayloadFormat != nil {
+		format = *revision.PayloadFormat
+	}
+	return digest(Operation{VaultID: vaultID, DeviceID: revision.DeviceID, ID: revision.OperationID, FileID: revision.FileID, Kind: revision.Kind, ProtocolVersion: revision.ProtocolVersion, PayloadFormat: format, Base: revision.Base, Nonce: revision.Nonce, Ciphertext: revision.Ciphertext})
 }
 
 // Apply takes the vault lock before checking authorization. Revocation must take
@@ -181,7 +191,8 @@ func (s Store) ApplyFolderV4(ctx context.Context, op Operation) (int64, error) {
 }
 
 func (s Store) apply(ctx context.Context, op Operation, folderV4 bool) (int64, error) {
-	if op.Base < 0 || (op.Kind != "put" && op.Kind != "delete") || op.ProtocolVersion != 1 || len(op.Nonce) != 12 || len(op.Ciphertext) < 16 || len(op.Ciphertext) > 25*1024*1024+16 {
+	validFormat := (op.ProtocolVersion == 1 && op.PayloadFormat == 0) || (folderV4 && op.ProtocolVersion == 2 && op.PayloadFormat >= 1 && op.PayloadFormat <= 4)
+	if op.Base < 0 || (op.Kind != "put" && op.Kind != "delete") || !validFormat || len(op.Nonce) != 12 || len(op.Ciphertext) < 16 || len(op.Ciphertext) > 25*1024*1024+16 {
 		return 0, ErrInvalid
 	}
 	tx, err := s.DB.Begin(ctx)
@@ -222,6 +233,11 @@ func (s Store) apply(ctx context.Context, op Operation, folderV4 bool) (int64, e
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return 0, err
+	}
+	// After activation an old envelope may be acknowledged only if it was
+	// already committed before the transition. New writes require bound format.
+	if folderV4 && op.ProtocolVersion == 1 {
+		return 0, ErrInvalid
 	}
 	var cancelled bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cancelled_operations WHERE vault_id=$1 AND operation_id=$2)`, op.VaultID, op.ID).Scan(&cancelled); err != nil {
@@ -267,7 +283,7 @@ func (s Store) apply(ctx context.Context, op Operation, folderV4 bool) (int64, e
 		return 0, fmt.Errorf("cursor exhausted")
 	}
 	cursor++
-	_, err = tx.Exec(ctx, `INSERT INTO revisions (vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, op.VaultID, cursor, op.FileID, op.Base, op.DeviceID, op.ID, op.Kind, op.ProtocolVersion, op.Nonce, op.Ciphertext)
+	_, err = tx.Exec(ctx, `INSERT INTO revisions (vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext,payload_format) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,0))`, op.VaultID, cursor, op.FileID, op.Base, op.DeviceID, op.ID, op.Kind, op.ProtocolVersion, op.Nonce, op.Ciphertext, op.PayloadFormat)
 	if err != nil {
 		return 0, err
 	}

@@ -55,14 +55,72 @@ func TestFolderAwareRevisionTransactionsEnforceModeAndCapability(t *testing.T) {
 	if cursor, err := s.ApplyFolderV4(ctx, op); err != nil || cursor != 1 {
 		t.Fatalf("v4 retry historical operation: %d %v", cursor, err)
 	}
+	newLegacy := op
+	newLegacy.ID = "e9000000-0000-4000-8000-000000000046"
+	if _, err = s.ApplyFolderV4(ctx, newLegacy); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("new legacy write accepted after activation: %v", err)
+	}
+	v2 := op
+	v2.ID = "e9000000-0000-4000-8000-000000000043"
+	v2.FileID = "e9000000-0000-4000-8000-000000000044"
+	v2.ProtocolVersion = 2
+	v2.PayloadFormat = 4
+	if _, err = s.Apply(ctx, v2); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("legacy path accepted v2: %v", err)
+	}
+	if cursor, err := s.ApplyFolderV4(ctx, v2); err != nil || cursor != 2 {
+		t.Fatalf("v2 write: %d %v", cursor, err)
+	}
+	if cursor, err := s.ApplyFolderV4(ctx, v2); err != nil || cursor != 2 {
+		t.Fatalf("v2 replay: %d %v", cursor, err)
+	}
+	different := v2
+	different.PayloadFormat = 3
+	if _, err = s.ApplyFolderV4(ctx, different); !errors.Is(err, ErrOperationReuse) {
+		t.Fatalf("changed format replay accepted: %v", err)
+	}
+	for _, format := range []int{0, 5} {
+		invalid := v2
+		invalid.ID = "e9000000-0000-4000-8000-000000000045"
+		invalid.PayloadFormat = format
+		if _, err = s.ApplyFolderV4(ctx, invalid); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("invalid format %d: %v", format, err)
+		}
+	}
+	check := func(r Revision) {
+		t.Helper()
+		if r.ProtocolVersion != 2 || r.PayloadFormat == nil || *r.PayloadFormat != 4 {
+			t.Fatalf("v2 metadata missing: %+v", r)
+		}
+	}
+	r, err := s.RevisionFolderV4(ctx, vault, device, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(r)
+	if rows, err := s.ChangesFolderV4(ctx, vault, device, 1, 1); err != nil || len(rows) != 1 {
+		t.Fatalf("v2 changes: %d %v", len(rows), err)
+	} else {
+		check(rows[0])
+	}
+	if rows, err := s.HistoryFolderV4(ctx, vault, device, v2.FileID, 0); err != nil || len(rows) != 1 {
+		t.Fatalf("v2 history: %d %v", len(rows), err)
+	} else {
+		check(rows[0])
+	}
+	if cut, rows, err := s.SnapshotPageFolderV4(ctx, vault, device, nil, &op.FileID); err != nil || cut != 2 || len(rows) != 1 {
+		t.Fatalf("v2 snapshot: %d %d %v", cut, len(rows), err)
+	} else {
+		check(rows[0])
+	}
 	if rows, err := s.ChangesFolderV4(ctx, vault, device, 0, 1); err != nil || len(rows) != 1 {
 		t.Fatalf("v4 changes: %d %v", len(rows), err)
 	}
-	if cut, rows, err := s.SnapshotPageFolderV4(ctx, vault, device, nil, nil); err != nil || cut != 1 || len(rows) != 1 {
+	if cut, rows, err := s.SnapshotPageFolderV4(ctx, vault, device, nil, nil); err != nil || cut != 2 || len(rows) != 1 {
 		t.Fatalf("v4 snapshot: %d %d %v", cut, len(rows), err)
 	}
-	if _, err = s.RevisionFolderV4(ctx, vault, device, 1); err != nil {
-		t.Fatal(err)
+	if old, err := s.RevisionFolderV4(ctx, vault, device, 1); err != nil || old.PayloadFormat != nil || old.ProtocolVersion != 1 {
+		t.Fatalf("historical revision changed: %v", err)
 	}
 	if rows, err := s.HistoryFolderV4(ctx, vault, device, op.FileID, 0); err != nil || len(rows) != 1 {
 		t.Fatalf("v4 history: %d %v", len(rows), err)

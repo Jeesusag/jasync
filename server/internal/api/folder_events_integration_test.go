@@ -95,7 +95,7 @@ func TestFolderEventsWithPostgres(t *testing.T) {
 	if err = wsjson.Read(ctx, conn, &message); err != nil || message["type"] != "ready" {
 		t.Fatalf("v2 ready: %v", err)
 	}
-	body := `{"operation_id":"e9000000-0000-4000-8000-000000000047","file_id":"e9000000-0000-4000-8000-000000000048","base_revision":"0","kind":"put","protocol_version":1,"nonce":"AAAAAAAAAAAAAAAA","ciphertext":"AAAAAAAAAAAAAAAAAAAAAA=="}`
+	body := `{"operation_id":"e9000000-0000-4000-8000-000000000047","file_id":"e9000000-0000-4000-8000-000000000048","base_revision":"0","kind":"put","protocol_version":2,"payload_format":4,"nonce":"AAAAAAAAAAAAAAAA","ciphertext":"AAAAAAAAAAAAAAAAAAAAAA=="}`
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v2/vaults/"+vault+"/operations", bytes.NewBufferString(body))
 	if err != nil {
 		t.Fatal(err)

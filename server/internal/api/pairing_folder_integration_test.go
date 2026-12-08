@@ -111,7 +111,7 @@ func TestFolderPairingHTTPWithEnabledFence(t *testing.T) {
 		t.Fatal("legacy changes allowed after activation")
 	}
 	file, op, cancelID := "e9000000-0000-4000-8000-000000000043", "e9000000-0000-4000-8000-000000000044", "e9000000-0000-4000-8000-000000000045"
-	operation, err := json.Marshal(map[string]any{"operation_id": op, "file_id": file, "base_revision": "0", "kind": "put", "protocol_version": 1, "nonce": make([]byte, 12), "ciphertext": make([]byte, 16)})
+	operation, err := json.Marshal(map[string]any{"operation_id": op, "file_id": file, "base_revision": "0", "kind": "put", "protocol_version": 2, "payload_format": 4, "nonce": make([]byte, 12), "ciphertext": make([]byte, 16)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +128,28 @@ func TestFolderPairingHTTPWithEnabledFence(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("v2 operation %d: %d", i, w.Code)
 		}
+	}
+	w := call(http.MethodGet, base+"/revisions/1", nil)
+	var stored store.Revision
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &stored) != nil || stored.ProtocolVersion != 2 || stored.PayloadFormat == nil || *stored.PayloadFormat != 4 {
+		t.Fatalf("v2 metadata missing: %d", w.Code)
+	}
+	changed, err := json.Marshal(map[string]any{"operation_id": op, "file_id": file, "base_revision": "0", "kind": "put", "protocol_version": 2, "payload_format": 3, "nonce": make([]byte, 12), "ciphertext": make([]byte, 16)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w = call(http.MethodPost, base+"/operations", changed); w.Code != http.StatusConflict {
+		t.Fatalf("changed v2 format accepted: %d", w.Code)
+	}
+	missing, err := json.Marshal(map[string]any{"operation_id": op, "file_id": file, "base_revision": "0", "kind": "put", "protocol_version": 2, "nonce": make([]byte, 12), "ciphertext": make([]byte, 16)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w = call(http.MethodPost, base+"/operations", missing); w.Code != http.StatusBadRequest {
+		t.Fatalf("missing format accepted: %d", w.Code)
+	}
+	if w = call(http.MethodPost, "/v1/vaults/"+vault+"/operations", operation); w.Code != http.StatusBadRequest {
+		t.Fatalf("v1 route accepted v2 body: %d", w.Code)
 	}
 	for _, path := range []string{"/changes?after=0", "/snapshot", "/revisions/1", "/revisions/1/digest", "/files/" + file + "/revisions"} {
 		if w := call(http.MethodGet, base+path, nil); w.Code != http.StatusOK {

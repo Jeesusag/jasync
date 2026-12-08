@@ -52,8 +52,8 @@ func (s Store) snapshotPage(ctx context.Context, vaultID, deviceID string, cut *
 	if selected > current {
 		return 0, nil, ErrInvalid
 	}
-	rows, err := tx.Query(ctx, `SELECT cursor,file_id::text,operation_id::text,device_id::text,base_cursor,kind,protocol_version,nonce,ciphertext
-		FROM (SELECT DISTINCT ON (file_id) cursor,file_id,operation_id,device_id,base_cursor,kind,protocol_version,nonce,ciphertext
+	rows, err := tx.Query(ctx, `SELECT cursor,file_id::text,operation_id::text,device_id::text,base_cursor,kind,protocol_version,nonce,ciphertext,payload_format
+		FROM (SELECT DISTINCT ON (file_id) cursor,file_id,operation_id,device_id,base_cursor,kind,protocol_version,nonce,ciphertext,payload_format
 		      FROM revisions WHERE vault_id=$1 AND cursor<=$2 AND ($3::uuid IS NULL OR file_id>$3::uuid)
 		      ORDER BY file_id,cursor DESC) AS latest ORDER BY file_id LIMIT 1`, vaultID, selected, after)
 	if err != nil {
@@ -62,7 +62,7 @@ func (s Store) snapshotPage(ctx context.Context, vaultID, deviceID string, cut *
 	var revisions []Revision
 	for rows.Next() {
 		var r Revision
-		if err = rows.Scan(&r.Cursor, &r.FileID, &r.OperationID, &r.DeviceID, &r.Base, &r.Kind, &r.ProtocolVersion, &r.Nonce, &r.Ciphertext); err != nil {
+		if err = rows.Scan(&r.Cursor, &r.FileID, &r.OperationID, &r.DeviceID, &r.Base, &r.Kind, &r.ProtocolVersion, &r.Nonce, &r.Ciphertext, &r.PayloadFormat); err != nil {
 			rows.Close()
 			return 0, nil, err
 		}

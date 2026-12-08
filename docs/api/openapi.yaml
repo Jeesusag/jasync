@@ -476,7 +476,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/Operation'}
+            schema: {$ref: '#/components/schemas/OperationCompat'}
       responses:
         '200':
           description: Cursor confirmado o devuelto por un reintento idéntico.
@@ -532,7 +532,7 @@ paths:
           schema: {$ref: '#/components/schemas/Cursor'}
           description: Cursor de corte; por defecto cero.
       responses:
-        '200': {$ref: '#/components/responses/RevisionPage'}
+        '200': {$ref: '#/components/responses/RevisionPageCompat'}
         '400': {description: Cursor inválido}
         '401': {description: Credencial inválida o revocada}
         '429': {description: Límite de autenticación o solicitudes simultáneas}
@@ -565,7 +565,7 @@ paths:
                 required: [cut, items, next_after]
                 properties:
                   cut: {$ref: '#/components/schemas/Cursor'}
-                  items: {type: array, maxItems: 1, items: {$ref: '#/components/schemas/Revision'}}
+                  items: {type: array, maxItems: 1, items: {$ref: '#/components/schemas/RevisionCompat'}}
                   next_after: {type: string, description: ID de continuación o cadena vacía.}
         '400': {description: Corte o continuación inválidos}
         '401': {description: Credencial inválida o revocada}
@@ -585,7 +585,7 @@ paths:
           description: Revisión cifrada de la bóveda.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Revision'}
+              schema: {$ref: '#/components/schemas/RevisionCompat'}
         '400': {description: Cursor inválido}
         '401': {description: Credencial inválida o revocada}
         '404': {description: Revisión inexistente}
@@ -633,7 +633,7 @@ paths:
           schema: {$ref: '#/components/schemas/Cursor'}
           description: Cursor exclusivo; cero solicita la revisión más reciente.
       responses:
-        '200': {$ref: '#/components/responses/RevisionPage'}
+        '200': {$ref: '#/components/responses/RevisionPageCompat'}
         '400': {description: Identificador o cursor inválido}
         '401': {description: Credencial inválida o revocada}
         '429': {description: Límite de autenticación o solicitudes simultáneas}
@@ -691,6 +691,14 @@ components:
             type: array
             maxItems: 1
             items: {$ref: '#/components/schemas/Revision'}
+    RevisionPageCompat:
+      description: Página de revisiones históricas versión 1 o del nuevo sobre versión 2.
+      content:
+        application/json:
+          schema:
+            type: array
+            maxItems: 1
+            items: {$ref: '#/components/schemas/RevisionCompat'}
   schemas:
     ServerCapabilities:
       type: object
@@ -752,6 +760,43 @@ components:
         protocol_version: {type: integer, enum: [1]}
         nonce: {type: string, format: byte, description: 12 bytes codificados en base64.}
         ciphertext: {type: string, format: byte, description: Entre 16 y 26214416 bytes cifrados codificados en base64.}
+    OperationCompat:
+      description: La versión 1 solo se admite para reintentar una operación confirmada antes de la transición.
+      oneOf:
+        - $ref: '#/components/schemas/Operation'
+        - $ref: '#/components/schemas/OperationV2'
+    OperationV2:
+      type: object
+      additionalProperties: false
+      required: [operation_id, file_id, base_revision, kind, protocol_version, payload_format, nonce, ciphertext]
+      properties:
+        operation_id: {$ref: '#/components/schemas/UUID'}
+        file_id: {$ref: '#/components/schemas/UUID'}
+        base_revision: {$ref: '#/components/schemas/Cursor'}
+        kind: {type: string, enum: [put, delete]}
+        protocol_version: {type: integer, enum: [2]}
+        payload_format: {type: integer, minimum: 1, maximum: 4}
+        nonce: {type: string, format: byte, description: 12 bytes codificados en base64.}
+        ciphertext: {type: string, format: byte, description: Entre 16 y 26214416 bytes codificados en base64.}
+    RevisionCompat:
+      oneOf:
+        - $ref: '#/components/schemas/Revision'
+        - $ref: '#/components/schemas/RevisionV2'
+    RevisionV2:
+      type: object
+      additionalProperties: false
+      required: [cursor, file_id, operation_id, device_id, base_revision, kind, protocol_version, payload_format, nonce, ciphertext]
+      properties:
+        cursor: {$ref: '#/components/schemas/Cursor'}
+        file_id: {$ref: '#/components/schemas/UUID'}
+        operation_id: {$ref: '#/components/schemas/UUID'}
+        device_id: {$ref: '#/components/schemas/UUID'}
+        base_revision: {$ref: '#/components/schemas/Cursor'}
+        kind: {type: string, enum: [put, delete]}
+        protocol_version: {type: integer, enum: [2]}
+        payload_format: {type: integer, minimum: 1, maximum: 4}
+        nonce: {type: string, format: byte}
+        ciphertext: {type: string, format: byte}
     Revision:
       type: object
       required: [cursor, file_id, operation_id, device_id, base_revision, kind, protocol_version, nonce, ciphertext]

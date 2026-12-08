@@ -276,6 +276,25 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 	if w = request(http.MethodGet, recoveryPath, tokens[1], nil); w.Code != http.StatusUnauthorized {
 		t.Fatalf("revoked recovery read: %d", w.Code)
 	}
+	// A separate synthetic vault exercises the new metadata through backup.
+	v2 := syntheticV2Operation()
+	s := store.Store{DB: conn}
+	if err = s.Bootstrap(ctx, v2.VaultID, v2.DeviceID, bytes.Repeat([]byte{0x65}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetFolderCapability(ctx, v2.VaultID, v2.DeviceID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `UPDATE vaults SET folder_v4_enabled=true WHERE id=$1`, v2.VaultID); err != nil {
+		t.Fatal(err)
+	}
+	if cursor, err := s.ApplyFolderV4(ctx, v2); err != nil || cursor != 1 {
+		t.Fatalf("seed v2 revision: %d %v", cursor, err)
+	}
+}
+
+func syntheticV2Operation() store.Operation {
+	return store.Operation{VaultID: "ed000000-0000-4000-8000-000000000001", DeviceID: "ed000000-0000-4000-8000-000000000002", ID: "ed000000-0000-4000-8000-000000000003", FileID: "ed000000-0000-4000-8000-000000000004", Kind: "put", ProtocolVersion: 2, PayloadFormat: 4, Nonce: bytes.Repeat([]byte{0x61}, 12), Ciphertext: bytes.Repeat([]byte{0x62}, 16)}
 }
 
 func TestRestoredSyntheticRevision(t *testing.T) {
@@ -295,6 +314,15 @@ func TestRestoredSyntheticRevision(t *testing.T) {
 	}
 	if err = migrations.Verify(ctx, conn); err != nil {
 		t.Fatalf("restored schema verification: %v", err)
+	}
+	v2 := syntheticV2Operation()
+	restoredV2 := store.Store{DB: conn}
+	versioned, err := restoredV2.RevisionFolderV4(ctx, v2.VaultID, v2.DeviceID, 1)
+	if err != nil || versioned.ProtocolVersion != 2 || versioned.PayloadFormat == nil || *versioned.PayloadFormat != v2.PayloadFormat || !bytes.Equal(versioned.Nonce, v2.Nonce) || !bytes.Equal(versioned.Ciphertext, v2.Ciphertext) {
+		t.Fatalf("restored v2 revision metadata or content differs: %v", err)
+	}
+	if cursor, err := restoredV2.ApplyFolderV4(ctx, v2); err != nil || cursor != 1 {
+		t.Fatalf("restored v2 retry: %d %v", cursor, err)
 	}
 	v := "11000000-0000-4000-8000-000000000001"
 	f := "33000000-0000-4000-8000-000000000001"

@@ -23,13 +23,13 @@ type Backend interface {
 }
 
 type API struct {
-	Backend       Backend
-	Context       context.Context
-	AllowedOrigin string
-	events        *eventHub
-	authFailures  *pairingLimiter
-	authGate      chan struct{}
-	folderEvents  bool
+	Backend        Backend
+	Context        context.Context
+	AllowedOrigin  string
+	events         *eventHub
+	authFailures   *pairingLimiter
+	authGate       chan struct{}
+	folderProtocol bool
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -77,7 +77,7 @@ func (a API) Handler() http.Handler {
 	folderEvent, _ := a.Backend.(folderEventBackend)
 	folderAPI := a
 	folderAPI.Backend = folderRevisionAdapter{Backend: a.Backend, folder: folderBackend, event: folderEvent}
-	folderAPI.folderEvents = true
+	folderAPI.folderProtocol = true
 	mux.HandleFunc("POST /v2/vaults/{vault}/ws-ticket", tickets.wrap(folderAPI.issueEventTicket))
 	mux.HandleFunc("GET /v2/vaults/{vault}/events", streams.wrap(folderAPI.eventStream))
 	mux.HandleFunc("POST /v2/vaults/{vault}/operations", bulk.wrap(folderAPI.write))
@@ -659,6 +659,7 @@ type writeRequest struct {
 	Base            int64  `json:"base_revision,string"`
 	Kind            string `json:"kind"`
 	ProtocolVersion int    `json:"protocol_version"`
+	PayloadFormat   *int   `json:"payload_format,omitempty"`
 	Nonce           []byte `json:"nonce"`
 	Ciphertext      []byte `json:"ciphertext"`
 }
@@ -696,6 +697,8 @@ func decodeWriteRequest(decoder *json.Decoder) (writeRequest, error) {
 			err = decoder.Decode(&req.Kind)
 		case "protocol_version":
 			err = decoder.Decode(&req.ProtocolVersion)
+		case "payload_format":
+			err = decoder.Decode(&req.PayloadFormat)
 		case "nonce":
 			err = decoder.Decode(&req.Nonce)
 		case "ciphertext":
@@ -719,7 +722,8 @@ func decodeWriteRequest(decoder *json.Decoder) (writeRequest, error) {
 	if err != nil {
 		return req, err
 	}
-	if end != json.Delim('}') || len(seen) != 7 {
+	validFormat := (req.ProtocolVersion == 1 && len(seen) == 7 && !seen["payload_format"]) || (req.ProtocolVersion == 2 && len(seen) == 8 && req.PayloadFormat != nil && *req.PayloadFormat >= 1 && *req.PayloadFormat <= 4)
+	if end != json.Delim('}') || !validFormat {
 		return req, invalid
 	}
 	return req, nil
@@ -750,7 +754,15 @@ func (a API) write(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
-	op := store.Operation{VaultID: r.PathValue("vault"), DeviceID: device, ID: req.ID, FileID: req.FileID, Base: req.Base, Kind: req.Kind, ProtocolVersion: req.ProtocolVersion, Nonce: req.Nonce, Ciphertext: req.Ciphertext}
+	if req.ProtocolVersion == 2 && !a.folderProtocol {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	format := 0
+	if req.PayloadFormat != nil {
+		format = *req.PayloadFormat
+	}
+	op := store.Operation{VaultID: r.PathValue("vault"), DeviceID: device, ID: req.ID, FileID: req.FileID, Base: req.Base, Kind: req.Kind, ProtocolVersion: req.ProtocolVersion, PayloadFormat: format, Nonce: req.Nonce, Ciphertext: req.Ciphertext}
 	cursor, err := a.Backend.Apply(r.Context(), op)
 	if err != nil {
 		switch {
@@ -767,7 +779,7 @@ func (a API) write(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	a.events.publish(op.VaultID, a.folderEvents)
+	a.events.publish(op.VaultID, a.folderProtocol)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		Cursor int64 `json:"cursor,string"`

@@ -136,7 +136,7 @@ func (a API) issueEventTicket(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	ticket, err := a.events.issue(r.PathValue("vault"), device, a.folderEvents)
+	ticket, err := a.events.issue(r.PathValue("vault"), device, a.folderProtocol)
 	if err != nil {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
@@ -190,7 +190,7 @@ func (a API) eventStream(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(websocket.StatusPolicyViolation, "authentication required")
 		return
 	}
-	device, ok := a.events.consume(input.Ticket, vault, a.folderEvents)
+	device, ok := a.events.consume(input.Ticket, vault, a.folderProtocol)
 	if !ok {
 		_ = conn.Close(websocket.StatusPolicyViolation, "authentication failed")
 		return
@@ -207,7 +207,7 @@ func (a API) eventStream(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(websocket.StatusPolicyViolation, "device unavailable")
 		return
 	}
-	updates, unsubscribe := a.events.subscribe(vault, a.folderEvents)
+	updates, unsubscribe := a.events.subscribe(vault, a.folderProtocol)
 	defer unsubscribe()
 	ctx = conn.CloseRead(ctx)
 	write := func(value string) bool {
