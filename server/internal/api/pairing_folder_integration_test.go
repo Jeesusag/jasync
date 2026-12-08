@@ -41,6 +41,14 @@ func TestFolderPairingHTTPWithEnabledFence(t *testing.T) {
 	if err = s.SetFolderCapability(ctx, vault, issuer, true); err != nil {
 		t.Fatal(err)
 	}
+	h := (API{Backend: s}).Handler()
+	before := httptest.NewRequest(http.MethodGet, "/v2/vaults/"+vault+"/changes?after=0", nil)
+	before.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(owner))
+	beforeResponse := httptest.NewRecorder()
+	h.ServeHTTP(beforeResponse, before)
+	if beforeResponse.Code == http.StatusOK {
+		t.Fatal("v2 access allowed before activation")
+	}
 	if _, err = pool.Exec(ctx, `UPDATE vaults SET folder_v4_enabled=true WHERE id=$1`, vault); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +62,6 @@ func TestFolderPairingHTTPWithEnabledFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := (API{Backend: s}).Handler()
 	send := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body)))
@@ -90,9 +97,10 @@ func TestFolderPairingHTTPWithEnabledFence(t *testing.T) {
 	capResponse := httptest.NewRecorder()
 	h.ServeHTTP(capResponse, capRequest)
 	var advertised struct {
-		RevisionProtocol int `json:"revision_protocol"`
+		RevisionProtocol   int `json:"revision_protocol"`
+		FolderRevisionREST int `json:"folder_revision_rest"`
 	}
-	if capResponse.Code != http.StatusOK || json.Unmarshal(capResponse.Body.Bytes(), &advertised) != nil || advertised.RevisionProtocol != 0 {
+	if capResponse.Code != http.StatusOK || json.Unmarshal(capResponse.Body.Bytes(), &advertised) != nil || advertised.RevisionProtocol != 0 || advertised.FolderRevisionREST != 1 {
 		t.Fatalf("legacy protocol advertised after activation: %d", capResponse.Code)
 	}
 	changes := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/changes?after=0", nil)
@@ -101,5 +109,61 @@ func TestFolderPairingHTTPWithEnabledFence(t *testing.T) {
 	h.ServeHTTP(blocked, changes)
 	if blocked.Code == http.StatusOK {
 		t.Fatal("legacy changes allowed after activation")
+	}
+	file, op, cancelID := "e9000000-0000-4000-8000-000000000043", "e9000000-0000-4000-8000-000000000044", "e9000000-0000-4000-8000-000000000045"
+	operation, err := json.Marshal(map[string]any{"operation_id": op, "file_id": file, "base_revision": "0", "kind": "put", "protocol_version": 1, "nonce": make([]byte, 12), "ciphertext": make([]byte, 16)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(method, path string, payload []byte) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, bytes.NewReader(payload))
+		r.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(credential))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	base := "/v2/vaults/" + vault
+	for i := 0; i < 2; i++ {
+		w := call(http.MethodPost, base+"/operations", operation)
+		if w.Code != http.StatusOK {
+			t.Fatalf("v2 operation %d: %d", i, w.Code)
+		}
+	}
+	for _, path := range []string{"/changes?after=0", "/snapshot", "/revisions/1", "/revisions/1/digest", "/files/" + file + "/revisions"} {
+		if w := call(http.MethodGet, base+path, nil); w.Code != http.StatusOK {
+			t.Fatalf("v2 read %s: %d", path, w.Code)
+		}
+	}
+	for _, method := range []string{http.MethodPost, http.MethodGet} {
+		if w := call(method, base+"/operations/"+cancelID+"/cancel", nil); w.Code != http.StatusNoContent {
+			t.Fatalf("v2 cancellation %s: %d", method, w.Code)
+		}
+	}
+	if w := call(http.MethodPost, "/v1/vaults/"+vault+"/operations", operation); w.Code == http.StatusOK {
+		t.Fatal("legacy write accepted after activation")
+	}
+	if err = s.Revoke(ctx, vault, device); err != nil {
+		t.Fatal(err)
+	}
+	if w := call(http.MethodGet, base+"/changes?after=0", nil); w.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked v2 read: %d", w.Code)
+	}
+}
+
+func TestFolderRevisionRoutesNeverFallBackToLegacyBackend(t *testing.T) {
+	b := &fakeBackend{}
+	h := (API{Backend: b}).Handler()
+	token := make([]byte, 32)
+	token[0] = 42
+	body, err := json.Marshal(map[string]any{"operation_id": "30000000-0000-4000-8000-000000000001", "file_id": "40000000-0000-4000-8000-000000000001", "base_revision": "0", "kind": "put", "protocol_version": 1, "nonce": make([]byte, 12), "ciphertext": make([]byte, 16)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/v2/vaults/"+vault+"/operations", bytes.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || b.op.ID != "" {
+		t.Fatalf("v2 request fell back: %d", w.Code)
 	}
 }

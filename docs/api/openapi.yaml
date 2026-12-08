@@ -466,6 +466,178 @@ paths:
         '409': {description: Ya existe un sobre diferente}
         '429': {description: Límite de autenticación o concurrencia}
         '503': {description: Servicio no disponible}
+  /v2/vaults/{vault}/operations:
+    description: Ruta experimental; exige modo de carpetas activo y declaración positiva del dispositivo.
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    post:
+      description: Inserta una revisión cifrada de forma idempotente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Operation'}
+      responses:
+        '200':
+          description: Cursor confirmado o devuelto por un reintento idéntico.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cursor]
+                properties:
+                  cursor: {$ref: '#/components/schemas/Cursor'}
+        '400': {description: Operación inválida}
+        '401': {description: Credencial inválida o revocada}
+        '409': {description: Base conflictiva o ID reutilizado}
+        '413': {description: Solicitud demasiado grande}
+        '429': {description: Límite de autenticación o concurrencia, o cuota de ciphertext agotada; la cuota responde con texto quota exceeded.}
+        '503': {description: Servicio no disponible}
+  /v2/vaults/{vault}/operations/{operation}/cancel:
+    description: Ruta experimental; exige modo de carpetas activo y declaración positiva del dispositivo.
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+      - name: operation
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    post:
+      description: >-
+        Cancela de forma idempotente una operación todavía no confirmada. Si
+        gana la carrera contra una escritura tardía, esta será rechazada.
+      responses:
+        '204': {description: Cancelación registrada o repetida por el mismo dispositivo}
+        '400': {description: Identificador inválido}
+        '401': {description: Credencial inválida o revocada}
+        '409': {description: Operación confirmada o cancelación de otro dispositivo}
+        '429': {description: Límite de autenticación o concurrencia, o cuota de cancelaciones de la bóveda; la cuota responde con texto cancellation quota exceeded.}
+        '503': {description: Servicio no disponible}
+    get:
+      description: Confirma la cancelación del dispositivo activo y su reserva, sin modificarla.
+      responses:
+        '204': {description: Cancelación y reserva confirmadas}
+        '400': {description: Identificador inválido}
+        '401': {description: Credencial inválida o revocada}
+        '404': {description: No existe una cancelación verificable}
+        '429': {description: Límite de autenticación o concurrencia}
+        '503': {description: Servicio no disponible}
+  /v2/vaults/{vault}/changes:
+    description: Ruta experimental; exige modo de carpetas activo y declaración positiva del dispositivo.
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    get:
+      parameters:
+        - name: after
+          in: query
+          schema: {$ref: '#/components/schemas/Cursor'}
+          description: Cursor de corte; por defecto cero.
+      responses:
+        '200': {$ref: '#/components/responses/RevisionPage'}
+        '400': {description: Cursor inválido}
+        '401': {description: Credencial inválida o revocada}
+        '429': {description: Límite de autenticación o solicitudes simultáneas}
+        '503': {description: Servicio no disponible}
+  /v2/vaults/{vault}/snapshot:
+    description: Ruta experimental; exige modo de carpetas activo y declaración positiva del dispositivo.
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    get:
+      description: >-
+        Última revisión cifrada de cada archivo, incluida una posible lápida,
+        en un corte estable. Repetir con el cut y next_after devueltos hasta
+        obtener una página vacía; continuar después con changes desde cut.
+      parameters:
+        - name: cut
+          in: query
+          schema: {$ref: '#/components/schemas/Cursor'}
+          description: Omitir en la primera página; conservar en las siguientes.
+        - name: after
+          in: query
+          schema: {$ref: '#/components/schemas/UUID'}
+          description: Último ID recibido; solo se admite junto con cut.
+      responses:
+        '200':
+          description: Página con cero o una revisión y cursor de corte estable.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cut, items, next_after]
+                properties:
+                  cut: {$ref: '#/components/schemas/Cursor'}
+                  items: {type: array, maxItems: 1, items: {$ref: '#/components/schemas/Revision'}}
+                  next_after: {type: string, description: ID de continuación o cadena vacía.}
+        '400': {description: Corte o continuación inválidos}
+        '401': {description: Credencial inválida o revocada}
+        '429': {description: Límite de autenticación o solicitudes simultáneas}
+        '503': {description: Servicio no disponible}
+  /v2/vaults/{vault}/revisions/{cursor}:
+    description: Ruta experimental; exige modo de carpetas activo y declaración positiva del dispositivo.
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+      - name: cursor
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Cursor'}
+    get:
+      responses:
+        '200':
+          description: Revisión cifrada de la bóveda.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Revision'}
+        '400': {description: Cursor inválido}
+        '401': {description: Credencial inválida o revocada}
+        '404': {description: Revisión inexistente}
+        '429': {description: Límite de autenticación o solicitudes simultáneas}
+        '503': {description: Servicio no disponible}
+  /v2/vaults/{vault}/revisions/{cursor}/digest:
+    description: Ruta experimental; exige modo de carpetas activo y declaración positiva del dispositivo.
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+      - name: cursor
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Cursor'}
+    get:
+      description: Huella SHA-256 de los campos enmarcados de la revisión almacenada; no autentica a un servidor malicioso.
+      responses:
+        '200':
+          description: Cursor y huella en base64, sin caché.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [cursor, digest]
+                properties:
+                  cursor: {$ref: '#/components/schemas/Cursor'}
+                  digest: {type: string, format: byte, description: 32 bytes codificados en base64 estándar.}
+        '400': {description: Cursor inválido}
+        '401': {description: Credencial inválida o revocada}
+        '404': {description: Revisión inexistente}
+        '429': {description: Límite de autenticación o concurrencia}
+        '503': {description: Servicio no disponible}
+  /v2/vaults/{vault}/files/{file}/revisions:
+    description: Ruta experimental; exige modo de carpetas activo y declaración positiva del dispositivo.
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+      - name: file
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    get:
+      parameters:
+        - name: before
+          in: query
+          schema: {$ref: '#/components/schemas/Cursor'}
+          description: Cursor exclusivo; cero solicita la revisión más reciente.
+      responses:
+        '200': {$ref: '#/components/responses/RevisionPage'}
+        '400': {description: Identificador o cursor inválido}
+        '401': {description: Credencial inválida o revocada}
+        '429': {description: Límite de autenticación o solicitudes simultáneas}
+        '503': {description: Servicio no disponible}
 components:
   securitySchemes:
     deviceToken: {type: http, scheme: bearer}
@@ -487,7 +659,7 @@ components:
   schemas:
     ServerCapabilities:
       type: object
-      required: [version, revision_protocol, operation_cancellation, snapshot, revision_digest, cancellation_readback, device_capabilities, device_capability_readback, folder_mode_readback]
+      required: [version, revision_protocol, operation_cancellation, snapshot, revision_digest, cancellation_readback, device_capabilities, device_capability_readback, folder_mode_readback, folder_revision_rest]
       properties:
         version: {type: integer, enum: [1]}
         revision_protocol: {type: integer, enum: [0, 1]}
@@ -498,6 +670,7 @@ components:
         device_capabilities: {type: integer, enum: [0, 1]}
         device_capability_readback: {type: integer, enum: [0, 1]}
         folder_mode_readback: {type: integer, enum: [0, 1]}
+        folder_revision_rest: {type: integer, enum: [0, 1]}
     OwnDeviceCapability:
       type: object
       additionalProperties: false

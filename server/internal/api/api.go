@@ -72,6 +72,17 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/vaults/{vault}/revisions/{cursor}", bulk.wrap(a.revision))
 	mux.HandleFunc("GET /v1/vaults/{vault}/revisions/{cursor}/digest", bulk.wrap(a.revisionDigest))
 	mux.HandleFunc("GET /v1/vaults/{vault}/files/{file}/revisions", bulk.wrap(a.history))
+	folderBackend, _ := a.Backend.(folderRevisionBackend)
+	folderAPI := a
+	folderAPI.Backend = folderRevisionAdapter{Backend: a.Backend, folder: folderBackend}
+	mux.HandleFunc("POST /v2/vaults/{vault}/operations", bulk.wrap(folderAPI.write))
+	mux.HandleFunc("POST /v2/vaults/{vault}/operations/{operation}/cancel", cancellations.wrap(folderAPI.cancelOperation))
+	mux.HandleFunc("GET /v2/vaults/{vault}/operations/{operation}/cancel", cancellations.wrap(folderAPI.verifyCancellation))
+	mux.HandleFunc("GET /v2/vaults/{vault}/changes", bulk.wrap(folderAPI.changes))
+	mux.HandleFunc("GET /v2/vaults/{vault}/snapshot", bulk.wrap(folderAPI.snapshot))
+	mux.HandleFunc("GET /v2/vaults/{vault}/revisions/{cursor}", bulk.wrap(folderAPI.revision))
+	mux.HandleFunc("GET /v2/vaults/{vault}/revisions/{cursor}/digest", bulk.wrap(folderAPI.revisionDigest))
+	mux.HandleFunc("GET /v2/vaults/{vault}/files/{file}/revisions", bulk.wrap(folderAPI.history))
 	return mux
 }
 
@@ -107,6 +118,10 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 		deviceReadback = 1
 	}
 	folderMode := 0
+	folderREST := 0
+	if _, ok := a.Backend.(folderRevisionBackend); ok {
+		folderREST = 1
+	}
 	revisionProtocol := 1
 	if backend, ok := a.Backend.(folderModeBackend); ok {
 		folderMode = 1
@@ -131,7 +146,8 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 		DeviceCapabilities       int `json:"device_capabilities"`
 		DeviceCapabilityReadback int `json:"device_capability_readback"`
 		FolderModeReadback       int `json:"folder_mode_readback"`
-	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: revisionProtocol, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices, DeviceCapabilityReadback: deviceReadback, FolderModeReadback: folderMode})
+		FolderRevisionREST       int `json:"folder_revision_rest"`
+	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: revisionProtocol, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices, DeviceCapabilityReadback: deviceReadback, FolderModeReadback: folderMode, FolderRevisionREST: folderREST})
 }
 
 type snapshotBackend interface {

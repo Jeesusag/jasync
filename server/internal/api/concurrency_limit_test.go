@@ -71,6 +71,11 @@ func TestBulkEndpointsShareLimitButHealthRemainsAvailable(t *testing.T) {
 	if w.Code != http.StatusTooManyRequests {
 		t.Fatalf("bulk endpoint was not limited: %d", w.Code)
 	}
+	v2 := httptest.NewRecorder()
+	handler.ServeHTTP(v2, httptest.NewRequest("GET", "/v2/vaults/"+vault+"/changes", nil))
+	if v2.Code != http.StatusTooManyRequests {
+		t.Fatalf("v2 endpoint did not share bulk limit: %d", v2.Code)
+	}
 	health := httptest.NewRecorder()
 	handler.ServeHTTP(health, httptest.NewRequest("GET", "/healthz", nil))
 	if health.Code != http.StatusNoContent {
