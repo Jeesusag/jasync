@@ -51,3 +51,25 @@ test("batch validates every operation before persistence and recovers from faile
   await recovered.enqueueBatch([op,other]);await recovered.enqueueBatch([op,other]);
   assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[op,other]);
 });
+
+test("cancellation fence survives restart and never discards the encrypted operation",async()=>{
+  const storage=new MemoryStorage();storage.data=JSON.stringify({version:1,pending:[op],confirmed:{}});
+  const q=await OperationJournal.load(storage);
+  await q.beginCancellation(op.operationId);await q.beginCancellation(op.operationId);
+  const reopened=await OperationJournal.load(storage);
+  assert.deepEqual(await reopened.pending(),[op]);
+  assert.deepEqual(await reopened.cancellation(),op);
+  await assert.rejects(reopened.pendingForUpload(),/Cancellation recovery/);
+  await assert.rejects(reopened.confirm(op.operationId,"1"),/Cancellation recovery/);
+  await assert.rejects(reopened.discardPreservedConflict(op.operationId,op.fileId,"0"),/Cancellation recovery/);
+  assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[op]);
+  const corrupt=JSON.parse(storage.data);corrupt.cancelling="30000000-0000-4000-8000-000000000002";storage.data=JSON.stringify(corrupt);
+  await assert.rejects(OperationJournal.load(storage),/Invalid cancellation intent/);
+});
+
+test("a failed cancellation fence write retains the original retryable queue",async()=>{
+  const storage=new MemoryStorage(),q=await OperationJournal.load(storage);await q.enqueue(op);
+  storage.fail=true;await assert.rejects(q.beginCancellation(op.operationId),/disk full/);
+  await assert.rejects(q.pending(),/reloaded/);storage.fail=false;
+  assert.deepEqual(await (await OperationJournal.load(storage)).pendingForUpload(),[op]);
+});

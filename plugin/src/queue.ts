@@ -21,7 +21,7 @@ export type PendingOperation = {
   ciphertext: string;
 };
 
-type State = { version: 1; pending: PendingOperation[]; confirmed: Record<string, string> };
+type State = { version: 2; pending: PendingOperation[]; confirmed: Record<string, string>; cancelling: string | null };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const decimal = /^(0|[1-9][0-9]{0,18})$/;
 const maxCursor = 9223372036854775807n;
@@ -44,11 +44,13 @@ function validOperation(value: unknown): value is PendingOperation {
 }
 
 function parse(contents: string | null): State {
-  if (contents === null) return {version: 1, pending: [], confirmed: {}};
+  if (contents === null) return {version: 2, pending: [], confirmed: {}, cancelling: null};
   const value: unknown = JSON.parse(contents);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid journal");
   const state = value as Record<string, unknown>;
-  if (Object.keys(state).sort().join(",") !== "confirmed,pending,version" || state.version !== 1 || !Array.isArray(state.pending) ||
+  const legacy=state.version===1 && Object.keys(state).sort().join(",")==="confirmed,pending,version";
+  const current=state.version===2 && Object.keys(state).sort().join(",")==="cancelling,confirmed,pending,version";
+  if ((!legacy && !current) || !Array.isArray(state.pending) ||
       !state.confirmed || typeof state.confirmed !== "object" || Array.isArray(state.confirmed)) throw new Error("Invalid journal");
   const confirmed = state.confirmed as Record<string, unknown>;
   if (Object.entries(confirmed).some(([file, revision]) => !uuid.test(file) || !validCursor(revision)) || !state.pending.every(validOperation)) throw new Error("Invalid journal");
@@ -57,7 +59,8 @@ function parse(contents: string | null): State {
     if (ids.has(op.operationId) || files.has(op.fileId) || (confirmed[op.fileId] ?? "0") !== op.baseRevision) throw new Error("Inconsistent journal");
     ids.add(op.operationId); files.add(op.fileId);
   }
-  return state as State;
+  if(current && state.cancelling!==null && (typeof state.cancelling!=="string" || !ids.has(state.cancelling) || !(state.pending as PendingOperation[]).some(op=>op.operationId===state.cancelling && op.baseRevision==="0" && op.kind==="put")))throw new Error("Invalid cancellation intent");
+  return {version:2,pending:state.pending as PendingOperation[],confirmed:confirmed as Record<string,string>,cancelling:legacy?null:state.cancelling as string|null};
 }
 
 export class OperationJournal {
@@ -85,6 +88,32 @@ export class OperationJournal {
 
   pending(): Promise<PendingOperation[]> {
     return this.run(async () => this.state.pending.map(op => ({...op})));
+  }
+
+  /** Persist the fence before contacting the server. The owner must serialize
+   * upload and recovery; a request already in flight is decided by the server. */
+  beginCancellation(operationId:string):Promise<void>{
+    return this.run(async()=>{
+      const op=this.state.pending.find(item=>item.operationId===operationId);
+      if(!op || op.baseRevision!=="0" || op.kind!=="put")throw new Error("Initial creation unavailable");
+      if(this.state.cancelling===operationId)return;
+      if(this.state.cancelling!==null)throw new Error("Another cancellation is pending");
+      await this.persist({...this.state,cancelling:operationId});
+    });
+  }
+
+  cancellation():Promise<PendingOperation|null>{
+    return this.run(async()=>{
+      const op=this.state.pending.find(item=>item.operationId===this.state.cancelling);
+      return op?{...op}:null;
+    });
+  }
+
+  pendingForUpload():Promise<PendingOperation[]>{
+    return this.run(async()=>{
+      if(this.state.cancelling!==null)throw new Error("Cancellation recovery required before upload");
+      return this.state.pending.map(op=>({...op}));
+    });
   }
 
   enqueue(input: PendingOperation): Promise<void> {
@@ -118,6 +147,7 @@ export class OperationJournal {
       if (!validCursor(revision) || revision === "0") throw new Error("Invalid confirmation");
       const op = this.state.pending.find(item => item.operationId === operationId);
       if (!op) throw new Error("Unknown pending operation");
+      if(this.state.cancelling===operationId)throw new Error("Cancellation recovery required before confirmation");
       if (BigInt(revision) <= BigInt(op.baseRevision)) throw new Error("Invalid confirmation");
       await this.persist({...this.state, pending: this.state.pending.filter(item => item.operationId !== operationId), confirmed: {...this.state.confirmed, [op.fileId]: revision}});
     });
@@ -128,6 +158,7 @@ export class OperationJournal {
     return this.run(async()=>{
       const op=this.state.pending.find(item=>item.operationId===operationId);
       if(!op || op.fileId!==fileId || op.baseRevision!==baseRevision)throw new Error("Pending operation changed");
+      if(this.state.cancelling===operationId)throw new Error("Cancellation recovery required before discarding");
       await this.persist({...this.state,pending:this.state.pending.filter(item=>item.operationId!==operationId)});
     });
   }

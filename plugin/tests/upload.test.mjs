@@ -41,3 +41,21 @@ test("concurrent flush calls do not submit twice",async()=>{
   const first=uploader.flush(), second=uploader.flush(); release();
   assert.deepEqual(await first,{sent:1,remaining:0}); assert.deepEqual(await second,{sent:1,remaining:0}); assert.equal(count,1);
 });
+
+test("an interrupted cancellation fences uploads after restart",async()=>{
+  const storage=new Storage(),journal=await OperationJournal.load(storage);await journal.enqueue(op);
+  await journal.beginCancellation(op.operationId);
+  const reopened=await OperationJournal.load(storage);let calls=0;
+  await assert.rejects(new Uploader(reopened,{submit:async()=>{calls++;return "1";}}).flush(),/Cancellation recovery/);
+  assert.equal(calls,0);assert.deepEqual(await reopened.pending(),[op]);
+});
+
+test("an upload already in flight cannot clear an operation after the fence is stored",async()=>{
+  const storage=new Storage(),journal=await OperationJournal.load(storage);await journal.enqueue(op);
+  let started,release;const entered=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const uploader=new Uploader(journal,{submit:async()=>{started();await gate;return "1";}});
+  const sending=uploader.flush();await entered;await journal.beginCancellation(op.operationId);release();
+  await assert.rejects(sending,/Cancellation recovery/);
+  const reopened=await OperationJournal.load(storage);assert.deepEqual(await reopened.pending(),[op]);
+  await assert.rejects(reopened.pendingForUpload(),/Cancellation recovery/);
+});
