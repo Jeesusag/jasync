@@ -16,16 +16,19 @@ function decode(value:string):Uint8Array<ArrayBuffer> {
   try{return decodeBase64(value,25*1024*1024+16);}catch{throw new Error("Invalid encrypted payload");}
 }
 
-export async function decryptMarkdownRevision(key:CryptoKey,vaultId:string,revision:RemoteRevision):Promise<MarkdownPayload> {
-  if(revision.kind!=="put")throw new Error("Remote deletion requires explicit handling");
-  const plain=await open(key,{vaultId,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind},{version:1,nonce:decode(revision.nonce),ciphertext:decode(revision.ciphertext)});
-  let payload:unknown;
-  try { payload=parseFlatJson(new TextDecoder("utf-8",{fatal:true}).decode(plain)); }
-  finally { plain.fill(0); }
+/** Decode only after authenticating the envelope; the caller owns the buffer. */
+export function decodeMarkdownPayload(plain:Uint8Array):MarkdownPayload{
+  const payload:unknown=parseFlatJson(new TextDecoder("utf-8",{fatal:true}).decode(plain));
   if(!payload || typeof payload!=="object" || Array.isArray(payload))throw new Error("Invalid decrypted payload");
   const data=payload as Record<string,unknown>;
   if(Object.keys(data).sort().join(",")!=="content,path,version" || data.version!==1 || typeof data.path!=="string" || typeof data.content!=="string")throw new Error("Invalid decrypted payload");
   return {path:data.path,content:data.content};
+}
+
+export async function decryptMarkdownRevision(key:CryptoKey,vaultId:string,revision:RemoteRevision):Promise<MarkdownPayload> {
+  if(revision.kind!=="put")throw new Error("Remote deletion requires explicit handling");
+  const plain=await open(key,{vaultId,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind},{version:1,nonce:decode(revision.nonce),ciphertext:decode(revision.ciphertext)});
+  try{return decodeMarkdownPayload(plain);}finally{plain.fill(0);}
 }
 
 /**

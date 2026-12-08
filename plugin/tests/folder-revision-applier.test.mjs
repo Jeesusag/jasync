@@ -138,6 +138,12 @@ test("selective guard authenticates pending notes and attachments and checks the
     else await assertPendingPathsDisjoint(options,rev,[op]);
   }
 });
+test("single-decryption path validation rejects a note encrypted as a deletion",async()=>{
+  const s=await setup(),rev=await s.revision({version:4,type:"folder",action:"create",path:"a"},"0","1"),other="40000000-0000-4000-8000-000000000002",id=crypto.randomUUID();
+  const context={vaultId:vault,fileId:other,operationId:id,baseRevision:"1",kind:"delete"},plain=new TextEncoder().encode(JSON.stringify({version:1,path:"elsewhere.md",content:"synthetic"})),e=await seal(s.key,context,plain);
+  const op={operationId:id,fileId:other,baseRevision:"1",kind:"delete",protocolVersion:1,nonce:encodeBase64(e.nonce),ciphertext:encodeBase64(e.ciphertext)};
+  await assert.rejects(assertPendingPathsDisjoint({vaultId:vault,deviceId:device,contentKey:s.key,keyFor:async()=>s.key,isActive:()=>true},rev,[op]),/Pending operation requires review/);
+});
 test("unreconciled observed and locked path changes block folder review",async()=>{
   for(const type of ["observed","locked"]){
     const s=await setup(),rev=await s.revision({version:4,type:"folder",action:"create",path:"a"},"0","1"),proof=(await previewFolderRevision(s.key,vault,rev)).proof;
