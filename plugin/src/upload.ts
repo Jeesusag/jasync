@@ -1,4 +1,5 @@
 import type { PendingOperation } from "./queue";
+import { claimOperationJournal } from "./operation-journal-lease.ts";
 
 export interface UploadJournal {
   pendingCount(): Promise<number>;
@@ -8,7 +9,6 @@ export interface UploadJournal {
 export interface Submitter { submit(operation: PendingOperation): Promise<string> }
 export interface UploadCommitter { prepare?(operation:PendingOperation):Promise<void>; commit(operation:PendingOperation,revision:string):Promise<void> }
 export type UploadResult = {sent: number; remaining: number};
-const activeJournals=new WeakSet<UploadJournal>();
 
 /**
  * Experimental upload loop. Never clears an operation before a durable ACK.
@@ -31,8 +31,7 @@ export class Uploader {
   }
 
   private async run(limit: number): Promise<UploadResult> {
-    if(activeJournals.has(this.journal))throw new Error("Upload journal already in use");
-    activeJournals.add(this.journal);
+    const release=claimOperationJournal(this.journal,"Upload journal already in use");
     try{
       let sent = 0;
       while (sent < limit) {
@@ -47,6 +46,6 @@ export class Uploader {
         sent++;
       }
       return {sent, remaining: await this.journal.pendingCount()};
-    }finally{activeJournals.delete(this.journal);}
+    }finally{release();}
   }
 }

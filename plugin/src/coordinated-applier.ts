@@ -2,6 +2,7 @@ import type { OperationJournal } from "./queue";
 import type { RemoteRevision } from "./transport";
 import type { RevisionApplier } from "./download";
 import type { UploadCommitter } from "./upload";
+import { claimOperationJournal } from "./operation-journal-lease.ts";
 
 /** Caller must serialize local enqueue and remote application per vault. */
 export class CoordinatedApplier implements RevisionApplier {
@@ -9,19 +10,22 @@ export class CoordinatedApplier implements RevisionApplier {
   private readonly committer:UploadCommitter|null;private readonly deviceId:string|null;
   constructor(inner:RevisionApplier,journal:OperationJournal,committer:UploadCommitter|null=null,deviceId:string|null=null){this.inner=inner;this.journal=journal;this.committer=committer;this.deviceId=deviceId;}
   async apply(revision:RemoteRevision):Promise<void>{
-    const pending=(await this.journal.pending()).find(item=>item.fileId===revision.file_id);
-    if(pending){
-      // Older history is already represented by the local base; it must not
-      // discard or advance a pending operation.
-      if(BigInt(revision.cursor)<=BigInt(pending.baseRevision)){await this.inner.apply(revision);return;}
-      const same=revision.device_id===this.deviceId && revision.operation_id===pending.operationId && revision.base_revision===pending.baseRevision && revision.kind===pending.kind && revision.protocol_version===pending.protocolVersion && revision.nonce===pending.nonce && revision.ciphertext===pending.ciphertext;
-      if(!same || !this.committer)throw new Error("Local operation conflicts with remote revision");
-      // This is our own durable server revision after a lost ACK. Authenticate
-      // and persist the base before clearing the local operation.
-      await this.committer.commit(pending,revision.cursor);
-      await this.journal.confirm(pending.operationId,revision.cursor);
-    }
-    await this.inner.apply(revision);
-    await this.journal.advanceBase(revision.file_id,revision.cursor);
+    const release=claimOperationJournal(this.journal,"Operation journal already in use");
+    try{
+      const pending=(await this.journal.pending()).find(item=>item.fileId===revision.file_id);
+      if(pending){
+        // Older history is already represented by the local base; it must not
+        // discard or advance a pending operation.
+        if(BigInt(revision.cursor)<=BigInt(pending.baseRevision)){await this.inner.apply(revision);return;}
+        const same=revision.device_id===this.deviceId && revision.operation_id===pending.operationId && revision.base_revision===pending.baseRevision && revision.kind===pending.kind && revision.protocol_version===pending.protocolVersion && revision.nonce===pending.nonce && revision.ciphertext===pending.ciphertext;
+        if(!same || !this.committer)throw new Error("Local operation conflicts with remote revision");
+        // This is our own durable server revision after a lost ACK. Authenticate
+        // and persist the base before clearing the local operation.
+        await this.committer.commit(pending,revision.cursor);
+        await this.journal.confirm(pending.operationId,revision.cursor);
+      }
+      await this.inner.apply(revision);
+      await this.journal.advanceBase(revision.file_id,revision.cursor);
+    }finally{release();}
   }
 }
