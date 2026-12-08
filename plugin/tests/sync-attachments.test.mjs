@@ -134,6 +134,11 @@ test("two synthetic clients exchange attachment bytes and stop on concurrent edi
   const movedHistory=await prepareHistoricalAttachment(clients[1].options,"moved.pdf",moveCursor);
   assert.deepEqual(clients[1].vault.files.get(movedHistory),Uint8Array.of(0,128,255));
   clients[1].vault.files.delete(movedHistory);
+  clients[1].vault.files.set("moved.pdf",Uint8Array.of(33));await syncMarkdown(clients[1].options);await syncMarkdown(clients[0].options);
+  const beforeMovedRestore=await restoreLocalAttachment(clients[1].options,"moved.pdf",moveCursor);
+  assert.deepEqual(clients[1].vault.files.get(beforeMovedRestore),Uint8Array.of(33));
+  assert.deepEqual(clients[1].vault.files.get("moved.pdf"),Uint8Array.of(0,128,255));
+  await syncMarkdown(clients[1].options);await syncMarkdown(clients[0].options);
   const foreign=revisions.find(r=>r.file_id!==fileId);
   await assert.rejects(prepareHistoricalAttachment(clients[1].options,"moved.pdf",foreign.cursor),/does not belong/);
   clients[0].vault.files.delete("moved.pdf");await enqueueExplicitPathChange(clients[0].options,{type:"delete",path:"moved.pdf"});await syncMarkdown(clients[0].options);

@@ -2,14 +2,13 @@ import { EncryptedCatalog } from "./catalog.ts";
 import { EncryptedIndex } from "./encrypted-index.ts";
 import { OperationJournal } from "./queue.ts";
 import { DownloadJournal } from "./download.ts";
-import { decryptAttachment } from "./attachment-payload.ts";
 import { collisionKey,validatePath } from "./paths.ts";
 import type { SyncEngineOptions } from "./sync-engine";
 import { encodeBase64 as b64 } from "./base64.ts";
-import { openPathOperation } from "./path-operation.ts";
 import { decodeBase64 } from "./base64.ts";
 import { maxAttachmentBytes } from "./attachment-payload.ts";
 import { preserveLocalSnapshot } from "./preserved-operation.ts";
+import { historicalMaterial } from "./historical-material.ts";
 
 function equal(a:Uint8Array,b:Uint8Array):boolean{return a.length===b.length && a.every((value,index)=>value===b[index]);}
 
@@ -21,15 +20,9 @@ export async function prepareHistoricalAttachment(options:SyncEngineOptions,path
   const suffix=options.deviceId.replace(/-/g,""),catKey=await options.deviceKey(options.deviceId,"catalog");
   const entry=(await new EncryptedCatalog(options.storage(`cat-${suffix}`),catKey,options.vaultId,options.deviceId,options.configDir).list()).find(item=>item.path===path);
   if(!entry)throw new Error("Attachment is not synchronized");
-  const old=await options.transport.revision(cursor);
-  if(old.file_id!==entry.fileId || old.kind!=="put")throw new Error("Revision does not belong to this attachment");
-  const key=await options.deviceKey(old.device_id,"content");let bytes:Uint8Array<ArrayBuffer>;
-  try{bytes=(await decryptAttachment(key,options.vaultId,old,options.configDir)).bytes;}
-  catch(attachmentError){
-    try{const operation=await openPathOperation(key,options.vaultId,old,options.configDir);if(operation.type==="delete" || operation.format!=="attachment")throw new Error("Not an attachment");bytes=decodeBase64(operation.content,maxAttachmentBytes,true);}
-    catch{throw attachmentError;}
-  }
-  const extension=path.match(/\.([a-zA-Z0-9]{1,12})$/)?.[1]??"bin",copy=`jasync-history-${old.operation_id}.${extension}`,target=collisionKey(copy,options.configDir);let exists=false;
+  const data=await historicalMaterial(options,entry.fileId,cursor);if(data.format!=="attachment")throw new Error("Historical revision is not an attachment");
+  const bytes=decodeBase64(data.content,maxAttachmentBytes,true);
+  const extension=path.match(/\.([a-zA-Z0-9]{1,12})$/)?.[1]??"bin",copy=`jasync-history-${data.operationId}.${extension}`,target=collisionKey(copy,options.configDir);let exists=false;
   for(const candidate of binary.vault.allPaths()){
     let candidateKey:string;try{candidateKey=collisionKey(candidate.normalize("NFC"),options.configDir);}catch{continue;}
     if(candidateKey===target){if(candidate!==copy)throw new Error("History copy destination exists");exists=true;}
@@ -55,18 +48,18 @@ export async function restoreLocalAttachment(options:SyncEngineOptions,path:stri
   const index=new EncryptedIndex(options.storage(`idx-${suffix}-${entry.fileId.replace(/-/g,"")}`),indexKey,options.vaultId,entry.fileId,options.configDir);
   const base=await index.get();if(!base || base.deleted || base.path!==path)throw new Error("Authenticated base unavailable");
   const latest=await options.transport.history(entry.fileId);if(latest.length!==1 || latest[0].cursor!==base.revision)throw new Error("Download current changes before restoring");
-  const old=await options.transport.revision(cursor);
-  if(old.file_id!==entry.fileId || BigInt(old.cursor)>=BigInt(base.revision))throw new Error("Revision does not belong to this attachment or is not older");
-  const payload=await decryptAttachment(await options.deviceKey(old.device_id,"content"),options.vaultId,old,options.configDir);
+  if(!/^[1-9][0-9]{0,18}$/.test(cursor) || BigInt(cursor)>=BigInt(base.revision))throw new Error("Revision does not belong to this attachment or is not older");
+  const data=await historicalMaterial(options,entry.fileId,cursor);if(data.format!=="attachment")throw new Error("Historical revision is not an attachment");
+  const historical=decodeBase64(data.content,maxAttachmentBytes,true);
   check();const local=await binary.source.readBinary(path);
   if(b64(local)!==base.content)throw new Error("Local attachment has unsynchronized edits");
-  if(equal(local,payload.bytes))throw new Error("Revision has the same content");
+  if(equal(local,historical))throw new Error("Revision has the same content");
   const operationId=crypto.randomUUID(),copy=`jasync-before-restore-${operationId}.bin`,target=collisionKey(copy,options.configDir);
   if(binary.vault.allPaths().some(item=>{try{return collisionKey(item.normalize("NFC"),options.configDir)===target;}catch{return false;}}))throw new Error("Backup destination exists");
   check();await binary.vault.createBinary(copy,local);check();
   if(!equal(await binary.source.readBinary(copy),local))throw new Error("Backup verification failed");
   await preserveLocalSnapshot(options,entry.fileId,base.revision,operationId,path,local);check();
   if(!equal(await binary.source.readBinary(copy),local))throw new Error("Backup verification failed");
-  check();await binary.vault.processBinary(path,current=>{check();if(!equal(current,local))throw new Error("Attachment changed during restore");return payload.bytes;});
+  check();await binary.vault.processBinary(path,current=>{check();if(!equal(current,local))throw new Error("Attachment changed during restore");return historical;});
   return copy;
 }
