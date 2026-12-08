@@ -83,6 +83,19 @@ test("compact verification hashes large ciphertext in chunks and yields",async()
   await transport.requireSyncCapabilities();let yielded=false;setTimeout(()=>{yielded=true;},0);
   assert.equal(await transport.submit(large),"1");assert.equal(yielded,true);
 });
+test("chunked verification rejects misplaced padding and invalid later blocks",async()=>{
+  const transport=new Transport("https://example.test",vault,token,async request=>{
+    if(request.url.endsWith("capabilities"))return {status:200,text:'{"version":1,"revision_protocol":1,"snapshot":1,"operation_cancellation":1,"revision_digest":1}'};
+    if(request.method==="POST")return {status:200,text:'{"cursor":"1"}'};
+    return {status:200,text:JSON.stringify({cursor:"1",digest:"A".repeat(43)+"="})};
+  },false,device);
+  await transport.requireSyncCapabilities();
+  for(const ciphertext of ["A".repeat(32766)+"=="+"AAAA","A".repeat(32768)+"AB==","AAA"]){
+    await assert.rejects(transport.submit({...op,ciphertext}),/Invalid (queued ciphertext|base64)/);
+  }
+  const ciphertext="A".repeat(2*1048576)+"AA!A";let yielded=false;setTimeout(()=>{yielded=true;},0);
+  await assert.rejects(transport.submit({...op,ciphertext}),/Invalid base64/);assert.equal(yielded,true);
+});
 test("cancellation requires an exact acknowledgement and preserves ambiguous outcomes",async()=>{
   const requests=[];let response={status:204,text:""};
   const t=new Transport("https://example.test",vault,token,async r=>{requests.push(r);return r.url.endsWith("/capabilities")?{status:200,text:'{"version":1,"operation_cancellation":1,"cancellation_readback":1}'}:r.method==="GET"?{status:204,text:""}:response;});

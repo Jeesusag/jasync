@@ -17,12 +17,16 @@ async function operationDigest(vault:string,device:string,op:PendingOperation):P
   for(const value of [vault,device,op.operationId,op.fileId,op.kind])field(encoder.encode(value));
   const number=(n:bigint)=>{const b=new Uint8Array(8);new DataView(b.buffer).setBigUint64(0,n);field(b);};
   number(BigInt(op.protocolVersion));number(BigInt(op.baseRevision));field(decodeBase64(op.nonce,12));
-  if(!isCanonicalBase64(op.ciphertext))throw new Error("Invalid queued ciphertext");
+  // Validate each aligned chunk as it is hashed, rather than scanning a
+  // potentially 35 MB string synchronously before the first yield.
+  if(op.ciphertext.length===0 || op.ciphertext.length%4!==0)throw new Error("Invalid queued ciphertext");
   const padding=op.ciphertext.endsWith("==")?2:op.ciphertext.endsWith("=")?1:0;
   length(BigInt(op.ciphertext.length/4*3-padding));
   const chunk=32768;let nextYield=1048576;
   for(let start=0;start<op.ciphertext.length;start+=chunk){
-    const value=op.ciphertext.slice(start,start+chunk);hash.update(decodeBase64(value,chunk));
+    const value=op.ciphertext.slice(start,start+chunk);
+    if(start+chunk<op.ciphertext.length && value.includes("="))throw new Error("Invalid queued ciphertext");
+    hash.update(decodeBase64(value,chunk));
     if(start+chunk<op.ciphertext.length && start+chunk>=nextYield){nextYield=start+chunk+1048576;await new Promise<void>(resolve=>setTimeout(resolve,0));}
   }
   return encodeBase64(hash.digest());
