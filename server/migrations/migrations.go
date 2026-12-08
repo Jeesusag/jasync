@@ -48,12 +48,15 @@ var folderCapabilityFence string
 //go:embed 012_pairing_folder_support.sql
 var pairingFolderSupport string
 
+//go:embed 013_authenticated_revision_format.sql
+var authenticatedRevisionFormat string
+
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
 
 func migrationVersions() []string {
-	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence, pairingFolderSupport}
+	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence, pairingFolderSupport, authenticatedRevisionFormat}
 }
 
 // The migration text is the source of truth for these functions. PostgreSQL
@@ -176,6 +179,22 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	}
 	if !folderFence {
 		return errors.New("folder capability fence is missing or unsafe")
+	}
+	var revisionFormat bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+	 SELECT 1 FROM pg_catalog.pg_namespace n
+	 JOIN pg_catalog.pg_class c ON c.relnamespace=n.oid AND c.relname='revisions' AND c.relkind='r'
+	 JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attname='payload_format'
+	 WHERE n.nspname=current_schema() AND a.atttypid='pg_catalog.int2'::regtype
+	 AND a.attnum>0 AND NOT a.attisdropped AND NOT a.attnotnull AND NOT a.atthasdef
+	 AND a.attidentity='' AND a.attgenerated=''
+	 AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid=c.oid AND k.conname='jasync_revision_format_valid' AND k.contype='c' AND k.convalidated
+	 AND pg_catalog.pg_get_constraintdef(k.oid)='CHECK ((((protocol_version = 1) AND (payload_format IS NULL)) OR ((protocol_version = 2) AND (payload_format IS NOT NULL) AND ((payload_format >= 1) AND (payload_format <= 4)))))'))`).Scan(&revisionFormat)
+	if err != nil {
+		return err
+	}
+	if !revisionFormat {
+		return errors.New("authenticated revision format is missing or unsafe")
 	}
 	var pairingBinding bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS (

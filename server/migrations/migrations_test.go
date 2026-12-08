@@ -54,17 +54,56 @@ func TestDeviceCapabilityMigrationPreservesUnknown(t *testing.T) {
 	if _, err = conn.Exec(ctx, `INSERT INTO devices(id,vault_id,token_hash) VALUES('c2000000-0000-4000-8000-000000000001','c1000000-0000-4000-8000-000000000001',decode(repeat('00',32),'hex'))`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = conn.Exec(ctx, `INSERT INTO revisions(vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext) VALUES('c1000000-0000-4000-8000-000000000001',1,'c3000000-0000-4000-8000-000000000001',0,'c2000000-0000-4000-8000-000000000001','c4000000-0000-4000-8000-000000000001','put',1,decode(repeat('01',12),'hex'),decode(repeat('02',16),'hex'))`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = conn.Exec(ctx, `INSERT INTO pairing_codes(code_hash,vault_id,issued_by,expires_at,consumed_at) VALUES(decode(repeat('11',32),'hex'),'c1000000-0000-4000-8000-000000000001','c2000000-0000-4000-8000-000000000001',clock_timestamp()+interval '10 minutes',clock_timestamp())`); err != nil {
 		t.Fatal(err)
 	}
 	if err = Apply(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
+	var legacyIntact bool
+	if err = conn.QueryRow(ctx, `SELECT protocol_version=1 AND payload_format IS NULL AND nonce=decode(repeat('01',12),'hex') AND ciphertext=decode(repeat('02',16),'hex') FROM revisions`).Scan(&legacyIntact); err != nil || !legacyIntact {
+		t.Fatalf("historical revision changed: %v", err)
+	}
+	for _, row := range []struct {
+		version int
+		format  any
+	}{{1, 1}, {2, nil}, {2, 0}, {2, 5}, {3, 1}} {
+		_, err = conn.Exec(ctx, `INSERT INTO revisions(vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,payload_format,nonce,ciphertext) VALUES('c1000000-0000-4000-8000-000000000001',2,'c3000000-0000-4000-8000-000000000002',0,'c2000000-0000-4000-8000-000000000001','c4000000-0000-4000-8000-000000000002','put',$1,$2,decode(repeat('01',12),'hex'),decode(repeat('02',16),'hex'))`, row.version, row.format)
+		if err == nil {
+			t.Fatalf("invalid revision metadata accepted: version=%d", row.version)
+		}
+	}
+	if _, err = conn.Exec(ctx, `INSERT INTO revisions(vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,payload_format,nonce,ciphertext) VALUES('c1000000-0000-4000-8000-000000000001',2,'c3000000-0000-4000-8000-000000000002',0,'c2000000-0000-4000-8000-000000000001','c4000000-0000-4000-8000-000000000002','put',2,4,decode(repeat('01',12),'hex'),decode(repeat('02',16),'hex'))`); err != nil {
+		t.Fatalf("valid v2 metadata rejected: %v", err)
+	}
 	var unknown bool
 	if err = conn.QueryRow(ctx, `SELECT folder_v4_supported IS NULL FROM devices`).Scan(&unknown); err != nil || !unknown {
 		t.Fatalf("existing device must remain unknown: %v", err)
 	}
 	if err = Verify(ctx, conn); err != nil {
+		var definition string
+		_ = conn.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='revisions'::regclass AND conname='jasync_revision_format_valid'`).Scan(&definition)
+		t.Fatalf("%v; revision format constraint: %s", err, definition)
+	}
+	if _, err = conn.Exec(ctx, `ALTER TABLE revisions ALTER COLUMN payload_format SET DEFAULT 4`); err != nil {
+		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err == nil {
+		t.Fatal("unsafe revision format default accepted")
+	}
+	if _, err = conn.Exec(ctx, `ALTER TABLE revisions ALTER COLUMN payload_format DROP DEFAULT`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `ALTER TABLE revisions DROP CONSTRAINT jasync_revision_format_valid`); err != nil {
+		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err == nil {
+		t.Fatal("missing revision format constraint accepted")
+	}
+	if _, err = conn.Exec(ctx, `ALTER TABLE revisions ADD CONSTRAINT jasync_revision_format_valid CHECK ((protocol_version = 1 AND payload_format IS NULL) OR (protocol_version = 2 AND payload_format IS NOT NULL AND payload_format BETWEEN 1 AND 4))`); err != nil {
 		t.Fatal(err)
 	}
 	var disabled bool
@@ -289,7 +328,7 @@ func TestMigrationsPostgres(t *testing.T) {
 		t.Fatalf("restored function rejected: %v", err)
 	}
 	var count int
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 12 {
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 13 {
 		t.Fatalf("ledger count %d: %v", count, err)
 	}
 	if _, err = conn.Exec(ctx, `UPDATE jasync_schema_migrations SET checksum=decode(repeat('00',32),'hex') WHERE version=1`); err != nil {
@@ -366,7 +405,7 @@ func TestMigrationsPostgres(t *testing.T) {
 	if err = conn.QueryRow(ctx, `SELECT stored_ciphertext_bytes FROM vaults WHERE id='10000000-0000-4000-8000-000000000001'`).Scan(&stored); err != nil || stored != 32 {
 		t.Fatalf("post-upgrade ciphertext accounting: %d %v", stored, err)
 	}
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 12 {
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 13 {
 		t.Fatalf("upgrade ledger: %v", err)
 	}
 }
