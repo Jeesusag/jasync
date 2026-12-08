@@ -58,6 +58,13 @@ for attempt in $(seq 1 30); do
   sleep 1
 done
 test "$ready" = true
+docker exec "$db" psql -U jasync -d jasync -v ON_ERROR_STOP=1 -c "ALTER TABLE revisions DISABLE TRIGGER jasync_reserve_revision_operation" >/dev/null
+if docker exec "$api" /jasync-health >/dev/null 2>&1; then
+  printf 'Readiness unexpectedly accepted a disabled integrity trigger.\n' >&2
+  exit 1
+fi
+docker exec "$db" psql -U jasync -d jasync -v ON_ERROR_STOP=1 -c "ALTER TABLE revisions ENABLE TRIGGER jasync_reserve_revision_operation" >/dev/null
+docker exec "$api" /jasync-health >/dev/null 2>&1
 address=$(compose port api 8787)
 case "$address" in 127.0.0.1:*) ;; *) printf 'Unexpected API bind address.\n' >&2; exit 1;; esac
 printf 'Compose: test data persisted; database private, API on loopback and non-root.\n'

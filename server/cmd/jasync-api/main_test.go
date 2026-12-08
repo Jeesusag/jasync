@@ -1,7 +1,11 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"jasync/server/internal/store"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -16,6 +20,27 @@ func TestQuotaConfiguration(t *testing.T) {
 		got, err := quotaBytes(tc.input)
 		if (err == nil) != tc.valid || (tc.valid && got != tc.want) {
 			t.Fatalf("quota %q: got %d, err %v", tc.input, got, err)
+		}
+	}
+}
+
+func TestReadinessRequiresSchemaVerification(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+	}{{nil, http.StatusNoContent}, {errors.New("internal detail"), http.StatusServiceUnavailable}} {
+		called := false
+		h := readiness(func(ctx context.Context) error {
+			called = true
+			if _, ok := ctx.Deadline(); !ok {
+				t.Error("missing deadline")
+			}
+			return tc.err
+		})
+		w := httptest.NewRecorder()
+		h(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		if !called || w.Code != tc.status || (tc.err != nil && w.Body.String() != "unavailable\n") {
+			t.Fatalf("readiness response: %d %q", w.Code, w.Body.String())
 		}
 	}
 }

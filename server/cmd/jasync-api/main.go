@@ -31,6 +31,18 @@ func quotaBytes(raw string) (int64, error) {
 	return value, nil
 }
 
+func readiness(verify func(context.Context) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		probe, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if verify(probe) != nil {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 func main() {
 	if err := run(); err != nil {
 		log.Print("experimental API failed: ", err)
@@ -73,15 +85,7 @@ func run() error {
 	mux := http.NewServeMux()
 	origin := os.Getenv("JASYNC_ALLOWED_ORIGIN")
 	mux.Handle("/", (api.API{Backend: store.Store{DB: pool, QuotaBytes: quota}, Context: ctx, AllowedOrigin: origin}).Handler())
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		probe, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if pool.Ping(probe) != nil {
-			http.Error(w, "unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
+	mux.HandleFunc("GET /readyz", readiness(func(ctx context.Context) error { return migrations.Verify(ctx, pool) }))
 	server := &http.Server{Addr: address, Handler: api.CORS(mux, origin), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	errs := make(chan error, 1)
 	go func() { errs <- server.ListenAndServe() }()
