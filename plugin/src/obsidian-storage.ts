@@ -3,6 +3,16 @@ import type { AtomicStorage } from "./queue";
 import { sha256 } from "@noble/hashes/sha2.js";
 
 type RecordFile = {version: 1; sequence: number; payload: string; checksum: string};
+const adapterLocks=new WeakMap<object,Map<string,Promise<void>>>();
+
+async function withJournalLock<T>(adapter:object,path:string,action:()=>Promise<T>):Promise<T>{
+  let locks=adapterLocks.get(adapter);if(!locks){locks=new Map();adapterLocks.set(adapter,locks);}
+  const previous=locks.get(path)??Promise.resolve();
+  let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});
+  const tail=previous.then(()=>held);locks.set(path,tail);
+  await previous;
+  try{return await action();}finally{release();if(locks.get(path)===tail)locks.delete(path);}
+}
 
 async function checksum(sequence: number, payload: string): Promise<string> {
   // Hash precisely the original JSON representation without allocating a
@@ -29,10 +39,14 @@ async function checksum(sequence: number, payload: string): Promise<string> {
  * slot blocks recovery rather than silently accepting possibly older state.
  * DataAdapter exposes no fsync or atomicity guarantee, so this does not claim
  * durability through power loss or protection against undetected rollback.
+ * One storage instance belongs to one journal owner. The in-memory lock only
+ * coordinates instances using the same adapter object in this module instance;
+ * external processes and other adapter objects still need vault-wide exclusion.
  */
 export class ObsidianJournalStorage implements AtomicStorage {
   private readonly paths: [string, string];
   private readonly adapter: Pick<DataAdapter, "exists" | "read" | "write">;
+  private observed:string|null|undefined;
 
   constructor(adapter: Pick<DataAdapter, "exists" | "read" | "write">, pluginDir: string, prefix = "journal") {
     if (!pluginDir || pluginDir.startsWith("/") || pluginDir.includes("\\") || pluginDir.split("/").some(part => !part || part === "." || part === "..")) throw new Error("Invalid plugin directory");
@@ -60,30 +74,41 @@ export class ObsidianJournalStorage implements AtomicStorage {
   }
 
   async read(): Promise<string | null> {
-    const records = await this.slots();
-    return records.length ? records[0].record.payload : null;
+    return withJournalLock(this.adapter,this.paths[0],async()=>{
+      const records=await this.slots();
+      this.observed=records.length?`${records[0].record.sequence}:${records[0].record.checksum}`:null;
+      return records.length?records[0].record.payload:null;
+    });
   }
 
-  private async write(index:number,sequence:number,payload:string):Promise<void>{
+  private async write(index:number,sequence:number,payload:string):Promise<string>{
     if (!Number.isSafeInteger(sequence)) throw new Error("Journal sequence exhausted");
     const record: RecordFile = {version: 1, sequence, payload, checksum: await checksum(sequence, payload)};
     const text = JSON.stringify(record);
     await this.adapter.write(this.paths[index], text);
     if (await this.adapter.read(this.paths[index]) !== text) throw new Error("Journal write verification failed");
+    return record.checksum;
   }
 
   async replace(payload: string): Promise<void> {
-    let records = await this.slots();
-    if(records.length===0){
-      // Both initial slots contain the same payload; losing the second one
-      // cannot silently roll a committed operation back to an empty journal.
-      await this.write(0,1,payload);await this.write(1,2,payload);return;
-    }
-    if(records.length===1){
-      // Upgrade an older one-slot journal before recording a new state.
-      await this.write(1-records[0].index,2,records[0].record.payload);
-      records=await this.slots();
-    }
-    await this.write(1-records[0].index,records[0].record.sequence+1,payload);
+    return withJournalLock(this.adapter,this.paths[0],async()=>{
+      if(this.observed===undefined)throw new Error("Journal must be read before writing");
+      let records = await this.slots();
+      const current=records.length?`${records[0].record.sequence}:${records[0].record.checksum}`:null;
+      if(current!==this.observed)throw new Error("Journal changed since it was read; reload required");
+      if(records.length===0){
+        // Both initial slots contain the same payload; losing the second one
+        // cannot silently roll a committed operation back to an empty journal.
+        await this.write(0,1,payload);const digest=await this.write(1,2,payload);
+        this.observed=`2:${digest}`;return;
+      }
+      if(records.length===1){
+        // Upgrade an older one-slot journal before recording a new state.
+        await this.write(1-records[0].index,2,records[0].record.payload);
+        records=await this.slots();
+      }
+      const sequence=records[0].record.sequence+1,digest=await this.write(1-records[0].index,sequence,payload);
+      this.observed=`${sequence}:${digest}`;
+    });
   }
 }

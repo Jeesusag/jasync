@@ -15,6 +15,7 @@ test("incremental checksums match legacy Web Crypto JSON encoding",async()=>{
   const payloads=["",'quotes \" slash \\ newline\n nul\0',"a".repeat(65535)+"😀"+"b".repeat(65536),"\ud800x\udc00", "é漢字"];
   for(const payload of payloads){
     const adapter=new Adapter(),storage=new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
+    await storage.read();
     await storage.replace(payload);
     for(const text of adapter.files.values()){
       const record=JSON.parse(text),bytes=new TextEncoder().encode(JSON.stringify(["jasync-journal",1,record.sequence,payload]));
@@ -31,9 +32,31 @@ test("hashing a large journal yields to other tasks before writing",async()=>{
   const write=adapter.write.bind(adapter);
   adapter.write=async(path,value)=>{if(!adapter.files.size)firstWriteSawTimer=timerRan;await write(path,value);};
   const payload="A".repeat(3*1024*1024);
+  await storage.read();
   await storage.replace(payload);
   assert.equal(firstWriteSawTimer,true);
   assert.equal(await new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync").read(),payload);
+});
+test("stale independent queue instances cannot overwrite a committed operation",async()=>{
+  const adapter=new Adapter(),storage=()=>new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
+  const first=await OperationJournal.load(storage()),second=await OperationJournal.load(storage());
+  await first.enqueue(op);
+  const other={...op,operationId:"30000000-0000-4000-8000-000000000002",fileId:"40000000-0000-4000-8000-000000000002"};
+  await assert.rejects(second.enqueue(other),/changed since it was read/);
+  assert.deepEqual(await (await OperationJournal.load(storage())).pending(),[op]);
+});
+test("concurrent first writes are serialized and the stale writer fails",async()=>{
+  const adapter=new Adapter(),first=new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync"),second=new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
+  assert.equal(await first.read(),null);assert.equal(await second.read(),null);
+  const results=await Promise.allSettled([first.replace("one"),second.replace("two")]);
+  assert.equal(results.filter(result=>result.status==="fulfilled").length,1);
+  assert.match(results.find(result=>result.status==="rejected").reason.message,/changed since it was read/);
+  assert.equal(await new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync").read(),"one");
+});
+test("storage rejects a blind write and remains usable after reading",async()=>{
+  const adapter=new Adapter(),storage=new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
+  await assert.rejects(storage.replace("value"),/read before writing/);assert.equal(adapter.files.size,0);
+  assert.equal(await storage.read(),null);await storage.replace("value");assert.equal(await storage.read(),"value");
 });
 test("journal survives adapter reconstruction and stores no plaintext paths", async () => {
   const adapter = new Adapter(); const storage = () => new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
