@@ -160,8 +160,10 @@ export async function recordObservedMove(options:SyncEngineOptions,from:string,t
   if((await DownloadJournal.load(options.storage(`in-${suffix}`))).snapshot().inflight){check();return "review";}
   const key=await options.deviceKey(options.deviceId,"catalog");
   const catalog=new Catalog(options.storage(`cat-${suffix}`),key,options.vaultId,options.deviceId,options.configDir);
-  const entry=(await catalog.list()).find(entry=>entry.path===from);if(!entry){check();return "untracked";}
-  if((await (await Journal.load(options.storage(`out-${suffix}`))).pending()).some(op=>op.fileId===entry.fileId)){check();return "deferred";}
+  const entries=await catalog.list(),pending=await (await Journal.load(options.storage(`out-${suffix}`))).pending();check();
+  const known=new Set(entries.map(entry=>entry.fileId));if(pending.some(op=>!known.has(op.fileId)))return "deferred";
+  const entry=entries.find(entry=>entry.path===from);if(!entry)return "untracked";
+  if(pending.some(op=>op.fileId===entry.fileId))return "deferred";
   await enqueueExplicitPathChange(options,{type:"move",from,to});return "recorded";
 }
 
@@ -173,8 +175,10 @@ export async function recordObservedDelete(options:SyncEngineOptions,path:string
   if((await DownloadJournal.load(options.storage(`in-${suffix}`))).snapshot().inflight){check();return "review";}
   const key=await options.deviceKey(options.deviceId,"catalog");
   const catalog=new Catalog(options.storage(`cat-${suffix}`),key,options.vaultId,options.deviceId,options.configDir);
-  const entry=(await catalog.list()).find(entry=>entry.path===path);if(!entry){check();return "untracked";}
-  if((await (await Journal.load(options.storage(`out-${suffix}`))).pending()).some(op=>op.fileId===entry.fileId)){check();return "deferred";}
+  const entries=await catalog.list(),pending=await (await Journal.load(options.storage(`out-${suffix}`))).pending();check();
+  const known=new Set(entries.map(entry=>entry.fileId));if(pending.some(op=>!known.has(op.fileId)))return "deferred";
+  const entry=entries.find(entry=>entry.path===path);if(!entry)return "untracked";
+  if(pending.some(op=>op.fileId===entry.fileId))return "deferred";
   const indexKey=await options.deviceKey(options.deviceId,"index");
   const base=await new Index(options.storage(`idx-${suffix}-${entry.fileId.replace(/-/g,"")}`),indexKey,options.vaultId,entry.fileId,options.configDir).get();
   if(base?.deleted){check();return "untracked";}
@@ -188,9 +192,11 @@ export async function recordObservedFolderChange(options:SyncEngineOptions,chang
   if(snapshotPending(await options.storage(`snap-${suffix}`).read()) || (await DownloadJournal.load(options.storage(`in-${suffix}`))).snapshot().inflight){check();return "review";}
   const key=await options.deviceKey(options.deviceId,"catalog"),catalog=new Catalog(options.storage(`cat-${suffix}`),key,options.vaultId,options.deviceId,options.configDir);
   const from=change.type==="folder-move"?change.from:change.path;
-  let entries=(await catalog.list()).filter(entry=>entry.path.startsWith(from+"/"));
-  if(!entries.length){check();return "untracked";}
-  const pending=await (await Journal.load(options.storage(`out-${suffix}`))).pending(),pendingIds=new Set(pending.map(op=>op.fileId));
+  const allEntries=await catalog.list(),pending=await (await Journal.load(options.storage(`out-${suffix}`))).pending();check();
+  const known=new Set(allEntries.map(entry=>entry.fileId));if(pending.some(op=>!known.has(op.fileId)))return "deferred";
+  let entries=allEntries.filter(entry=>entry.path.startsWith(from+"/"));
+  if(!entries.length)return "untracked";
+  const pendingIds=new Set(pending.map(op=>op.fileId));
   if(entries.some(entry=>pendingIds.has(entry.fileId))){check();return "deferred";}
   if(change.type==="folder-delete"){
     const indexKey=await options.deviceKey(options.deviceId,"index"),live=[];

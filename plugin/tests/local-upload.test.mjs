@@ -8,6 +8,10 @@ import { enqueueLocalMarkdown } from "../src/local-upload.ts";
 import { OutgoingIndexer } from "../src/outgoing-indexer.ts";
 import { CoordinatedApplier } from "../src/coordinated-applier.ts";
 import { Uploader } from "../src/upload.ts";
+import { recordObservedMove,recordObservedDelete,recordObservedFolderChange } from "../src/local-path-operation.ts";
+import { ObservedPathJournal } from "../src/observed-path-journal.ts";
+import { ObservedPathWorker } from "../src/observed-path-worker.ts";
+import { openPathOperation } from "../src/path-operation.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
 class Storage { data=null; fail=false; async read(){return this.data;} async replace(v){if(this.fail)throw new Error("disk full");this.data=v;} }
@@ -19,7 +23,7 @@ async function setup(){
   const catalog=new EncryptedCatalog(catalogStorage,catalogKey,vault,device),journal=await OperationJournal.load(queueStorage);
   const source={text:"private content",async list(){return ["private.md"];},async readText(){return this.text;}};
   const add=approve=>enqueueLocalMarkdown(source,catalog,indexFor,journal,content,vault,"private.md",approve);
-  return {content,indexFor,indexes,catalog,catalogKey,catalogStorage,queueStorage,journal,source,add,committer:new OutgoingIndexer(vault,device,content,indexFor,catalog)};
+  return {content,indexKey,indexFor,indexes,catalog,catalogKey,catalogStorage,queueStorage,journal,source,add,committer:new OutgoingIndexer(vault,device,content,indexFor,catalog)};
 }
 test("outgoing note rejects a decomposed Unicode collision",async()=>{
   const s=await setup();
@@ -50,6 +54,29 @@ test("a catalog write failure after enqueue can be recovered before upload",asyn
   await new Uploader(await OperationJournal.load(s.queueStorage),{submit:async()=>"1"},committer).flush();
   assert.deepEqual(await catalog.list(),[{fileId:op.fileId,path:"private.md"}]);
   assert.equal((await (await s.indexFor(op.fileId)).get()).revision,"1");
+});
+test("observed path events wait for an orphaned queued creation to recover its identity",async()=>{
+  const s=await setup();s.catalogStorage.fail=true;await assert.rejects(s.add(true));s.catalogStorage.fail=false;
+  const [op]=await s.journal.pending(),empty=new Storage();
+  const options={vaultId:vault,deviceId:device,configDir:".obsidian",isActive:()=>true,deviceKey:async(_id,purpose)=>({catalog:s.catalogKey,index:s.indexKey,content:s.content})[purpose],
+    source:s.source,vault:{allPaths:()=>["renamed.md"]},storage:prefix=>prefix.startsWith("cat-")?s.catalogStorage:prefix.startsWith("out-")?s.queueStorage:prefix.startsWith("idx-")?(s.indexes.get(op.fileId)??empty):empty};
+  const observedStorage=new Storage(),worker=new ObservedPathWorker(new ObservedPathJournal(observedStorage,s.catalogKey,vault,device),event=>recordObservedMove(options,event.from,event.to));
+  await worker.record({type:"move",from:"private.md",to:"renamed.md"});assert.equal(await worker.process(),"deferred");
+  assert.equal((await worker.snapshot()).events[0].event.deferred,true);
+  assert.equal(await recordObservedDelete(options,"private.md"),"deferred");
+  assert.equal(await recordObservedFolderChange(options,{type:"folder-move",from:"folder",to:"new-folder"}),"deferred");
+  assert.equal(await recordObservedFolderChange(options,{type:"folder-delete",path:"folder"}),"deferred");
+  const catalog=new EncryptedCatalog(s.catalogStorage,s.catalogKey,vault,device),committer=new OutgoingIndexer(vault,device,s.content,s.indexFor,catalog);
+  await committer.prepare(op);assert.deepEqual(await catalog.list(),[{fileId:op.fileId,path:"private.md"}]);
+  assert.equal(await recordObservedMove(options,"private.md","renamed.md"),"deferred");
+  assert.equal((await worker.snapshot()).events.length,1);
+  assert.equal(await recordObservedDelete(options,"unrelated.md"),"untracked");
+  assert.deepEqual(await (await OperationJournal.load(s.queueStorage)).pending(),[op]);
+  await new Uploader(await OperationJournal.load(s.queueStorage),{submit:async()=>"1"},committer).flush();
+  assert.equal(await worker.process(),"recorded");assert.equal((await worker.snapshot()).events.length,0);
+  const [move]=await (await OperationJournal.load(s.queueStorage)).pending();assert.equal(move.fileId,op.fileId);assert.equal(move.baseRevision,"1");
+  const revision={cursor:"2",file_id:move.fileId,operation_id:move.operationId,device_id:device,base_revision:move.baseRevision,kind:move.kind,protocol_version:move.protocolVersion,nonce:move.nonce,ciphertext:move.ciphertext};
+  const decoded=await openPathOperation(s.content,vault,revision);assert.equal(decoded.from,"private.md");assert.equal(decoded.path,"renamed.md");assert.equal(decoded.content,"private content");
 });
 test("remote application blocks pending local operations and advances the queue base",async()=>{
   const s=await setup(),op=await s.add(true);let applied=0;const applier=new CoordinatedApplier({apply:async()=>{applied++;}},s.journal);
