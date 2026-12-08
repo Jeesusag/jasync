@@ -94,6 +94,22 @@ class BackupRestoreTests(unittest.TestCase):
                 self.assertEqual(run.call_count, 1)
                 self.assertIn("--list", run.call_args.args[0])
 
+    def test_backup_changed_during_inspection_is_not_published(self):
+        with tempfile.TemporaryDirectory() as folder:
+            destination = Path(folder) / "backup.dump"
+            def mutate(command, **kwargs):
+                if "pg_dump" in command:
+                    kwargs["stdout"].write(b"PGDMPsynthetic")
+                else:
+                    with open(kwargs["stdin"].name, "ab") as stream:
+                        stream.write(b"changed")
+                return mock.Mock(returncode=0)
+            with mock.patch.object(sys, "argv", ["backup", "--output", str(destination)]), mock.patch.object(backup.subprocess, "run", side_effect=mutate):
+                with self.assertRaisesRegex(RuntimeError, "archive changed during inspection"):
+                    backup.main()
+            self.assertFalse(destination.exists())
+            self.assertEqual(list(Path(folder).iterdir()), [])
+
     def test_restore_passes_complete_archive_to_child_process(self):
         with tempfile.TemporaryDirectory() as folder:
             archive = Path(folder) / "backup.dump"

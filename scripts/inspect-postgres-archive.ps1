@@ -1,3 +1,10 @@
+function Get-JasyncArchiveHash {
+    param([Parameter(Mandatory)][IO.Stream]$Archive)
+    if (-not $Archive.CanRead -or -not $Archive.CanSeek) { throw 'Archive stream must be readable and seekable.' }
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $Archive.Position = 0; return [Convert]::ToHexString($hash.ComputeHash($Archive)) } finally { $hash.Dispose() }
+}
+
 function Test-JasyncArchiveIndex {
     param([Parameter(Mandatory)][IO.Stream]$Archive, [Parameter(Mandatory)][string]$Project, [Parameter(Mandatory)][string]$Compose)
     if (-not $Archive.CanRead -or -not $Archive.CanSeek) { throw 'Archive stream must be readable and seekable.' }

@@ -34,7 +34,9 @@ try {
     $input = [IO.File]::OpenRead($partial)
     try {
         $header = [byte[]]::new(5); if ($input.Read($header,0,5) -ne 5 -or [Text.Encoding]::ASCII.GetString($header) -cne 'PGDMP') { throw 'Invalid PostgreSQL archive.' }
+        $expectedHash = Get-JasyncArchiveHash -Archive $input
         Test-JasyncArchiveIndex -Archive $input -Project $Project -Compose $compose
+        if ((Get-JasyncArchiveHash -Archive $input) -cne $expectedHash) { throw 'Archive changed during inspection; no backup was published.' }
     } finally { $input.Dispose() }
     # File.Move refuses to replace an existing file, including one created in a race.
     [IO.File]::Move($partial,$destination)

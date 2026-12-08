@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Create a PostgreSQL custom-format backup without replacing an existing file."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -10,6 +11,14 @@ import tempfile
 
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}\Z")
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_]{0,62}\Z")
+
+
+def archive_hash(stream) -> bytes:
+    stream.seek(0)
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
+    return digest.digest()
 
 
 def main() -> None:
@@ -41,10 +50,13 @@ def main() -> None:
         with open(temporary, "rb", buffering=0) as check:
             if check.read(5) != b"PGDMP":
                 raise RuntimeError("invalid PostgreSQL archive")
+            expected_hash = archive_hash(check)
             check.seek(0)
             listed = subprocess.run(["docker", "compose", "-p", args.project, "-f", str(compose), "exec", "-T", "db", "pg_restore", "--list"], stdin=check, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False)
             if listed.returncode != 0:
                 raise RuntimeError(f"archive inspection failed with exit status {listed.returncode}; no backup was published")
+            if archive_hash(check) != expected_hash:
+                raise RuntimeError("archive changed during inspection; no backup was published")
         # Linking in the same directory is atomic and fails if the destination
         # appears concurrently. It never follows or overwrites that destination.
         os.link(temporary, destination)
