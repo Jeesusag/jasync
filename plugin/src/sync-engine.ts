@@ -22,6 +22,7 @@ import { SnapshotApplier } from "./snapshot-applier.ts";
 import { checkInitialQueuedPaths } from "./preflight-initial.ts";
 import { recoverCancellation } from "./cancellation-recovery.ts";
 import { ObservedPathJournal } from "./observed-path-journal.ts";
+import { LockedPathGuard } from "./locked-path-guard.ts";
 import type { AtomicStorage } from "./queue";
 import type { MarkdownVault } from "./apply-markdown";
 import type { LocalSource } from "./local-upload";
@@ -50,6 +51,7 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
   };
   const suffix=deviceId.replace(/-/g,"");
   check();
+  if((await new LockedPathGuard(storage(`locked-${suffix}`)).snapshot()).dirty)throw new Error("Cambios de ruta con clave bloqueada requieren revisión");
   const [contentKey,indexKey,intentKey,catalogKey]=await Promise.all((["content","index","intent","catalog"] as const).map(p=>options.deviceKey(deviceId,p)));
   check();
   const observed=await new ObservedPathJournal(storage(`observed-${suffix}`),intentKey,vaultId,deviceId).snapshot();

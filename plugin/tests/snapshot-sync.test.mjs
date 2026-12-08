@@ -12,6 +12,7 @@ import { prepareInitialCollisionReview } from "../src/initial-collision-review.t
 import { resolveInitialCollision } from "../src/initial-collision-resolve.ts";
 import { ObservedPathJournal } from "../src/observed-path-journal.ts";
 import { ObservedPathWorker } from "../src/observed-path-worker.ts";
+import { LockedPathGuard } from "../src/locked-path-guard.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000002"];
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -120,6 +121,14 @@ test("sync protects durable observed paths before their event has been processed
   const before=revisions.length;await syncMarkdown(b.options);
   assert.equal(revisions.length,before);assert.equal(b.vault.files.get("after.md"),"content");
   assert.equal((await journal.snapshot()).events.length,1);
+});
+
+test("sync stops before reading or writing server data when locked path changes need review",async()=>{
+  const {clients,revisions}=await setup(),b=clients[1],suffix=devices[1].replaceAll("-","");
+  b.vault.files.set("synthetic.md","local");const guard=new LockedPathGuard(b.options.storage(`locked-${suffix}`));await guard.observe();
+  await assert.rejects(syncMarkdown(b.options),/clave bloqueada requieren revisión/);assert.equal(revisions.length,0);
+  assert.equal(b.vault.files.get("synthetic.md"),"local");assert.equal(await b.options.storage(`out-${suffix}`).read(),null);
+  await guard.acknowledge((await guard.snapshot()).generation);await syncMarkdown(b.options);assert.equal(revisions.length,1);
 });
 
 test("a persisted observed move survives failure after enqueue and replays after upload",async()=>{

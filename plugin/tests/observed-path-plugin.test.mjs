@@ -76,3 +76,12 @@ test("events captured while reopening follow recovered events and invalidate old
     assert.deepEqual((await s.plugin.observedWorker.snapshot()).events.map(item=>item.event.type),["move","delete"]);
   }finally{s.restore();}
 });
+
+test("locked rename persists a nameless guard and blocks synchronization after unlocking",async()=>{
+  const s=await setup();try{
+    s.plugin.lockKeySession();s.handlers.get("rename")(new globalThis.__jasyncTestFile("private-new.md"),"private-old.md");
+    await s.plugin.lockedWrites;assert.equal((await s.plugin.getLockedPathGuard().snapshot()).dirty,true);
+    for(const value of s.files.values()){assert.ok(!value.includes("private-old.md"));assert.ok(!value.includes("private-new.md"));}
+    s.session.isUnlocked=true;await assert.rejects(s.plugin.syncTestVault(),/clave bloqueada requieren revisión/);
+  }finally{s.restore();}
+});
