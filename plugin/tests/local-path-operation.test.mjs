@@ -4,7 +4,7 @@ import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { EncryptedCatalog } from "../src/catalog.ts";
 import { EncryptedIndex } from "../src/encrypted-index.ts";
 import { OperationJournal } from "../src/queue.ts";
-import { enqueueFolderMove,enqueuePathChange } from "../src/local-path-operation.ts";
+import { enqueueFolderDelete,enqueueFolderMove,enqueuePathChange } from "../src/local-path-operation.ts";
 import { openPathOperation } from "../src/path-operation.ts";
 import { OutgoingIndexer } from "../src/outgoing-indexer.ts";
 import { Uploader } from "../src/upload.ts";
@@ -74,6 +74,22 @@ test("folder move queues every validated descendant together and leaves no prefi
   const journal=await OperationJournal.load(s.store);
   assert.equal(await enqueueFolderMove(s.source,s.catalog,async id=>indices.get(id),journal,s.content,vault,"folder","renamed"),2);
   assert.equal((await (await OperationJournal.load(s.store)).pending()).length,2);
+});
+test("folder deletion refuses a descendant that reappears during preparation",async()=>{
+  const s=await setup(),path="folder/a.md",entry=await s.catalog.reserve(path);
+  const index=new EncryptedIndex(new Storage(),s.indexKey,vault,entry.fileId);
+  await index.put({fileId:entry.fileId,revision:"1",path,content:"base"},null);
+  await s.journal.advanceBase(entry.fileId,"1");
+  let scans=0;
+  s.source.listPaths=async()=>++scans<3?[]:["FOLDER/untracked.md"];
+  const run=()=>enqueueFolderDelete(s.source,s.catalog,async()=>index,s.journal,s.content,vault,"folder");
+  await assert.rejects(run(),/Folder still exists or collides/);
+  assert.equal(scans,3);
+  assert.deepEqual(await (await OperationJournal.load(s.store)).pending(),[]);
+  s.source.listPaths=async()=>[];
+  assert.equal(await run(),1);
+  const [op]=await (await OperationJournal.load(s.store)).pending();
+  assert.deepEqual(await openPathOperation(s.content,vault,revision(op)),{version:3,type:"delete",path});
 });
 test("confirmed move recovers if catalog persistence fails after the index advances",async()=>{
   const s=await setup(),op=await s.enqueue({type:"move",from:"old.md",to:"new.md"});

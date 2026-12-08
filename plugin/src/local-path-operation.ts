@@ -62,13 +62,17 @@ export async function enqueueFolderMove(source:PathOperationSource,catalog:Encry
 
 /** Deletion requires an explicit confirmation and absent tracked descendants. */
 export async function enqueueFolderDelete(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,configDir=".obsidian"):Promise<number>{
-  validatePath(path,configDir);const root=collisionKey(path,configDir),paths=await source.listPaths();
+  validatePath(path,configDir);await requireAbsentFolder(source,path,configDir);
+  return enqueueFolderChange(source,catalog,indexFor,journal,key,vaultId,path,null,configDir);
+}
+
+async function requireAbsentFolder(source:PathOperationSource,path:string,configDir:string):Promise<void>{
+  const root=collisionKey(path,configDir),paths=await source.listPaths();
   if(paths.length>10000)throw new Error("Vault scan limit exceeded");
   for(const candidate of paths){
     let keyPath:string;try{keyPath=collisionKey(candidate.normalize("NFC"),configDir);}catch{continue;}
     if(keyPath===root || keyPath.startsWith(root+"/"))throw new Error("Folder still exists or collides");
   }
-  return enqueueFolderChange(source,catalog,indexFor,journal,key,vaultId,path,null,configDir);
 }
 
 async function enqueueFolderChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,from:string,to:string|null,configDir:string):Promise<number>{
@@ -87,6 +91,9 @@ async function enqueueFolderChange(source:PathOperationSource,catalog:EncryptedC
     ciphertextChars+=operation.ciphertext.length;if(ciphertextChars>40_000_000)throw new Error("Folder move exceeds the encrypted batch size limit");
     operations.push(operation);
   }
+  // Preparing encrypted operations can take time. Do not queue deletion if
+  // any descendant, including an untracked one, reappeared during preparation.
+  if(to===null)await requireAbsentFolder(source,from,configDir);
   await journal.enqueueBatch(operations);return operations.length;
 }
 
