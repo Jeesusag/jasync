@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CancellationConflictError,CancellationQuotaError,QuotaError,RevisionConflictError,Transport, TransportError, redeemPairing } from "../src/transport.ts";
+import { OperationJournal } from "../src/queue.ts";
+import { Uploader } from "../src/upload.ts";
 
 const vault="10000000-0000-4000-8000-000000000001", token="A".repeat(43);
 const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
@@ -10,6 +12,26 @@ test("sends stable encrypted operations and scopes authentication",async()=>{
   assert.equal(requests[0].body,requests[1].body); assert.equal(requests[0].headers.Authorization,`Bearer ${token}`);
   assert.equal(requests[0].url,`https://example.test/v1/vaults/${vault}/operations`);
   assert.ok(!requests[0].url.includes(token));
+});
+test("ambiguous revision acknowledgements never confirm queued operations",async()=>{
+  const storage={data:null,async read(){return this.data;},async replace(value){this.data=value;}};
+  const journal=await OperationJournal.load(storage);await journal.enqueue(op);
+  let response;const transport=new Transport("https://example.test",vault,token,async()=>response);
+  const uploader=new Uploader(journal,transport);
+  for(const invalid of [
+    {status:202,text:'{"cursor":"1"}'},
+    {status:201,text:'{"cursor":"1"}'},
+    {status:200,text:'{"cursor":"1","cursor":"2"}'},
+    {status:200,text:'{"cursor":"1","\\u0063ursor":"2"}'},
+    {status:200,text:'{"cursor":"1","extra":true}'},
+    {status:200,text:'{"cursor":"01"}'},
+    {status:200,text:'{"cursor":"9223372036854775808"}'},
+  ]){
+    response=invalid;await assert.rejects(uploader.flush(),/Invalid server response/);
+    assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[op]);
+  }
+  response={status:200,text:' { "cursor" : "1" }\n'};
+  assert.equal((await uploader.flush()).sent,1);assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[]);
 });
 test("cancellation requires an exact acknowledgement and preserves ambiguous outcomes",async()=>{
   const requests=[];let response={status:204,text:""};

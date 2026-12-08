@@ -73,7 +73,7 @@ export class Transport {
     if (!uuid.test(vault) || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error("Invalid server configuration");
     this.root = serverRoot(base,allowLoopbackHttp); this.vault = vault; this.token = token; this.request = request;
   }
-  private async call(method: "GET" | "POST" | "PUT", endpoint: string, body?: string, noContent = false): Promise<unknown> {
+  private async call(method: "GET" | "POST" | "PUT", endpoint: string, body?: string, noContent = false, revisionAck = false): Promise<unknown> {
     const headers: Record<string,string> = {Authorization: `Bearer ${this.token}`, Accept: "application/json"};
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const result = await this.request({url: `${this.root}/v1/vaults/${this.vault}/${endpoint}`,method,headers,body,throw:false});
@@ -81,12 +81,15 @@ export class Transport {
     if (result.status === 429 && result.text.trim() === "cancellation quota exceeded") throw new CancellationQuotaError();
     if (result.status < 200 || result.status >= 300) throw new TransportError(result.status);
     if(noContent) { if(result.status!==204) throw new Error("Invalid server response"); return null; }
+    // An ambiguous acknowledgement must never clear durable work. The
+    // current API returns HTTP 200 and exactly one canonical cursor field.
+    if(revisionAck && (result.status!==200 || !/^\s*\{\s*"cursor"\s*:\s*"(?:0|[1-9][0-9]{0,18})"\s*\}\s*$/.test(result.text)))throw new Error("Invalid server response");
     try { return JSON.parse(result.text); } catch { throw new Error("Invalid server response"); }
   }
   async submit(op: PendingOperation): Promise<string> {
     const body = JSON.stringify({operation_id:op.operationId,file_id:op.fileId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
     let result:unknown;
-    try{result=await this.call("POST","operations",body);}
+    try{result=await this.call("POST","operations",body,false,true);}
     catch(error){if(error instanceof TransportError && error.status===409)throw new RevisionConflictError();throw error;}
     if (!result || typeof result !== "object" || !validCursor((result as {cursor?: unknown}).cursor) || (result as {cursor:string}).cursor === "0") throw new Error("Invalid server response");
     return (result as {cursor:string}).cursor;
