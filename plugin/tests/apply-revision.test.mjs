@@ -33,3 +33,11 @@ test("tampering or conflict keeps local data and cursor unchanged",async()=>{
   await assert.rejects(new Downloader(journal2,{changes:async()=>[corrupted]},applier).drain());
   assert.equal(vault.files.get("synthetic.md"),"local edit");assert.equal(journal2.snapshot().cursor,"0");
 });
+test("ambiguous authenticated Markdown preserves the download cursor",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const e=await seal(key,context,new TextEncoder().encode('{"version":1,"path":"first.md","path":"second.md","content":"synthetic"}'));
+  const revision={cursor:"1",file_id:context.fileId,operation_id:context.operationId,device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:b64(e.nonce),ciphertext:b64(e.ciphertext)};
+  const vault=new Vault(),journal=await DownloadJournal.load(new Storage()),applier=new MarkdownRevisionApplier(vault,{get:async()=>null},async()=>key,context.vaultId);
+  await assert.rejects(new Downloader(journal,{changes:async()=>[revision]},applier).drain(),/Noncanonical/);
+  assert.equal(vault.files.size,0);assert.equal(journal.snapshot().cursor,"0");assert.deepEqual(journal.snapshot().inflight,revision);
+});

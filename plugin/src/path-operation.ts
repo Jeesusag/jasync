@@ -54,7 +54,7 @@ export async function openPathOperation(key:CryptoKey,vaultId:string,revision:Re
   if(revision.protocol_version!==1 || !base.test(revision.base_revision) || BigInt(revision.base_revision)>9223372036854775807n)throw new Error("Invalid path operation base");
   const plain=await open(key,{vaultId,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind},{version:1,nonce:decode(revision.nonce,12),ciphertext:decode(revision.ciphertext,maxPlain+16)});
   try{
-    const value:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain));validatePathOperation(value,configDir);
+    const text=new TextDecoder("utf-8",{fatal:true}).decode(plain),value:unknown=JSON.parse(text);if(JSON.stringify(value)!==text)throw new Error("Noncanonical path operation");validatePathOperation(value,configDir);
     if((value.type==="delete"?"delete":"put")!==revision.kind)throw new Error("Path operation kind mismatch");
     return value;
   }finally{plain.fill(0);}

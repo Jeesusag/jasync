@@ -40,3 +40,9 @@ test("authenticated revisions cannot introduce excluded source or destination pa
     await assert.rejects(openPathOperation(key,vault,revision(op)),/Excluded path|Invalid move operation/);
   }
 });
+test("authenticated path operation rejects duplicate fields",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),operationId=crypto.randomUUID();
+  const envelope=await seal(key,{vaultId:vault,fileId:file,operationId,baseRevision:"1",kind:"delete"},new TextEncoder().encode('{"version":3,"type":"delete","path":"a.md","path":"b.md"}'));
+  const b64=value=>btoa(Array.from(value,byte=>String.fromCharCode(byte)).join(""));
+  await assert.rejects(openPathOperation(key,vault,revision({operationId,fileId:file,baseRevision:"1",kind:"delete",protocolVersion:1,nonce:b64(envelope.nonce),ciphertext:b64(envelope.ciphertext)})),/Noncanonical/);
+});

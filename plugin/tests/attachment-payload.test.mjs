@@ -32,4 +32,5 @@ test("rejects oversize, excluded, malformed and noncanonical payloads",()=>{
   assert.throws(()=>decodeAttachment(payload({version:2,type:"attachment",path:"x.pdf",content:"AA"})));
   assert.throws(()=>decodeAttachment(payload({version:2,type:"attachment",path:"../x.pdf",content:""})));
   assert.throws(()=>decodeAttachment(payload({version:2,type:"attachment",path:"x.pdf",content:"",extra:true})));
+  assert.throws(()=>decodeAttachment(new TextEncoder().encode('{"version":2,"type":"attachment","path":"a.pdf","path":"b.pdf","content":""}')));
 });

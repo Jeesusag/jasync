@@ -19,7 +19,7 @@ export async function decryptMarkdownRevision(key:CryptoKey,vaultId:string,revis
   if(revision.kind!=="put")throw new Error("Remote deletion requires explicit handling");
   const plain=await open(key,{vaultId,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind},{version:1,nonce:decode(revision.nonce),ciphertext:decode(revision.ciphertext)});
   let payload:unknown;
-  try { payload=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain)); }
+  try { const text=new TextDecoder("utf-8",{fatal:true}).decode(plain);payload=JSON.parse(text);if(JSON.stringify(payload)!==text)throw new Error("Noncanonical decrypted payload"); }
   finally { plain.fill(0); }
   if(!payload || typeof payload!=="object" || Array.isArray(payload))throw new Error("Invalid decrypted payload");
   const data=payload as Record<string,unknown>;
