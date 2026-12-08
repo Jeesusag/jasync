@@ -59,6 +59,7 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/vaults/{vault}/capabilities", a.capabilities)
 	mux.HandleFunc("PUT /v1/vaults/{vault}/device-capabilities", deviceCapabilities.wrap(a.setDeviceCapability))
 	mux.HandleFunc("GET /v1/vaults/{vault}/device-capabilities", deviceCapabilities.wrap(a.deviceCapabilities))
+	mux.HandleFunc("GET /v1/vaults/{vault}/device-capabilities/self", deviceCapabilities.wrap(a.ownDeviceCapability))
 	mux.HandleFunc("GET /v1/vaults/{vault}/changes", bulk.wrap(a.changes))
 	mux.HandleFunc("GET /v1/vaults/{vault}/snapshot", bulk.wrap(a.snapshot))
 	mux.HandleFunc("GET /v1/vaults/{vault}/recovery", recovery.wrap(a.getRecovery))
@@ -95,17 +96,22 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.Backend.(deviceCapabilityBackend); ok {
 		devices = 1
 	}
+	deviceReadback := 0
+	if _, ok := a.Backend.(deviceCapabilityReadback); ok {
+		deviceReadback = 1
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
-		Version               int `json:"version"`
-		OperationCancellation int `json:"operation_cancellation"`
-		RevisionProtocol      int `json:"revision_protocol"`
-		Snapshot              int `json:"snapshot"`
-		RevisionDigest        int `json:"revision_digest"`
-		CancellationReadback  int `json:"cancellation_readback"`
-		DeviceCapabilities    int `json:"device_capabilities"`
-	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: 1, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices})
+		Version                  int `json:"version"`
+		OperationCancellation    int `json:"operation_cancellation"`
+		RevisionProtocol         int `json:"revision_protocol"`
+		Snapshot                 int `json:"snapshot"`
+		RevisionDigest           int `json:"revision_digest"`
+		CancellationReadback     int `json:"cancellation_readback"`
+		DeviceCapabilities       int `json:"device_capabilities"`
+		DeviceCapabilityReadback int `json:"device_capability_readback"`
+	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: 1, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices, DeviceCapabilityReadback: deviceReadback})
 }
 
 type snapshotBackend interface {

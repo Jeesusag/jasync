@@ -48,9 +48,10 @@ const unb64=text=>Uint8Array.from(atob(text),c=>c.charCodeAt(0));
 const operation={operationId:context.operationId,fileId:context.fileId,baseRevision:"0",kind:"put",protocolVersion:1,nonce:b64(sealed.nonce),ciphertext:b64(sealed.ciphertext)};
 class MemoryStorage { data=null; async read(){return this.data;} async replace(value){this.data=value;} }
 const storage=new MemoryStorage(), journal=await OperationJournal.load(storage); await journal.enqueue(operation);
-let lost=true,digestRequests=0;
+let lost=true,digestRequests=0,capabilityReadbacks=0;
 const transport=new Transport(url,vault,token,async request=>{
   if(request.url.endsWith("/digest"))digestRequests++;
+  if(request.url.endsWith("/device-capabilities/self"))capabilityReadbacks++;
   const response=await fetch(request.url,{method:request.method,headers:request.headers,body:request.body,redirect:"error"});
   const text=await response.text();
   if(request.method==="POST" && lost && response.ok){lost=false;throw new Error("simulated lost acknowledgement");}
@@ -66,7 +67,7 @@ const requester=async request=>{
 const declarationURL=`${url}/v1/vaults/${vault}/device-capabilities`,authHeaders={Authorization:`Bearer ${token}`,"Content-Type":"application/json"};
 const declared=await requester({url:declarationURL,method:"PUT",headers:authHeaders,body:'{"folder_v4":true}'});assert.equal(declared.status,204);
 await transport.requireSyncCapabilities();const inventory=await transport.deviceCapabilityInventory();
-assert.equal(inventory.find(item=>item.deviceId===writerId).folderV4,false);
+assert.equal(inventory.find(item=>item.deviceId===writerId).folderV4,false);assert.equal(capabilityReadbacks,1);
 class SecretStore {values=new Map();getSecret(id){return this.values.get(id)??null;}setSecret(id,value){this.values.set(id,value);}}
 class Settings {link=null;async get(){return this.link;}async save(value){this.link=value;}}
 const secrets=new SecretStore(), settings=new Settings();

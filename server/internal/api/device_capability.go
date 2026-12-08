@@ -12,6 +12,31 @@ type deviceCapabilityBackend interface {
 	SetFolderCapability(context.Context, string, string, bool) error
 	FolderCapabilities(context.Context, string, string) ([]store.DeviceFolderCapability, error)
 }
+type deviceCapabilityReadback interface {
+	OwnFolderCapability(context.Context, string, string) (*bool, error)
+}
+
+func (a API) ownDeviceCapability(w http.ResponseWriter, r *http.Request) {
+	device, ok := a.device(w, r)
+	if !ok {
+		return
+	}
+	backend, ok := a.Backend.(deviceCapabilityReadback)
+	if !ok {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	value, err := backend.OwnFolderCapability(r.Context(), r.PathValue("vault"), device)
+	if err != nil {
+		recoveryError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(struct {
+		FolderV4 *bool `json:"folder_v4"`
+	}{value})
+}
 
 // These endpoints only report authenticated device declarations. They do not
 // enable new revision formats or prove what binary holds a device credential.

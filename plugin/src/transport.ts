@@ -136,6 +136,10 @@ export class Transport {
       if(result.status!==200 || result.text.length>4096)throw new Error("Invalid server capability response");
       try{return parseFlatJson(result.text);}catch{throw new Error("Invalid server capability response");}
     }
+    if(method==="GET" && endpoint==="device-capabilities/self"){
+      if(result.status!==200 || result.text.length>1024)throw new Error("Invalid device capability readback");
+      try{return parseFlatJson(result.text);}catch{throw new Error("Invalid device capability readback");}
+    }
     // An ambiguous acknowledgement must never clear durable work. The
     // current API returns HTTP 200 and exactly one canonical cursor field.
     if(revisionAck && (result.status!==200 || !/^\s*\{\s*"cursor"\s*:\s*"(?:0|[1-9][0-9]{0,18})"\s*\}\s*$/.test(result.text)))throw new Error("Invalid server response");
@@ -172,9 +176,15 @@ export class Transport {
     const capabilities=value as Record<string,unknown>;
     if(capabilities.version!==1 || capabilities.revision_protocol!==1 || capabilities.snapshot!==1 || capabilities.operation_cancellation!==1)throw new Error("Server does not advertise compatible synchronization");
     if(capabilities.device_capabilities!==undefined && capabilities.device_capabilities!==0 && capabilities.device_capabilities!==1)throw new Error("Invalid device capability advertisement");
+    if(capabilities.device_capability_readback!==undefined && capabilities.device_capability_readback!==0 && capabilities.device_capability_readback!==1)throw new Error("Invalid device capability advertisement");
     // This client cannot yet receive folder revisions end to end. A false
     // declaration also retracts any stale positive declaration for its token.
-    if(capabilities.device_capabilities===1)await this.call("PUT","device-capabilities",JSON.stringify({folder_v4:false}),true);
+    if(capabilities.device_capabilities===1){
+      if(capabilities.device_capability_readback!==1)throw new Error("Server does not advertise device capability readback");
+      await this.call("PUT","device-capabilities",JSON.stringify({folder_v4:false}),true);
+      const confirmed=await this.call("GET","device-capabilities/self");
+      if(!confirmed || typeof confirmed!=="object" || Array.isArray(confirmed) || Object.keys(confirmed).join(",")!=="folder_v4" || (confirmed as Record<string,unknown>).folder_v4!==false)throw new Error("Device capability readback differs");
+    }
     this.digestAvailable=capabilities.revision_digest===1;
   }
   /** Informational snapshot only; it cannot authorize a format transition. */

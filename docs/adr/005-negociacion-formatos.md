@@ -2,7 +2,7 @@
 
 Estado: diseño pendiente de implementación y auditoría. No autoriza activar carpetas ni otros formatos nuevos.
 
-Avance parcial: la migración 007 y una API autenticada registran y consultan declaraciones de soporte de carpeta por dispositivo activo, con estado desconocido por defecto. Se serializan con la vinculación y revocación bajo el bloqueo de bóveda. El complemento actual declara que no admite carpetas completas cuando el servidor anuncia esta capacidad y dispone de un lector estricto del inventario, aún no conectado a una transición. El inventario es informativo: no comprueba ejecutables, no establece una barrera de downgrade y no activa el formato.
+Avance parcial: la migración 007 y una API autenticada registran y consultan declaraciones de soporte de carpeta por dispositivo activo, con estado desconocido por defecto. Se serializan con la vinculación y revocación bajo el bloqueo de bóveda. El complemento actual declara que no admite carpetas completas y verifica su propio estado cuando el servidor anuncia estas capacidades; también dispone de un lector estricto del inventario, aún no conectado a una transición. El inventario es informativo: no comprueba ejecutables, no establece una barrera de downgrade y no activa el formato.
 
 Un ensayo con dos restauraciones sintéticas conservó declaraciones `false`, desconocida y `true` de un dispositivo revocado, y verificó el inventario con un rol restringido. La recuperación operativa y los cambios de servicio en la infraestructura elegida no se han validado.
 

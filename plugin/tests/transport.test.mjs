@@ -129,14 +129,20 @@ test("synchronization requires compatible revision, snapshot and cancellation ca
     response={...valid,...change};await assert.rejects(t.requireSyncCapabilities(),/compatible synchronization/);
   }
 });
-test("current client declares folder support false only when advertised",async()=>{
-  const base={version:1,revision_protocol:1,snapshot:1,operation_cancellation:1},requests=[];let feature,writeStatus=204;
-  const t=new Transport("https://example.test",vault,token,async request=>{requests.push(request);if(request.method==="GET")return {status:200,text:JSON.stringify({...base,...(feature===undefined?{}:{device_capabilities:feature})})};return {status:writeStatus,text:""};},false,device);
+test("current client declares and reads back unsupported folder format",async()=>{
+  const base={version:1,revision_protocol:1,snapshot:1,operation_cancellation:1},requests=[];let feature,readbackFeature=1,writeStatus=204,readback={status:200,text:'{"folder_v4":false}'};
+  const t=new Transport("https://example.test",vault,token,async request=>{requests.push(request);if(request.url.endsWith("/device-capabilities/self"))return readback;if(request.method==="GET")return {status:200,text:JSON.stringify({...base,...(feature===undefined?{}:{device_capabilities:feature,device_capability_readback:readbackFeature})})};return {status:writeStatus,text:""};},false,device);
   await t.requireSyncCapabilities();assert.equal(requests.length,1);
   requests.length=0;feature=0;await t.requireSyncCapabilities();assert.equal(requests.length,1);
-  requests.length=0;feature=1;await t.requireSyncCapabilities();assert.equal(requests.length,2);assert.equal(requests[1].method,"PUT");assert.equal(requests[1].body,'{"folder_v4":false}');assert.ok(requests[1].url.endsWith("/device-capabilities"));
+  requests.length=0;feature=1;await t.requireSyncCapabilities();assert.equal(requests.length,3);assert.equal(requests[1].method,"PUT");assert.equal(requests[1].body,'{"folder_v4":false}');assert.ok(requests[1].url.endsWith("/device-capabilities"));assert.ok(requests[2].url.endsWith("/device-capabilities/self"));
   requests.length=0;writeStatus=503;await assert.rejects(t.requireSyncCapabilities(),error=>error instanceof TransportError && error.status===503);assert.equal(requests.length,2);
   requests.length=0;feature="1";await assert.rejects(t.requireSyncCapabilities(),/Invalid device capability/);assert.equal(requests.length,1);
+  feature=1;readbackFeature=0;requests.length=0;await assert.rejects(t.requireSyncCapabilities(),/does not advertise device capability readback/);assert.equal(requests.length,1);
+  readbackFeature=undefined;requests.length=0;await assert.rejects(t.requireSyncCapabilities(),/does not advertise device capability readback/);assert.equal(requests.length,1);
+  readbackFeature=1;writeStatus=204;
+  for(const invalid of [{status:200,text:'{"folder_v4":true}'},{status:200,text:'{"folder_v4":null}'},{status:200,text:'{"folder_v4":false,"folder_v4":false}'},{status:200,text:'{"folder_v4":false,"extra":0}'},{status:201,text:'{"folder_v4":false}'},{status:404,text:"missing"}]){
+    readback=invalid;requests.length=0;await assert.rejects(t.requireSyncCapabilities());assert.equal(requests.length,3);
+  }
 });
 test("ambiguous capability responses never start declarations or cancellations",async()=>{
   const calls=[],base='"version":1,"revision_protocol":1,"snapshot":1,"operation_cancellation":1,"cancellation_readback":1';let response;

@@ -30,6 +30,15 @@ func (b *deviceCapabilityFake) FolderCapabilities(_ context.Context, v, d string
 	b.seenDevice = d
 	return []store.DeviceFolderCapability{{DeviceID: d, FolderV4: nil}}, nil
 }
+func (b *deviceCapabilityFake) OwnFolderCapability(_ context.Context, v, d string) (*bool, error) {
+	b.seenVault = v
+	b.seenDevice = d
+	if b.writes == 0 {
+		return nil, nil
+	}
+	value := b.supported
+	return &value, nil
+}
 
 func TestDeviceCapabilityContract(t *testing.T) {
 	b := &deviceCapabilityFake{}
@@ -52,8 +61,23 @@ func TestDeviceCapabilityContract(t *testing.T) {
 	capRequest.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
 	capResponse := httptest.NewRecorder()
 	handler.ServeHTTP(capResponse, capRequest)
-	if capResponse.Code != http.StatusOK || !strings.Contains(capResponse.Body.String(), `"device_capabilities":1`) {
+	if capResponse.Code != http.StatusOK || !strings.Contains(capResponse.Body.String(), `"device_capabilities":1`) || !strings.Contains(capResponse.Body.String(), `"device_capability_readback":1`) {
 		t.Fatalf("capability advertisement: %d", capResponse.Code)
+	}
+	selfRequest := func(auth bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/device-capabilities/self", nil)
+		if auth {
+			r.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	if w := selfRequest(false); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated readback: %d", w.Code)
+	}
+	if w := selfRequest(true); w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || strings.TrimSpace(w.Body.String()) != `{"folder_v4":null}` {
+		t.Fatalf("unknown readback: %d", w.Code)
 	}
 	for _, body := range []string{`{}`, `{"folder_v4":null}`, `{"folder_v4":true,"folder_v4":false}`, `{"folder_v4":true,"folder_\u00764":false}`, `{"folder_v4":true,"extra":0}`, `{"folder_v4":"true"}`, `{"folder_v4":true} {}`} {
 		if w := request(http.MethodPut, body, true); w.Code != http.StatusBadRequest {
@@ -66,6 +90,9 @@ func TestDeviceCapabilityContract(t *testing.T) {
 	w := request(http.MethodPut, `{"folder_v4":true}`, true)
 	if w.Code != http.StatusNoContent || w.Header().Get("Cache-Control") != "no-store" || b.writes != 1 || !b.supported || b.seenVault != vault || b.seenDevice != device {
 		t.Fatalf("declaration: %d", w.Code)
+	}
+	if w := selfRequest(true); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"folder_v4":true}` {
+		t.Fatalf("declared readback: %d", w.Code)
 	}
 	w = request(http.MethodGet, "", true)
 	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), `"folder_v4":null`) {

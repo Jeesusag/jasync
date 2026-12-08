@@ -179,6 +179,13 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	if capResponse.Code != http.StatusOK || !strings.Contains(capResponse.Body.String(), `"folder_v4":false`) {
 		t.Fatalf("restricted capability inventory: %d", capResponse.Code)
 	}
+	capRequest = httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/device-capabilities/self", nil)
+	capRequest.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+	capResponse = httptest.NewRecorder()
+	capHandler.ServeHTTP(capResponse, capRequest)
+	if capResponse.Code != http.StatusOK || strings.TrimSpace(capResponse.Body.String()) != `{"folder_v4":false}` {
+		t.Fatalf("restricted capability readback: %d", capResponse.Code)
+	}
 	op := store.Operation{VaultID: vault, DeviceID: device, ID: operation, FileID: file, Kind: "put", ProtocolVersion: 1, Nonce: make([]byte, 12), Ciphertext: make([]byte, 16)}
 	if _, err = runtime.Apply(ctx, op); err != nil {
 		t.Fatalf("revision: %v", err)

@@ -14,6 +14,31 @@ type DeviceFolderCapability struct {
 	FolderV4 *bool  `json:"folder_v4"`
 }
 
+// OwnFolderCapability reads the authenticated device's declaration under the
+// same vault lock as revocation. Nil means no declaration was recorded.
+func (s Store) OwnFolderCapability(ctx context.Context, vaultID, deviceID string) (*bool, error) {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if err = lockActiveDevice(ctx, tx, vaultID, deviceID); err != nil {
+		return nil, err
+	}
+	var declared pgtype.Bool
+	if err = tx.QueryRow(ctx, `SELECT folder_v4_supported FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL`, vaultID, deviceID).Scan(&declared); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	if !declared.Valid {
+		return nil, nil
+	}
+	value := declared.Bool
+	return &value, nil
+}
+
 // SetFolderCapability records only the authenticated device's declaration.
 // The vault lock serializes it with revocation and pairing.
 func (s Store) SetFolderCapability(ctx context.Context, vaultID, deviceID string, supported bool) error {

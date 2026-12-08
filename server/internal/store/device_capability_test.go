@@ -52,8 +52,14 @@ func TestDeviceFolderCapabilityInventory(t *testing.T) {
 			t.Fatal("new device support must be unknown")
 		}
 	}
+	if value, err := s.OwnFolderCapability(ctx, vault, first); err != nil || value != nil {
+		t.Fatalf("unknown readback: %v", err)
+	}
 	if err = s.SetFolderCapability(ctx, vault, first, true); err != nil {
 		t.Fatal(err)
+	}
+	if value, err := s.OwnFolderCapability(ctx, vault, first); err != nil || value == nil || !*value {
+		t.Fatalf("declared readback: %v", err)
 	}
 	if err = s.SetFolderCapability(ctx, vault, second.DeviceID, false); err != nil {
 		t.Fatal(err)
@@ -77,6 +83,9 @@ func TestDeviceFolderCapabilityInventory(t *testing.T) {
 	}
 	if _, err = s.FolderCapabilities(ctx, vault, second.DeviceID); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("revoked inventory: %v", err)
+	}
+	if _, err = s.OwnFolderCapability(ctx, vault, second.DeviceID); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("revoked readback: %v", err)
 	}
 	items, err = s.FolderCapabilities(ctx, vault, first)
 	if err != nil || len(items) != 1 || items[0].DeviceID != first {
