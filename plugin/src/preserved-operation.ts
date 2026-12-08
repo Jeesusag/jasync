@@ -10,6 +10,25 @@ function prefix(device:string,operation:string):string{
   if(!uuid.test(device) || !uuid.test(operation))throw new Error("Invalid preserved operation identity");
   return `keep-${device.replace(/-/g,"")}-${operation.replace(/-/g,"")}`;
 }
+/** Inventory filenames only; actual recovery authenticates each operation. */
+export async function listPreservedOperations(device:string,directory:string,source:{list(path:string):Promise<{files:string[];folders:string[]}>},isActive:()=>boolean):Promise<Array<{operationId:string;slots:number}>>{
+  if(!uuid.test(device) || !directory || directory.startsWith("/") || directory.includes("\\") || directory.split("/").some(part=>!part || part==="." || part===".."))throw new Error("Invalid preserved operation inventory");
+  const check=()=>{if(!isActive())throw new Error("Sync session closed");};check();
+  const listing=await source.list(directory);check();
+  if(!listing || !Array.isArray(listing.files) || !Array.isArray(listing.folders) || listing.files.length>40000 || listing.folders.length>40000)throw new Error("Invalid preserved operation inventory");
+  const stem=`${directory}/keep-${device.replace(/-/g,"")}-`,items=new Map<string,Set<string>>();
+  for(const path of listing.files){
+    if(typeof path!=="string")throw new Error("Invalid preserved operation inventory");
+    if(!path.startsWith(stem))continue;
+    const match=/^([0-9a-f]{32})-([ab])\.json$/.exec(path.slice(stem.length));
+    if(!match)throw new Error("Unrecognized preserved operation file");
+    const raw=match[1],id=`${raw.slice(0,8)}-${raw.slice(8,12)}-${raw.slice(12,16)}-${raw.slice(16,20)}-${raw.slice(20)}`;
+    if(!uuid.test(id))throw new Error("Invalid preserved operation identity");
+    const slots=items.get(id)??new Set<string>();if(slots.has(match[2]))throw new Error("Duplicate preserved operation file");
+    slots.add(match[2]);items.set(id,slots);if(items.size>10000)throw new Error("Preserved operation inventory limit exceeded");
+  }
+  check();return [...items].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([operationId,slots])=>({operationId,slots:slots.size}));
+}
 /** Retain the original ciphertext independently of an editable review copy.
  * It is never sent automatically or removed by this module. */
 export async function preserveOperation(options:SyncEngineOptions,operation:PendingOperation):Promise<void>{

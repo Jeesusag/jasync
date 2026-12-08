@@ -65,6 +65,15 @@ test("device capability report is not shown after the linked device changes",asy
     await assert.rejects(pending,/Device changed/);assert.equal(globalThis.__jasyncLastModal,null);
   }finally{s.restore();}
 });
+test("preserved operation inventory shows identifiers without claiming authentication",async()=>{
+  const s=await setup();try{
+    const device=s.plugin.deviceLink.deviceId.replaceAll("-",""),id="30000000-0000-4000-8000-000000000001";
+    const directory=".obsidian/plugins/jasync",path=`${directory}/keep-${device}-${id.replaceAll("-","")}-a.json`;
+    s.plugin.app.vault.adapter.list=async()=>({files:[path],folders:[]});
+    assert.ok(s.plugin.commands.has("list-preserved-operations-experimental"));await s.plugin.showPreservedOperations();
+    const modal=globalThis.__jasyncLastModal;assert.equal(modal.title,"Operaciones conservadas");assert.match(modal.lines[0],/se autentican al preparar/);assert.match(modal.lines[1],new RegExp(id));assert.match(modal.lines[1],/1 ranura/);
+  }finally{s.restore();}
+});
 
 test("Obsidian rename capture persists encrypted event and reloads it after locking",async()=>{
   const s=await setup();try{

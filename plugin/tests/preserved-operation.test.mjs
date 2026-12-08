@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { preserveOperation,preparePreservedOperation } from "../src/preserved-operation.ts";
+import { preserveOperation,preparePreservedOperation,listPreservedOperations } from "../src/preserved-operation.ts";
 import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { seal } from "../src/crypto.ts";
 import { encodeBase64 } from "../src/base64.ts";
@@ -26,4 +26,13 @@ test("retained encrypted Markdown survives copy alteration and can be recovered 
   files.delete(copy);const altered=JSON.parse(archive.data);
   altered.pending[0].ciphertext=(altered.pending[0].ciphertext[0]==="A"?"B":"A")+altered.pending[0].ciphertext.slice(1);archive.data=JSON.stringify(altered);
   await assert.rejects(preparePreservedOperation(options,operationId));assert.equal(files.has(copy),false);
+});
+test("inventory finds complete and interrupted archives without reading or changing them",async()=>{
+  const directory=".obsidian/plugins/jasync",stem=`${directory}/keep-${deviceId.replaceAll("-","")}-`;
+  const other="30000000-0000-4000-8000-000000000002",name=id=>id.replaceAll("-","");
+  const files=[`${stem}${name(operationId)}-b.json`,`${stem}${name(other)}-a.json`,`${stem}${name(operationId)}-a.json`,`${directory}/unrelated.json`];
+  assert.deepEqual(await listPreservedOperations(deviceId,directory,{list:async()=>({files,folders:[]})},()=>true),[{operationId,slots:2},{operationId:other,slots:1}]);
+  await assert.rejects(listPreservedOperations(deviceId,directory,{list:async()=>({files:[`${stem}unexpected`],folders:[]})},()=>true),/Unrecognized/);
+  await assert.rejects(listPreservedOperations(deviceId,directory,{list:async()=>({files:[files[0],files[0]],folders:[]})},()=>true),/Duplicate/);
+  let active=true;await assert.rejects(listPreservedOperations(deviceId,directory,{list:async()=>{active=false;return {files,folders:[]};}},()=>active),/session closed/);
 });
