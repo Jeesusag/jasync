@@ -155,6 +155,16 @@ export class OperationJournal {
     });
   }
 
+  /** Read only the head for upload, while enforcing the cancellation fence. */
+  nextForUpload():Promise<PendingOperation|null>{
+    return this.run(async()=>{
+      if(this.state.cancelling!==null)throw new Error("Cancellation recovery required before upload");
+      const first=this.state.pending[0];return first?{...first}:null;
+    });
+  }
+
+  pendingCount():Promise<number>{return this.run(async()=>this.state.pending.length);}
+
   enqueue(input: PendingOperation): Promise<void> {
     return this.enqueueBatch([input]);
   }

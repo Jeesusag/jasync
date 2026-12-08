@@ -1,8 +1,8 @@
 import type { PendingOperation } from "./queue";
 
 export interface UploadJournal {
-  pending(): Promise<PendingOperation[]>;
-  pendingForUpload(): Promise<PendingOperation[]>;
+  pendingCount(): Promise<number>;
+  nextForUpload(): Promise<PendingOperation|null>;
   confirm(operationId: string, revision: string): Promise<void>;
 }
 export interface Submitter { submit(operation: PendingOperation): Promise<string> }
@@ -32,7 +32,7 @@ export class Uploader {
   private async run(limit: number): Promise<UploadResult> {
     let sent = 0;
     while (sent < limit) {
-      const operation = (await this.journal.pendingForUpload())[0];
+      const operation = await this.journal.nextForUpload();
       if (!operation) return {sent, remaining: 0};
       // Fail closed on network errors, HTTP 409, malformed ACK, or disk errors.
       // On a lost ACK the journal retains exactly the same operation bytes.
@@ -42,6 +42,6 @@ export class Uploader {
       await this.journal.confirm(operation.operationId, revision);
       sent++;
     }
-    return {sent, remaining: (await this.journal.pending()).length};
+    return {sent, remaining: await this.journal.pendingCount()};
   }
 }

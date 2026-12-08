@@ -59,3 +59,25 @@ test("an upload already in flight cannot clear an operation after the fence is s
   const reopened=await OperationJournal.load(storage);assert.deepEqual(await reopened.pending(),[op]);
   await assert.rejects(reopened.pendingForUpload(),/Cancellation recovery/);
 });
+
+test("large queue resumes exact remaining operations after a lost acknowledgement",async()=>{
+  const storage=new Storage(),journal=await OperationJournal.load(storage);
+  const operations=Array.from({length:150},()=>({...op,operationId:crypto.randomUUID(),fileId:crypto.randomUUID()}));
+  await journal.enqueueBatch(operations);
+  const received=[];let interrupted=false;
+  const transport={submit:async operation=>{
+    received.push({...operation});
+    if(received.length===31 && !interrupted){interrupted=true;throw new Error("lost acknowledgement");}
+    return "1";
+  }};
+  await assert.rejects(new Uploader(journal,transport).flush(100),/lost acknowledgement/);
+  let recovered=await OperationJournal.load(storage);
+  assert.deepEqual(await recovered.pending(),operations.slice(30));
+  const uploader=new Uploader(recovered,transport);
+  assert.deepEqual(await uploader.flush(10),{sent:10,remaining:110});
+  assert.deepEqual(received[30],received[31]);
+  recovered=await OperationJournal.load(storage);
+  assert.deepEqual(await recovered.pending(),operations.slice(40));
+  assert.deepEqual(await new Uploader(recovered,transport).flush(1000),{sent:110,remaining:0});
+  assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[]);
+});
