@@ -72,6 +72,51 @@ func TestTypeScriptClientWithPostgres(t *testing.T) {
 	}
 }
 
+func TestKeySessionRecoveryWithPostgres(t *testing.T) {
+	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires isolated PostgreSQL and Node 24")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	if err = migrations.Apply(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	vault, device := "81000000-0000-4000-8000-000000000001", "82000000-0000-4000-8000-000000000001"
+	token := make([]byte, 32)
+	if _, err = rand.Read(token); err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256(token)
+	if _, err = conn.Exec(ctx, `INSERT INTO vaults(id) VALUES($1)`, vault); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `INSERT INTO devices(id,vault_id,token_hash) VALUES($1,$2,$3)`, device, vault, hash[:]); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	server := httptest.NewServer((API{Backend: store.Store{DB: pool}}).Handler())
+	defer server.Close()
+	cmd := exec.CommandContext(ctx, "node", "../../../plugin/tests/live-key-session.mjs")
+	cmd.Env = append(os.Environ(), "JASYNC_LIVE_VAULT="+vault, "JASYNC_LIVE_TOKEN="+base64.RawURLEncoding.EncodeToString(token), "JASYNC_LIVE_URL="+server.URL)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("synthetic key recovery failed: %v\n%s", err, output)
+	}
+	var count int
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM vault_recovery_envelopes WHERE vault_id=$1`, vault).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected one recovery envelope, count=%d err=%v", count, err)
+	}
+}
+
 func TestInitialCollisionReconciliationWithPostgres(t *testing.T) {
 	t.Run("markdown", func(t *testing.T) { testInitialCollisionReconciliation(t, false) })
 	t.Run("attachment", func(t *testing.T) { testInitialCollisionReconciliation(t, true) })
