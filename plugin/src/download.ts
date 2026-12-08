@@ -12,15 +12,16 @@ function validRevision(value: unknown, after: string, allowV2:boolean): value is
   if(allowV2?!validCompatibleRevision(value):!validRemoteRevision(value))return false;
   return BigInt((value as CompatibleRevision).cursor)===BigInt(after)+1n;
 }
-function parse(raw:string|null,allowV2:boolean): {state:DownloadState<CompatibleRevision>;v2:boolean} {
-  if(raw===null) return {state:{version:1,cursor:"0",inflight:null},v2:false};
+function parse(raw:string|null,allowV2:boolean): {state:DownloadState<CompatibleRevision>;v2:boolean;established:boolean;initialPending:boolean} {
+  if(raw===null) return {state:{version:1,cursor:"0",inflight:null},v2:false,established:false,initialPending:true};
   const value:unknown=parseUniqueJson(raw);
   if(!value || typeof value!=="object" || Array.isArray(value)) throw new Error("Invalid download journal");
   const state=value as Record<string,unknown>;
   const legacy=Object.keys(state).sort().join(",")==="cursor,inflight,version" && state.version===1;
-  const current=allowV2 && Object.keys(state).sort().join(",")==="cursor,inflight,protocol,version" && state.version===2 && state.protocol===2;
-  if((!legacy && !current) || !validCursor(state.cursor) || (state.inflight!==null && !validRevision(state.inflight,state.cursor,current))) throw new Error("Invalid download journal");
-  return {state:{version:1,cursor:state.cursor,inflight:state.inflight as CompatibleRevision|null},v2:current};
+  const previous=allowV2 && Object.keys(state).sort().join(",")==="cursor,inflight,protocol,version" && state.version===2 && state.protocol===2;
+  const current=allowV2 && Object.keys(state).sort().join(",")==="cursor,inflight,initial_inventory_pending,protocol,version" && state.version===2 && state.protocol===2 && typeof state.initial_inventory_pending==="boolean";
+  if((!legacy && !previous && !current) || !validCursor(state.cursor) || (state.inflight!==null && !validRevision(state.inflight,state.cursor,previous||current))) throw new Error("Invalid download journal");
+  return {state:{version:1,cursor:state.cursor,inflight:state.inflight as CompatibleRevision|null},v2:current,established:previous||current,initialPending:current?state.initial_inventory_pending as boolean:state.cursor==="0"};
 }
 
 /** Writes only opaque encrypted payloads. Storage must provide durable replacement. */
@@ -28,24 +29,38 @@ export class DownloadJournal<T extends CompatibleRevision=RemoteRevision> {
   private readonly storage: AtomicStorage;
   private state: DownloadState<T>;
   private readonly allowV2:boolean;
+  private initialPending:boolean;
   private poisoned=false;
   private claimed=false;
-  private constructor(storage:AtomicStorage,state:DownloadState<T>,allowV2:boolean){this.storage=storage;this.state=state;this.allowV2=allowV2;}
-  static async load(storage:AtomicStorage):Promise<DownloadJournal>{return new DownloadJournal(storage,parse(await storage.read(),false).state as DownloadState<RemoteRevision>,false);}
+  private constructor(storage:AtomicStorage,state:DownloadState<T>,allowV2:boolean,initialPending:boolean){this.storage=storage;this.state=state;this.allowV2=allowV2;this.initialPending=initialPending;}
+  static async load(storage:AtomicStorage):Promise<DownloadJournal>{return new DownloadJournal(storage,parse(await storage.read(),false).state as DownloadState<RemoteRevision>,false,false);}
   /** Call only after the caller verifies the server's irreversible v2 fence. */
   static async loadV2(storage:AtomicStorage):Promise<DownloadJournal<CompatibleRevision>>{
-    const {state,v2}=parse(await storage.read(),true);
-    if(!v2)await storage.replace(JSON.stringify({...state,version:2,protocol:2}));
-    return new DownloadJournal(storage,state,true);
+    const {state,v2,initialPending}=parse(await storage.read(),true);
+    if(!v2)await storage.replace(JSON.stringify({...state,version:2,protocol:2,initial_inventory_pending:initialPending}));
+    return new DownloadJournal(storage,state,true,initialPending);
+  }
+  /** Offline staging may only reopen a protocol fence established earlier. */
+  static async loadExistingV2(storage:AtomicStorage):Promise<DownloadJournal<CompatibleRevision>>{
+    const {state,v2,established,initialPending}=parse(await storage.read(),true);
+    if(!established)throw new Error("Version 2 download journal is not established");
+    if(!v2)await storage.replace(JSON.stringify({...state,version:2,protocol:2,initial_inventory_pending:initialPending}));
+    return new DownloadJournal(storage,state,true,initialPending);
   }
   protocolVersion():1|2{return this.allowV2?2:1;}
+  requiresInitialInventory():boolean{if(this.poisoned)throw new Error("Download journal must be reloaded");return this.allowV2 && this.initialPending;}
+  /** Only after a complete snapshot or authenticated initial inventory. */
+  async completeInitialInventory():Promise<void>{
+    if(!this.allowV2 || this.state.inflight)throw new Error("Initial inventory cannot be completed");
+    if(this.initialPending)await this.persist(this.state,false);
+  }
   snapshot():DownloadState<T> { if(this.poisoned) throw new Error("Download journal must be reloaded"); return {version:1,cursor:this.state.cursor,inflight:this.state.inflight ? {...this.state.inflight} : null}; }
   claim():void { if(this.claimed)throw new Error("Download journal already in use"); this.claimed=true; }
   release():void { this.claimed=false; }
-  private async persist(next:DownloadState<T>):Promise<void>{
+  private async persist(next:DownloadState<T>,initialPending=this.initialPending):Promise<void>{
     if(this.poisoned)throw new Error("Download journal must be reloaded");
-    try { await this.storage.replace(JSON.stringify(this.allowV2?{...next,version:2,protocol:2}:next)); } catch(error) { this.poisoned=true;throw error; }
-    this.state=next;
+    try { await this.storage.replace(JSON.stringify(this.allowV2?{...next,version:2,protocol:2,initial_inventory_pending:initialPending}:next)); } catch(error) { this.poisoned=true;throw error; }
+    this.state=next;this.initialPending=initialPending;
   }
   async stage(revision:T):Promise<void>{
     if(this.state.inflight || !validRevision(revision,this.state.cursor,this.allowV2))throw new Error("Invalid or out-of-order revision");
@@ -58,7 +73,7 @@ export class DownloadJournal<T extends CompatibleRevision=RemoteRevision> {
   /** Called only after a durable, complete initial snapshot has been applied. */
   async completeSnapshot(cut:string):Promise<void>{
     if(!validCursor(cut) || this.state.cursor!=="0" || this.state.inflight)throw new Error("Snapshot cannot advance this journal");
-    await this.persist({version:1,cursor:cut,inflight:null});
+    await this.persist({version:1,cursor:cut,inflight:null},false);
   }
 }
 

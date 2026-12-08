@@ -1,0 +1,129 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { syncV2,FolderReviewRequired } from "../src/sync-engine-v2.ts";
+import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
+import { DownloadJournal } from "../src/download.ts";
+import { snapshotInflightV2,snapshotPendingV2 } from "../src/snapshot-bootstrap.ts";
+import { EncryptedCatalog } from "../src/catalog.ts";
+import { EncryptedFolderIndex } from "../src/encrypted-folder-index.ts";
+import { FolderSnapshotApplier } from "../src/folder-snapshot-applier.ts";
+import { inspectFolderSnapshot } from "../src/folder-snapshot-history.ts";
+import { sealFolderOperation,sealFolderOperationV2 } from "../src/folder-operation.ts";
+import { FolderRevisionApplier,previewFolderRevision } from "../src/folder-revision-applier.ts";
+import { applyPendingFolderReview } from "../src/review-pending-folder.ts";
+import { OperationJournal } from "../src/queue.ts";
+import { ObservedPathJournal } from "../src/observed-path-journal.ts";
+import { LockedPathGuard } from "../src/locked-path-guard.ts";
+import { enqueueLocalMarkdown } from "../src/local-upload.ts";
+import { EncryptedIndex } from "../src/encrypted-index.ts";
+import { sealPendingEnvelope } from "../src/pending-envelope.ts";
+import { RevisionConflictError } from "../src/transport.ts";
+
+const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001",suffix=device.replaceAll("-","");
+class Storage{data=null;async read(){return this.data;}async replace(value){this.data=value;}}
+async function fixture(){
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),stores=new Map(),files=new Map(),folders=new Set(),revisions=[];
+  const storage=prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);};
+  const key=(id,purpose)=>deriveDeviceKey(root,vault,id,purpose),vaultAdapter={allPaths:()=>[...folders,...files.keys()],async createText(path,text){if(files.has(path))throw new Error("exists");files.set(path,text);},async processText(path,fn){files.set(path,fn(files.get(path)));},async createBinary(path,bytes){if(files.has(path))throw new Error("exists");files.set(path,bytes.slice());},async processBinary(path,fn){files.set(path,fn(files.get(path).slice()));}};
+  const source={list:async()=>[...files].filter(([,v])=>typeof v==="string").map(([p])=>p),readText:async path=>files.get(path)};
+  const binary={source:{list:async()=>[...files].filter(([,v])=>v instanceof Uint8Array).map(([p])=>p),readBinary:async path=>files.get(path).slice()},vault:vaultAdapter};
+  const folderSource={listEntries:async()=>[...folders].map(path=>({path,kind:"folder"})).concat([...files.keys()].map(path=>({path,kind:"file"})))};
+  const transport={async requireSyncCapabilities(){},async cancelOperation(){},async submit(op){const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,...(op.protocolVersion===2?{payload_format:op.payloadFormat}:{}),nonce:op.nonce,ciphertext:op.ciphertext});return cursor;},async changes(after){return revisions.filter(item=>BigInt(item.cursor)>BigInt(after)).slice(0,1);},async revision(cursor){const item=revisions.find(value=>value.cursor===cursor);if(!item)throw new Error("missing revision");return {...item};},async snapshot(cut,after){cut??=String(revisions.length);const latest=new Map();for(const item of revisions)if(BigInt(item.cursor)<=BigInt(cut))latest.set(item.file_id,item);const item=[...latest.values()].sort((a,b)=>a.file_id.localeCompare(b.file_id)).find(value=>!after || value.file_id>after);return item?{cut,items:[{...item}],nextAfter:item.file_id}:{cut,items:[],nextAfter:""};}};
+  const options={vaultId:vault,deviceId:device,configDir:".obsidian",source,vault:vaultAdapter,storage,transport,deviceKey:key,isActive:()=>true,approveNew:true,binary,folderSource};
+  return {options,storage,stores,files,folders,revisions,key,transport,folderSource};
+}
+
+test("v2 cycle uploads files, verifies their bases and resumes incremental sync",async()=>{
+  const f=await fixture();f.files.set("note.md","synthetic note");f.files.set("file.bin",Uint8Array.of(1,2,3));
+  await syncV2(f.options);assert.equal(f.revisions.length,2);assert.deepEqual(f.revisions.map(item=>item.payload_format).sort(),[1,2]);
+  assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot().cursor,"2");
+  await syncV2(f.options);assert.equal(f.revisions.length,2);
+});
+
+test("v2 cycle stages a folder snapshot and resumes only after explicit review",async()=>{
+  const f=await fixture(),folderId="40000000-0000-4000-8000-000000000001",content=await f.key(device,"content"),op=await sealFolderOperationV2(content,vault,device,folderId,"0",{version:4,type:"folder",action:"create",path:"empty"});
+  await f.transport.submit(op);f.folders.add("empty");
+  await assert.rejects(syncV2(f.options),FolderReviewRequired);
+  const checkpoint=f.storage(`snap-${suffix}`),staged=snapshotInflightV2(checkpoint.data);
+  assert.equal(staged.payload_format,4);assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot().cursor,"0");
+  const indexKey=await f.key(device,"index"),catalogKey=await f.key(device,"catalog"),catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true),indexFor=async id=>new EncryptedFolderIndex(f.storage(`fidx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id);
+  const material=await inspectFolderSnapshot(vault,staged,async id=>f.key(id,"content"),cursor=>f.transport.revision(cursor),()=>true);
+  const applier=new FolderSnapshotApplier({vaultId:vault,source:f.folderSource,catalog,indexFor,keyFor:async id=>f.key(id,"content"),readRevision:cursor=>f.transport.revision(cursor),isActive:()=>true});
+  await applier.applyReviewed(staged,material.proof);
+  const intentKey=await f.key(device,"intent"),observed=new ObservedPathJournal(f.storage(`observed-${suffix}`),intentKey,vault,device);
+  await observed.append({type:"delete",path:"empty/local.md"});
+  await assert.rejects(syncV2(f.options),/Observed path conflicts/);assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot().cursor,"0");
+  await observed.removeHead((await observed.snapshot()).events[0].id);
+  await syncV2(f.options);assert.equal(snapshotPendingV2(checkpoint.data),false);assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot().cursor,"1");
+  assert.equal((await catalog.list())[0].path,"empty");
+});
+
+test("v2 cycle does not create local journals when capability preflight fails",async()=>{
+  const f=await fixture();f.transport.requireSyncCapabilities=async()=>{throw new Error("incompatible server");};
+  await assert.rejects(syncV2(f.options),/incompatible server/);assert.equal(f.stores.size,0);
+});
+test("v2 cycle reads authenticated historical files and stages historical folders",async()=>{
+  const f=await fixture(),key=await f.key(device,"content");
+  const note=await sealPendingEnvelope(key,{vaultId:vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"old.md","content":"synthetic"}'));
+  await f.transport.submit(note);await syncV2(f.options);assert.equal(f.files.get("old.md"),"synthetic");
+  const folder=await sealFolderOperation(key,vault,crypto.randomUUID(),"0",{version:4,type:"folder",action:"create",path:"old-folder"});
+  await f.transport.submit(folder);await assert.rejects(syncV2(f.options),FolderReviewRequired);
+  const state=(await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot();assert.equal(state.cursor,"1");assert.equal(state.inflight.operation_id,folder.operationId);
+});
+
+test("offline initial creation still checks server collisions after restart",async()=>{
+  const f=await fixture();f.files.set("note.md","local");let calls=0;
+  f.transport.requireSyncCapabilities=async()=>{if(++calls===2)throw new TypeError("synthetic offline");};
+  await assert.rejects(syncV2(f.options),/offline/);
+  const downloads=await DownloadJournal.loadV2(f.storage(`in-${suffix}`)),queued=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();
+  assert.equal(downloads.requiresInitialInventory(),true);assert.equal(queued.length,1);
+  const content=await f.key(device,"content"),remote=await sealPendingEnvelope(content,{vaultId:vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"note.md","content":"remote"}'),{deviceId:device,payloadFormat:1});
+  await f.transport.submit(remote);f.transport.requireSyncCapabilities=async()=>{};
+  await assert.rejects(syncV2(f.options),/colisión inicial/);
+  assert.equal(f.revisions.length,1);assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),queued);
+  assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).requiresInitialInventory(),true);assert.equal(f.files.get("note.md"),"local");
+});
+
+test("established v2 vault stages offline work and checks new paths again on reconnect",async()=>{
+  const f=await fixture();await syncV2(f.options);f.files.set("note.md","local");
+  f.transport.requireSyncCapabilities=async()=>{throw new TypeError("synthetic offline");};
+  await assert.rejects(syncV2(f.options),/offline/);
+  const queued=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();assert.equal(queued.length,1);assert.equal(queued[0].protocolVersion,2);
+  const content=await f.key(device,"content"),remote=await sealPendingEnvelope(content,{vaultId:vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"note.md","content":"remote"}'),{deviceId:device,payloadFormat:1});
+  await f.transport.submit(remote);f.transport.requireSyncCapabilities=async()=>{};
+  await assert.rejects(syncV2(f.options),/colisión inicial/);
+  assert.equal(f.revisions.length,1);assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),queued);assert.equal(f.files.get("note.md"),"local");
+});
+
+test("offline work cannot establish v2 from an absent or legacy journal",async()=>{
+  const f=await fixture();f.files.set("note.md","local");f.transport.requireSyncCapabilities=async()=>{throw new TypeError("synthetic offline");};
+  await assert.rejects(syncV2(f.options),/offline/);assert.equal(f.storage(`out-${suffix}`).data,null);assert.equal(f.storage(`in-${suffix}`).data,null);
+  f.storage(`in-${suffix}`).data=JSON.stringify({version:1,cursor:"0",inflight:null});
+  await assert.rejects(syncV2(f.options),/not established/);assert.equal(f.storage(`out-${suffix}`).data,null);
+  assert.equal(JSON.parse(f.storage(`in-${suffix}`).data).version,1);
+});
+
+test("v2 cycle stages a remote folder until its path is explicitly reviewed",async()=>{
+  const f=await fixture();await syncV2(f.options);
+  const id="40000000-0000-4000-8000-000000000001",content=await f.key(device,"content"),op=await sealFolderOperationV2(content,vault,device,id,"0",{version:4,type:"folder",action:"create",path:"empty"});
+  await f.transport.submit(op);await assert.rejects(syncV2(f.options),FolderReviewRequired);
+  const downloads=await DownloadJournal.loadV2(f.storage(`in-${suffix}`)),revision=downloads.snapshot().inflight;assert.equal(downloads.snapshot().cursor,"0");
+  f.folders.add("empty");const indexKey=await f.key(device,"index"),catalogKey=await f.key(device,"catalog"),intentKey=await f.key(device,"intent");
+  const catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true),indexFor=async fileId=>new EncryptedFolderIndex(f.storage(`fidx-${suffix}-${fileId.replaceAll("-","")}`),indexKey,vault,fileId);
+  const applier=new FolderRevisionApplier(vault,f.folderSource,catalog,indexFor,async writer=>f.key(writer,"content"),()=>true),proof=(await previewFolderRevision(content,vault,revision)).proof;
+  const pathState={observed:new ObservedPathJournal(f.storage(`observed-${suffix}`),intentKey,vault,device),locked:new LockedPathGuard(f.storage(`locked-${suffix}`))};
+  await applyPendingFolderReview(downloads,await OperationJournal.load(f.storage(`out-${suffix}`)),applier,proof,()=>true,pathState);
+  await syncV2(f.options);assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot().cursor,"1");assert.equal((await catalog.list())[0].path,"empty");
+});
+
+test("v2 conflict stages the remote revision and retains the local queue",async()=>{
+  const f=await fixture();await syncV2(f.options);f.files.set("note.md","local");
+  const content=await f.key(device,"content"),indexKey=await f.key(device,"index"),catalogKey=await f.key(device,"catalog"),catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true),journal=await OperationJournal.load(f.storage(`out-${suffix}`));
+  const indexFor=async id=>new EncryptedIndex(f.storage(`idx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id);
+  const local=await enqueueLocalMarkdown(f.options.source,catalog,indexFor,journal,content,vault,"note.md",true,".obsidian",{deviceId:device});
+  const remote=await sealPendingEnvelope(content,{vaultId:vault,fileId:local.fileId,operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"note.md","content":"remote"}'),{deviceId:device,payloadFormat:1});
+  await f.transport.submit(remote);f.transport.submit=async()=>{throw new RevisionConflictError();};
+  await assert.rejects(syncV2(f.options),/conflicts/);
+  assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[local]);
+  const staged=(await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot();assert.equal(staged.cursor,"0");assert.equal(staged.inflight.operation_id,remote.operationId);assert.equal(f.files.get("note.md"),"local");
+});

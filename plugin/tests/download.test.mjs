@@ -27,6 +27,16 @@ test("v2 journal migration preserves legacy inflight data and fails safely",asyn
   assert.equal(JSON.parse(storage.data).protocol,2);await assert.rejects(DownloadJournal.load(storage));
   const invalid=new Storage();invalid.data=JSON.stringify({version:1,cursor:"0",inflight:v2});await assert.rejects(DownloadJournal.loadV2(invalid));
 });
+test("initial inventory obligation survives restarts and failed writes",async()=>{
+  const storage=new Storage(),journal=await DownloadJournal.loadV2(storage);assert.equal(journal.requiresInitialInventory(),true);
+  let reopened=await DownloadJournal.loadV2(storage);assert.equal(reopened.requiresInitialInventory(),true);
+  storage.failAt=storage.writes+1;await assert.rejects(reopened.completeInitialInventory(),/disk full/);storage.failAt=0;
+  reopened=await DownloadJournal.loadV2(storage);assert.equal(reopened.requiresInitialInventory(),true);
+  await reopened.completeInitialInventory();assert.equal((await DownloadJournal.loadV2(storage)).requiresInitialInventory(),false);
+  const old=new Storage();old.data=JSON.stringify({version:2,protocol:2,cursor:"0",inflight:null});
+  assert.equal((await DownloadJournal.loadV2(old)).requiresInitialInventory(),true);assert.equal(JSON.parse(old.data).initial_inventory_pending,true);
+  const corrupt=new Storage();corrupt.data=JSON.stringify({version:2,protocol:2,cursor:"0",inflight:null,initial_inventory_pending:null});await assert.rejects(DownloadJournal.loadV2(corrupt));
+});
 
 test("legacy downloader refuses a v2 revision before applying it",async()=>{
   const storage=new Storage(),journal=await DownloadJournal.load(storage);let applied=false;

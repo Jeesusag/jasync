@@ -30,6 +30,9 @@ import { EncryptedApplyIntent } from "../src/apply-intent.ts";
 import { scanMarkdown } from "../src/scan.ts";
 import { scanAttachments } from "../src/scan-attachments.ts";
 import { checkInitialQueuedPathsV2 } from "../src/preflight-initial.ts";
+import { syncV2,FolderReviewRequired } from "../src/sync-engine-v2.ts";
+import { snapshotInflightV2 } from "../src/snapshot-bootstrap.ts";
+import { sealPendingEnvelope } from "../src/pending-envelope.ts";
 
 const { JASYNC_LIVE_VAULT:vault, JASYNC_LIVE_DEVICE:device, JASYNC_LIVE_TOKEN:token, JASYNC_LIVE_URL:url } = process.env;
 const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
@@ -143,3 +146,27 @@ const collisionOp=await sealFolderOperationV2(key,vault,device,collisionId,"0",{
 await collisionCatalog.adoptFolder(collisionId,"synthetic-renamed");await collisionQueue.enqueue(collisionOp);
 await assert.rejects(checkInitialQueuedPathsV2(vault,".obsidian",await collisionQueue.pending(),collisionCatalog,transport,async()=>key,()=>{}),/colisión inicial/);
 assert.deepEqual(await collisionQueue.pending(),[collisionOp]);
+
+// Drive the experimental engine against the same server; the folder must be reviewed.
+const engineFiles=new Map(),engineFolders=new Set(["synthetic-renamed"]),engineStores=new Map(),engineStorage=prefix=>{if(!engineStores.has(prefix))engineStores.set(prefix,empty());return engineStores.get(prefix);};
+const engineVault={allPaths:()=>[...engineFolders,...engineFiles.keys()],async createText(path,value){if(engineFiles.has(path))throw new Error("exists");engineFiles.set(path,value);},async processText(path,fn){engineFiles.set(path,fn(engineFiles.get(path)));},async createBinary(path,value){if(engineFiles.has(path))throw new Error("exists");engineFiles.set(path,value.slice());},async processBinary(path,fn){engineFiles.set(path,fn(engineFiles.get(path).slice()));}};
+const engineSource={list:async()=>[...engineFiles].filter(([,value])=>typeof value==="string").map(([path])=>path),readText:async path=>engineFiles.get(path)};
+const engineBinary={source:{list:async()=>[...engineFiles].filter(([,value])=>value instanceof Uint8Array).map(([path])=>path),readBinary:async path=>engineFiles.get(path).slice()},vault:engineVault};
+const engineFoldersSource={listEntries:async()=>[...engineFolders].map(path=>({path,kind:"folder"})).concat([...engineFiles.keys()].map(path=>({path,kind:"file"})))};
+const keyForPurpose=async(_id,purpose)=>purpose==="content"?key:purpose==="index"?indexKey:purpose==="intent"?intentKey:catalogKey;
+const engineOptions={vaultId:vault,deviceId:device,configDir:".obsidian",source:engineSource,vault:engineVault,storage:engineStorage,transport,deviceKey:keyForPurpose,isActive:()=>true,approveNew:true,binary:engineBinary,folderSource:engineFoldersSource};
+await assert.rejects(syncV2(engineOptions),FolderReviewRequired);
+const suffix=device.replaceAll("-",""),engineSnapshot=engineStorage(`snap-${suffix}`),stagedFolder=snapshotInflightV2(engineSnapshot.data);
+assert.equal(stagedFolder.payload_format,4);const engineCatalog=new EncryptedCatalog(engineStorage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true),engineFolderIndex=async id=>new EncryptedFolderIndex(engineStorage(`fidx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id);
+const reviewed=await inspectFolderSnapshot(vault,stagedFolder,async()=>key,readHistory,()=>true);
+await new FolderSnapshotApplier({vaultId:vault,source:engineFoldersSource,catalog:engineCatalog,indexFor:engineFolderIndex,keyFor:async()=>key,readRevision:readHistory,isActive:()=>true}).applyReviewed(stagedFolder,reviewed.proof);
+await syncV2(engineOptions);assert.equal((await DownloadJournal.loadV2(engineStorage(`in-${suffix}`))).snapshot().cursor,"5");
+assert.equal(engineFiles.get("renamed.md"),"synthetic note");assert.deepEqual(engineFiles.get("synthetic.bin"),Uint8Array.of(1,2,3));assert.deepEqual(await transport.changes("5"),[]);
+engineFiles.set("offline.md","local offline");
+const disconnected={requireSyncCapabilities:async()=>{throw new TypeError("synthetic offline");},cancelOperation:id=>transport.cancelOperation(id),snapshot:(cut,after)=>transport.snapshot(cut,after),revision:id=>transport.revision(id),changes:after=>transport.changes(after),submit:item=>transport.submit(item)};
+await assert.rejects(syncV2({...engineOptions,transport:disconnected}),/offline/);
+const pendingOffline=await (await OperationJournal.load(engineStorage(`out-${suffix}`))).pending();assert.equal(pendingOffline.length,1);
+const competing=await sealPendingEnvelope(key,{vaultId:vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"offline.md","content":"remote offline"}'),{deviceId:device,payloadFormat:1});
+assert.equal(await transport.submit(competing),"6");
+await assert.rejects(syncV2(engineOptions),/colisión inicial/);
+assert.deepEqual(await (await OperationJournal.load(engineStorage(`out-${suffix}`))).pending(),pendingOffline);assert.equal(engineFiles.get("offline.md"),"local offline");assert.deepEqual(await transport.changes("6"),[]);
