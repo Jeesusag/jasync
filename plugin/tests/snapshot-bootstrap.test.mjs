@@ -27,6 +27,10 @@ test("snapshot rejects corrupted state and invalid initial pages without advanci
   snapshot.data=JSON.stringify({version:1,cut:"3",after:"",inflight:revision,done:true,finished:false});
   assert.throws(()=>snapshotPending(snapshot.data),/Invalid snapshot journal/);
 });
+test("snapshot journal rejects duplicate nested revision fields",()=>{
+  const raw=JSON.stringify({version:1,cut:"3",after:"",inflight:revision,done:false,finished:false}).replace('"cursor":"3"','"cursor":"2","cursor":"3"');
+  assert.throws(()=>snapshotPending(raw),/Duplicate JSON field/);
+});
 
 test("an empty snapshot completes after interrupted final checkpoint",async()=>{
   const snapshot=new Storage(),incoming=new Storage(),outgoing=new Storage();snapshot.failAt=2;

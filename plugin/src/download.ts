@@ -1,6 +1,7 @@
 import type { AtomicStorage } from "./queue";
 import type { RemoteRevision } from "./transport";
 import { isCanonicalBase64 } from "./base64.ts";
+import { parseUniqueJson } from "./unique-json.ts";
 
 type DownloadState = {version: 1; cursor: string; inflight: RemoteRevision | null};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -19,7 +20,7 @@ function validRevision(value: unknown, after: string): value is RemoteRevision {
 }
 function parse(raw:string|null): DownloadState {
   if(raw===null) return {version:1,cursor:"0",inflight:null};
-  const value:unknown=JSON.parse(raw);
+  const value:unknown=parseUniqueJson(raw);
   if(!value || typeof value!=="object" || Array.isArray(value)) throw new Error("Invalid download journal");
   const state=value as Record<string,unknown>;
   if(Object.keys(state).sort().join(",")!=="cursor,inflight,version" || state.version!==1 || !validCursor(state.cursor) || (state.inflight!==null && !validRevision(state.inflight,state.cursor))) throw new Error("Invalid download journal");

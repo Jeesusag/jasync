@@ -26,6 +26,12 @@ test("gaps and tampered journals never advance the cursor",async()=>{
   assert.equal(journal.snapshot().cursor,"0");assert.equal(storage.data,null);
   storage.data=JSON.stringify({version:1,cursor:"0",inflight:{...revision,cursor:"2"}});await assert.rejects(DownloadJournal.load(storage));
 });
+test("download journal rejects duplicate cursor fields even when nested",async()=>{
+  const storage=new Storage();
+  for(const raw of ['{"version":1,"cursor":"0","cur\\u0073or":"1","inflight":null}',JSON.stringify({version:1,cursor:"0",inflight:revision}).replace('"cursor":"1"','"cursor":"2","cursor":"1"')]){
+    storage.data=raw;await assert.rejects(DownloadJournal.load(storage),/Duplicate JSON field/);assert.equal(storage.data,raw);
+  }
+});
 test("separate downloaders cannot use one journal simultaneously",async()=>{
   const storage=new Storage(), journal=await DownloadJournal.load(storage);let release;
   const gate=new Promise(resolve=>{release=resolve;});const applier={apply:async()=>gate};

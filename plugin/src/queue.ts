@@ -5,6 +5,7 @@
  * journal never stores plaintext, paths, credentials or keys.
  */
 import { isCanonicalBase64Async } from "./base64.ts";
+import { parseUniqueJson } from "./unique-json.ts";
 
 export interface AtomicStorage {
   read(): Promise<string | null>;
@@ -46,7 +47,7 @@ async function validOperation(value: unknown): Promise<boolean> {
 
 async function parse(contents: string | null): Promise<State> {
   if (contents === null) return {version: 2, pending: [], confirmed: {}, cancelling: null};
-  const value: unknown = JSON.parse(contents);
+  const value: unknown = parseUniqueJson(contents);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid journal");
   const state = value as Record<string, unknown>;
   const legacy=state.version===1 && Object.keys(state).sort().join(",")==="confirmed,pending,version";

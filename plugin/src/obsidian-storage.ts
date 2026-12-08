@@ -1,6 +1,7 @@
 import type { DataAdapter } from "obsidian";
 import type { AtomicStorage } from "./queue";
 import { sha256 } from "@noble/hashes/sha2.js";
+import { parseFlatJson } from "./flat-json.ts";
 
 type RecordFile = {version: 1; sequence: number; payload: string; checksum: string};
 const adapterLocks=new WeakMap<object,Map<string,Promise<void>>>();
@@ -63,7 +64,7 @@ export class ObsidianJournalStorage implements AtomicStorage {
       if (!await this.adapter.exists(path)) continue;
       const text = await this.adapter.read(path);
       let value: unknown;
-      try { value = JSON.parse(text); } catch { throw new Error("Journal slot is damaged; manual recovery required"); }
+      try { value = parseFlatJson(text); } catch { throw new Error("Journal slot is damaged; manual recovery required"); }
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Journal slot is damaged; manual recovery required");
       const record = value as RecordFile;
       if (Object.keys(record).sort().join(",") !== "checksum,payload,sequence,version" || record.version !== 1 || !Number.isSafeInteger(record.sequence) || record.sequence < 1 || typeof record.payload !== "string" || typeof record.checksum !== "string" || record.checksum !== await checksum(record.sequence, record.payload)) throw new Error("Journal slot is damaged; manual recovery required");

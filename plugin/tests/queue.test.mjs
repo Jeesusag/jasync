@@ -73,3 +73,11 @@ test("a failed cancellation fence write retains the original retryable queue",as
   await assert.rejects(q.pending(),/reloaded/);storage.fail=false;
   assert.deepEqual(await (await OperationJournal.load(storage)).pendingForUpload(),[op]);
 });
+test("queue rejects duplicate top-level and nested fields without changing storage",async()=>{
+  const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
+  const base=JSON.stringify({version:2,pending:[op],confirmed:{},cancelling:null});
+  for(const raw of [base.replace('"pending":','"pending":[],"pend\\u0069ng":'),base.replace('"operationId":','"operationId":"30000000-0000-4000-8000-000000000002","operationId":')]){
+    const storage={data:raw,read:async()=>raw,replace:async()=>{throw new Error("must not write");}};
+    await assert.rejects(OperationJournal.load(storage),/Duplicate JSON field/);assert.equal(storage.data,raw);
+  }
+});

@@ -116,6 +116,13 @@ test("torn slot stops recovery instead of silently rolling back", async () => {
   adapter.fail = true; await assert.rejects(queue.confirm(op.operationId,"1"));
   adapter.fail = false; await assert.rejects(OperationJournal.load(storage()), /damaged/);
 });
+test("ambiguous duplicate slot fields stop recovery",async()=>{
+  const adapter=new Adapter(),storage=()=>new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
+  const queue=await OperationJournal.load(storage());await queue.enqueue(op);
+  const [path,text]=adapter.files.entries().next().value;
+  adapter.files.set(path,text.replace('"payload":','"payload":"misleading","payl\\u006fad":'));
+  await assert.rejects(OperationJournal.load(storage()),/damaged/);
+});
 test("missing slot after a later commit fails closed instead of restoring an old queue",async()=>{
   const adapter=new Adapter(),storage=()=>new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
   const queue=await OperationJournal.load(storage());await queue.enqueue(op);await queue.confirm(op.operationId,"1");

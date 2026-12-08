@@ -1,4 +1,5 @@
 import { validRemoteRevision } from "./transport.ts";
+import { parseUniqueJson } from "./unique-json.ts";
 import type { SnapshotPage,RemoteRevision } from "./transport";
 import type { AtomicStorage,OperationJournal } from "./queue";
 import type { DownloadJournal,RevisionApplier } from "./download";
@@ -8,7 +9,7 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const cursor=/^(0|[1-9][0-9]{0,18})$/;
 function validCut(value:unknown):value is string{return typeof value==="string" && cursor.test(value) && BigInt(value)<=9223372036854775807n;}
 function parse(raw:string):State{
-  const value:unknown=JSON.parse(raw);
+  const value:unknown=parseUniqueJson(raw);
   if(!value || typeof value!=="object" || Array.isArray(value))throw new Error("Invalid snapshot journal");
   const s=value as Record<string,unknown>;
   if(Object.keys(s).sort().join(",")!=="after,cut,done,finished,inflight,version" || s.version!==1 || !validCut(s.cut) || typeof s.after!=="string" || (s.after!=="" && !uuid.test(s.after)) || typeof s.done!=="boolean" || typeof s.finished!=="boolean" || (s.done && s.inflight!==null) || (s.finished && !s.done))throw new Error("Invalid snapshot journal");
