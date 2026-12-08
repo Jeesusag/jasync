@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"jasync/server/migrations"
 )
@@ -99,6 +100,64 @@ func TestDeviceFolderCapabilityInventory(t *testing.T) {
 	items, err = s.FolderCapabilities(ctx, vault, first)
 	if err == nil || items != nil {
 		t.Fatal("oversized inventory was returned as complete")
+	}
+}
+
+func TestCapabilityDeclarationHoldsGuardThroughCommit(t *testing.T) {
+	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err = migrations.Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	vault, device := "e8000000-0000-4000-8000-000000000009", "e9000000-0000-4000-8000-000000000023"
+	token := make([]byte, 32)
+	token[0], token[1] = 95, 0xfa
+	if err = (Store{DB: pool}).Bootstrap(ctx, vault, device, token); err != nil {
+		t.Fatal(err)
+	}
+	gate := gatedCommitDB{pool: pool, ready: make(chan struct{}), release: make(chan struct{})}
+	released := false
+	defer func() {
+		if !released {
+			close(gate.release)
+		}
+	}()
+	result := make(chan error, 1)
+	go func() { result <- (Store{DB: gate}).SetFolderCapability(ctx, vault, device, true) }()
+	select {
+	case <-gate.ready:
+	case err = <-result:
+		t.Fatalf("declaration failed before commit: %v", err)
+	case <-ctx.Done():
+		t.Fatal("declaration did not reach commit")
+	}
+	ddl, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ddl.Exec(ctx, `SET LOCAL lock_timeout='100ms'`); err != nil {
+		ddl.Rollback(ctx)
+		t.Fatal(err)
+	}
+	_, failure := ddl.Exec(ctx, `ALTER TABLE devices DISABLE TRIGGER jasync_folder_device_guard`)
+	ddl.Rollback(ctx)
+	var lockErr *pgconn.PgError
+	if !errors.As(failure, &lockErr) || lockErr.Code != "55P03" {
+		t.Fatalf("guard DDL not blocked: %v", failure)
+	}
+	close(gate.release)
+	released = true
+	if err = <-result; err != nil {
+		t.Fatal(err)
 	}
 }
 

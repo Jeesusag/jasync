@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"jasync/server/migrations"
 )
 
 // DeviceFolderCapability is a self-declaration, not an attestation or an
@@ -47,6 +48,11 @@ func (s Store) SetFolderCapability(ctx context.Context, vaultID, deviceID string
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// Verify and lock the database guards before changing a declaration. The
+	// vault row lock alone does not prevent privileged trigger DDL.
+	if err = migrations.VerifyForWrite(ctx, tx); err != nil {
+		return err
+	}
 	if err = lockActiveDevice(ctx, tx, vaultID, deviceID); err != nil {
 		return err
 	}

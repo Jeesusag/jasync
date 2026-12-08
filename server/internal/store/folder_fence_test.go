@@ -44,6 +44,24 @@ func TestFolderCapabilityFence(t *testing.T) {
 	if _, err = pool.Exec(ctx, `UPDATE vaults SET folder_v4_enabled=true WHERE id=$1`, vault); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = pool.Exec(ctx, `ALTER TABLE devices DISABLE TRIGGER jasync_folder_device_guard`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := pool.Exec(context.Background(), `ALTER TABLE devices ENABLE TRIGGER jasync_folder_device_guard`); err != nil {
+			t.Errorf("restore guard: %v", err)
+		}
+	}()
+	if err = s.SetFolderCapability(ctx, vault, device, false); err == nil {
+		t.Fatal("capability update accepted while guard disabled")
+	}
+	var declared bool
+	if err = pool.QueryRow(ctx, `SELECT folder_v4_supported FROM devices WHERE id=$1`, device).Scan(&declared); err != nil || !declared {
+		t.Fatalf("capability changed while guard disabled: %v", err)
+	}
+	if _, err = pool.Exec(ctx, `ALTER TABLE devices ENABLE TRIGGER jasync_folder_device_guard`); err != nil {
+		t.Fatal(err)
+	}
 	if err = s.SetFolderCapability(ctx, vault, device, false); err == nil {
 		t.Fatal("active device downgraded")
 	}
