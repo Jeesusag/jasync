@@ -86,21 +86,27 @@ func TestAuthenticationGateBoundsConcurrentDatabaseChecks(t *testing.T) {
 	b := blockingBackend{entered: make(chan struct{}, 16), release: make(chan struct{})}
 	handler := (API{Backend: b}).Handler()
 	token := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
-	request := func() *httptest.ResponseRecorder {
-		r := httptest.NewRequest("GET", "/v1/vaults/"+vault+"/recovery", nil)
+	request := func(method, path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/v1/vaults/"+vault+path, nil)
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		return w
 	}
 	done := make(chan struct{}, 16)
-	for i := 0; i < 16; i++ {
-		go func() { request(); done <- struct{}{} }()
+	for i := 0; i < 8; i++ {
+		go func() { request("GET", "/recovery"); done <- struct{}{} }()
+	}
+	for i := 0; i < 4; i++ {
+		go func() { request("GET", "/changes"); done <- struct{}{} }()
+	}
+	for i := 0; i < 4; i++ {
+		go func() { request("POST", "/ws-ticket"); done <- struct{}{} }()
 	}
 	for i := 0; i < 16; i++ {
 		<-b.entered
 	}
-	if w := request(); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+	if w := request("POST", "/ws-ticket"); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
 		t.Fatalf("authentication gate did not reject excess: %d", w.Code)
 	}
 	close(b.release)
@@ -170,5 +176,64 @@ func TestCancellationConcurrencyBoundDoesNotBlockRevisionRequests(t *testing.T) 
 	}
 	if response := request("POST", path); response.Code != http.StatusNoContent {
 		t.Fatalf("cancellation slot not released: %d", response.Code)
+	}
+}
+
+type blockingRecoveryBackend struct{ blockingCancelBackend }
+
+func (b blockingRecoveryBackend) GetRecovery(ctx context.Context, _, _ string) (store.RecoveryEnvelope, error) {
+	b.entered <- struct{}{}
+	select {
+	case <-b.release:
+		return store.RecoveryEnvelope{Version: 1, KDF: store.RecoveryKDF}, nil
+	case <-ctx.Done():
+		return store.RecoveryEnvelope{}, ctx.Err()
+	}
+}
+func (b blockingRecoveryBackend) SetRecovery(context.Context, string, string, store.RecoveryEnvelope) error {
+	return nil
+}
+
+func TestRecoveryConcurrencyBoundIsSharedAndIndependent(t *testing.T) {
+	b := blockingRecoveryBackend{blockingCancelBackend{entered: make(chan struct{}, 8), release: make(chan struct{})}}
+	var release sync.Once
+	defer release.Do(func() { close(b.release) })
+	handler := (API{Backend: b}).Handler()
+	token := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	request := func(method, path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	path := "/v1/vaults/" + vault + "/recovery"
+	done := make(chan int, 8)
+	for i := 0; i < 8; i++ {
+		go func() { done <- request("GET", path).Code }()
+	}
+	for i := 0; i < 8; i++ {
+		<-b.entered
+	}
+	for _, method := range []string{"GET", "PUT"} {
+		response := request(method, path)
+		if response.Code != http.StatusTooManyRequests || response.Header().Get("Retry-After") == "" || response.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s recovery was not bounded: %d", method, response.Code)
+		}
+	}
+	if response := request("GET", "/v1/vaults/"+vault+"/changes"); response.Code != http.StatusOK {
+		t.Fatalf("revision requests blocked by recovery traffic: %d", response.Code)
+	}
+	if response := request("GET", "/healthz"); response.Code != http.StatusNoContent {
+		t.Fatalf("health blocked by recovery traffic: %d", response.Code)
+	}
+	release.Do(func() { close(b.release) })
+	for i := 0; i < 8; i++ {
+		if code := <-done; code != http.StatusOK {
+			t.Fatalf("recovery failed: %d", code)
+		}
+	}
+	if response := request("GET", path); response.Code != http.StatusOK {
+		t.Fatalf("recovery slot not released: %d", response.Code)
 	}
 }
