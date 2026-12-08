@@ -11,13 +11,13 @@ import type { BinaryVault } from "./indexed-attachment-applier";
 import type { EncryptedIndex } from "./encrypted-index";
 import type { EncryptedApplyIntent } from "./apply-intent";
 import type { EncryptedCatalog } from "./catalog";
-import type { RemoteRevision } from "./transport";
+import type { CompatibleRevision } from "./transport-v2";
 
 export type SnapshotMaterial={path:string;content:string;format:"markdown"|"attachment";deleted:boolean};
 type Material=Omit<SnapshotMaterial,"deleted">;
 
-export async function inspectSnapshotRevision(vaultId:string,configDir:string,keyFor:(id:string)=>Promise<CryptoKey>,readRevision:(cursor:string)=>Promise<RemoteRevision>,binaryAvailable:boolean,revision:RemoteRevision):Promise<SnapshotMaterial>{
-  const materialOf=async(rev:RemoteRevision):Promise<Material>=>{
+export async function inspectSnapshotRevision(vaultId:string,configDir:string,keyFor:(id:string)=>Promise<CryptoKey>,readRevision:(cursor:string)=>Promise<CompatibleRevision>,binaryAvailable:boolean,revision:CompatibleRevision):Promise<SnapshotMaterial>{
+  const materialOf=async(rev:CompatibleRevision):Promise<Material>=>{
     const key=await keyFor(rev.device_id);
     try{const note=await decryptMarkdownRevision(key,vaultId,rev);return {...note,format:"markdown"};}
     catch(noteError){
@@ -34,6 +34,7 @@ export async function inspectSnapshotRevision(vaultId:string,configDir:string,ke
     if(op.type!=="delete")throw new Error("Invalid snapshot deletion");
     const base=await readRevision(revision.base_revision);
     if(base.cursor!==revision.base_revision || base.file_id!==revision.file_id || base.kind!=="put")throw new Error("Snapshot deletion base unavailable");
+    if(revision.protocol_version===1 && base.protocol_version===2)throw new Error("Snapshot protocol regressed");
     material=await materialOf(base);if(material.path!==op.path)throw new Error("Snapshot deletion path differs from base");deleted=true;
   }else material=await materialOf(revision);
   validatePath(material.path,configDir);
@@ -45,11 +46,11 @@ export async function inspectSnapshotRevision(vaultId:string,configDir:string,ke
 /** Materializes only the authenticated latest state of an initially empty index. */
 export class SnapshotApplier {
   private vault:MarkdownVault;private binary:BinaryVault|null;private vaultId:string;private keyFor:(id:string)=>Promise<CryptoKey>;
-  private revision:(cursor:string)=>Promise<RemoteRevision>;private indexFor:(id:string)=>Promise<EncryptedIndex>;private intentFor:(id:string)=>Promise<EncryptedApplyIntent>;private catalog:EncryptedCatalog;private configDir:string;
-  constructor(vault:MarkdownVault,binary:BinaryVault|null,vaultId:string,keyFor:(id:string)=>Promise<CryptoKey>,revision:(cursor:string)=>Promise<RemoteRevision>,indexFor:(id:string)=>Promise<EncryptedIndex>,intentFor:(id:string)=>Promise<EncryptedApplyIntent>,catalog:EncryptedCatalog,configDir:string){
+  private revision:(cursor:string)=>Promise<CompatibleRevision>;private indexFor:(id:string)=>Promise<EncryptedIndex>;private intentFor:(id:string)=>Promise<EncryptedApplyIntent>;private catalog:EncryptedCatalog;private configDir:string;
+  constructor(vault:MarkdownVault,binary:BinaryVault|null,vaultId:string,keyFor:(id:string)=>Promise<CryptoKey>,revision:(cursor:string)=>Promise<CompatibleRevision>,indexFor:(id:string)=>Promise<EncryptedIndex>,intentFor:(id:string)=>Promise<EncryptedApplyIntent>,catalog:EncryptedCatalog,configDir:string){
     this.vault=vault;this.binary=binary;this.vaultId=vaultId;this.keyFor=keyFor;this.revision=revision;this.indexFor=indexFor;this.intentFor=intentFor;this.catalog=catalog;this.configDir=configDir;
   }
-  async apply(revision:RemoteRevision):Promise<void>{
+  async apply(revision:CompatibleRevision):Promise<void>{
     const material=await inspectSnapshotRevision(this.vaultId,this.configDir,this.keyFor,this.revision,this.binary!==null,revision),deleted=material.deleted;
     const desired={fileId:revision.file_id,revision:revision.cursor,path:material.path,content:material.content,...(deleted?{deleted:true as const}:{})};
     validateIndexEntry(desired,revision.file_id,this.configDir);await this.catalog.checkRemote(revision.file_id,material.path);

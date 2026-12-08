@@ -1,12 +1,42 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bootstrapSnapshot,checkSnapshotCheckpoint,snapshotPending } from "../src/snapshot-bootstrap.ts";
+import { bootstrapSnapshot,bootstrapSnapshotV2,checkSnapshotCheckpoint,checkSnapshotCheckpointV2,snapshotPending,snapshotPendingV2,snapshotInflightV2 } from "../src/snapshot-bootstrap.ts";
 import { DownloadJournal,Downloader } from "../src/download.ts";
 import { OperationJournal } from "../src/queue.ts";
 
 const revision={cursor:"3",file_id:"40000000-0000-4000-8000-000000000001",operation_id:"30000000-0000-4000-8000-000000000001",device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
 class Storage{data=null;writes=0;failAt=0;async read(){return this.data;}async replace(value){if(++this.writes===this.failAt)throw new Error("disk full");this.data=value;}}
 const source={snapshot:async(cut,after)=>after?{cut,items:[],nextAfter:""}:{cut:"3",items:[revision],nextAfter:revision.file_id}};
+const v2={...revision,protocol_version:2,payload_format:4};
+
+test("v2 snapshot retains its staged revision and rejects older readers",async()=>{
+  const snapshot=new Storage(),incoming=new Storage(),outgoing=new Storage();snapshot.failAt=2;
+  const sourceV2={snapshot:async(cut,after)=>after?{cut,items:[],nextAfter:""}:{cut:"3",items:[v2],nextAfter:v2.file_id}};
+  let applications=0;const applier={apply:async item=>{assert.deepEqual(item,v2);applications++;}};
+  await assert.rejects(bootstrapSnapshotV2(snapshot,await DownloadJournal.loadV2(incoming),await OperationJournal.load(outgoing),sourceV2,applier),/disk full/);
+  assert.equal(JSON.parse(snapshot.data).protocol,2);assert.throws(()=>snapshotPending(snapshot.data),/Invalid snapshot journal/);
+  assert.deepEqual(snapshotInflightV2(snapshot.data),v2);assert.equal((await DownloadJournal.loadV2(incoming)).snapshot().cursor,"0");
+  snapshot.failAt=0;await bootstrapSnapshotV2(snapshot,await DownloadJournal.loadV2(incoming),await OperationJournal.load(outgoing),sourceV2,applier);
+  assert.equal(applications,2);assert.equal(snapshotPendingV2(snapshot.data),false);assert.equal((await DownloadJournal.loadV2(incoming)).snapshot().cursor,"3");
+  assert.throws(()=>checkSnapshotCheckpointV2(snapshot.data,"2",false),/rolled back/);checkSnapshotCheckpointV2(snapshot.data,"3",false);
+  await assert.rejects(bootstrapSnapshotV2(snapshot,await DownloadJournal.loadV2(new Storage()),await OperationJournal.load(outgoing),sourceV2,applier),/rolled back/);
+});
+
+test("v2 snapshot migrates an unfinished legacy checkpoint without losing its item",async()=>{
+  const snapshot=new Storage(),incoming=new Storage(),outgoing=new Storage();
+  snapshot.data=JSON.stringify({version:1,cut:"3",after:"",inflight:revision,done:false,finished:false});
+  const journal=await DownloadJournal.loadV2(incoming);let calls=0;
+  await assert.rejects(bootstrapSnapshotV2(snapshot,journal,await OperationJournal.load(outgoing),source,{apply:async item=>{assert.deepEqual(item,revision);calls++;throw new Error("retry");}}),/retry/);
+  assert.equal(JSON.parse(snapshot.data).protocol,2);assert.deepEqual(snapshotInflightV2(snapshot.data),revision);
+  await bootstrapSnapshotV2(snapshot,await DownloadJournal.loadV2(incoming),await OperationJournal.load(outgoing),source,{apply:async item=>{assert.deepEqual(item,revision);calls++;}});
+  assert.equal(calls,2);assert.equal((await DownloadJournal.loadV2(incoming)).snapshot().cursor,"3");
+});
+
+test("snapshot refuses a mismatched download protocol before querying",async()=>{
+  const snapshot=new Storage(),outgoing=await OperationJournal.load(new Storage()),legacy=await DownloadJournal.load(new Storage());let called=false;
+  await assert.rejects(bootstrapSnapshotV2(snapshot,legacy,outgoing,{snapshot:async()=>{called=true;return {cut:"0",items:[],nextAfter:""};}},{apply:async()=>{}}),/protocol differs/);
+  assert.equal(called,false);assert.equal(snapshot.data,null);
+});
 
 test("snapshot resumes after the cursor commits but the final checkpoint fails",async()=>{
   const snapshot=new Storage(),incoming=new Storage(),outgoing=new Storage();snapshot.failAt=4;

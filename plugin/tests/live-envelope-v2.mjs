@@ -23,6 +23,9 @@ import { decryptAttachment } from "../src/attachment-payload.ts";
 import { sealPathOperation,openPathOperation } from "../src/path-operation.ts";
 import { inspectFolderSnapshot } from "../src/folder-snapshot-history.ts";
 import { FolderSnapshotApplier } from "../src/folder-snapshot-applier.ts";
+import { SnapshotApplier } from "../src/snapshot-applier.ts";
+import { bootstrapSnapshotV2,snapshotPendingV2 } from "../src/snapshot-bootstrap.ts";
+import { EncryptedApplyIntent } from "../src/apply-intent.ts";
 
 const { JASYNC_LIVE_VAULT:vault, JASYNC_LIVE_DEVICE:device, JASYNC_LIVE_TOKEN:token, JASYNC_LIVE_URL:url } = process.env;
 const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
@@ -110,3 +113,19 @@ const material=await inspectFolderSnapshot(vault,folderLatest,async()=>key,readH
 const snapshotIndexStore=empty(),snapshotCatalogStore=empty(),snapshotCatalog=new EncryptedCatalog(snapshotCatalogStore,catalogKey,vault,device,".obsidian",true);
 const snapshotApplier=new FolderSnapshotApplier({vaultId:vault,source:sendSource,catalog:snapshotCatalog,indexFor:async id=>new EncryptedFolderIndex(snapshotIndexStore,indexKey,vault,id),keyFor:async()=>key,readRevision:readHistory,isActive:()=>true});
 await snapshotApplier.applyReviewed(folderLatest,material.proof);assert.equal((await snapshotCatalog.list())[0].path,"synthetic-renamed");
+
+// Bootstrap a fresh synthetic receiver through paginated v2 snapshots.
+const receiverFiles=new Map(),receiverVault={allPaths:()=>["synthetic-renamed",...receiverFiles.keys()],async createText(path,value){if(receiverFiles.has(path))throw new Error("exists");receiverFiles.set(path,value);},async processText(path,fn){receiverFiles.set(path,fn(receiverFiles.get(path)));},async createBinary(path,value){if(receiverFiles.has(path))throw new Error("exists");receiverFiles.set(path,value.slice());},async processBinary(path,fn){receiverFiles.set(path,fn(receiverFiles.get(path).slice()));}};
+const receiverCatalogStore=empty(),receiverCatalog=new EncryptedCatalog(receiverCatalogStore,catalogKey,vault,device,".obsidian",true),receiverIndexes=new Map(),receiverIntents=new Map();
+const receiverIndex=async id=>{if(!receiverIndexes.has(id))receiverIndexes.set(id,empty());return new EncryptedIndex(receiverIndexes.get(id),indexKey,vault,id);};
+const receiverIntent=async id=>{if(!receiverIntents.has(id))receiverIntents.set(id,empty());return new EncryptedApplyIntent(receiverIntents.get(id),intentKey,vault,id);};
+const snapshotFiles=new SnapshotApplier(receiverVault,receiverVault,vault,async()=>key,readHistory,receiverIndex,receiverIntent,receiverCatalog,".obsidian");
+const folderStorage=empty(),snapshotFolder=new FolderSnapshotApplier({vaultId:vault,source:sendSource,catalog:receiverCatalog,indexFor:async id=>new EncryptedFolderIndex(folderStorage,indexKey,vault,id),keyFor:async()=>key,readRevision:readHistory,isActive:()=>true});
+const snapshotRoute={apply:async item=>{if(item.protocol_version===2 && item.payload_format===4){const preview=await inspectFolderSnapshot(vault,item,async()=>key,readHistory,()=>true);await snapshotFolder.applyReviewed(item,preview.proof);}else await snapshotFiles.apply(item);}};
+const snapshotJournal={data:null,writes:0,failAt:2,async read(){return this.data;},async replace(value){if(++this.writes===this.failAt)throw new Error("synthetic checkpoint failure");this.data=value;}},snapshotDownloads=await DownloadJournal.loadV2(empty()),snapshotOutgoing=await OperationJournal.load(empty());
+await assert.rejects(bootstrapSnapshotV2(snapshotJournal,snapshotDownloads,snapshotOutgoing,transport,snapshotRoute));
+assert.equal(snapshotDownloads.snapshot().cursor,"0");snapshotJournal.failAt=0;
+await bootstrapSnapshotV2(snapshotJournal,snapshotDownloads,snapshotOutgoing,transport,snapshotRoute);
+assert.equal(snapshotDownloads.snapshot().cursor,"5");assert.equal(snapshotPendingV2(snapshotJournal.data),false);
+assert.equal(receiverFiles.get("renamed.md"),"synthetic note");assert.deepEqual(receiverFiles.get("synthetic.bin"),Uint8Array.of(1,2,3));
+assert.equal((await receiverCatalog.list()).length,3);

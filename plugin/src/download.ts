@@ -38,6 +38,7 @@ export class DownloadJournal<T extends CompatibleRevision=RemoteRevision> {
     if(!v2)await storage.replace(JSON.stringify({...state,version:2,protocol:2}));
     return new DownloadJournal(storage,state,true);
   }
+  protocolVersion():1|2{return this.allowV2?2:1;}
   snapshot():DownloadState<T> { if(this.poisoned) throw new Error("Download journal must be reloaded"); return {version:1,cursor:this.state.cursor,inflight:this.state.inflight ? {...this.state.inflight} : null}; }
   claim():void { if(this.claimed)throw new Error("Download journal already in use"); this.claimed=true; }
   release():void { this.claimed=false; }

@@ -1,46 +1,77 @@
 import { validRemoteRevision } from "./transport.ts";
+import { validCompatibleRevision } from "./transport-v2.ts";
 import { parseUniqueJson } from "./unique-json.ts";
 import type { SnapshotPage,RemoteRevision } from "./transport";
+import type { CompatibleRevision,CompatibleSnapshot } from "./transport-v2";
 import type { AtomicStorage,OperationJournal } from "./queue";
 import type { DownloadJournal,RevisionApplier } from "./download";
 
-type State={version:1;cut:string;after:string;inflight:RemoteRevision|null;done:boolean;finished:boolean};
+type State<T extends CompatibleRevision>={version:1;cut:string;after:string;inflight:T|null;done:boolean;finished:boolean};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const cursor=/^(0|[1-9][0-9]{0,18})$/;
 function validCut(value:unknown):value is string{return typeof value==="string" && cursor.test(value) && BigInt(value)<=9223372036854775807n;}
-function parse(raw:string):State{
+function parse(raw:string,allowV2=false):{state:State<CompatibleRevision>;v2:boolean}{
   const value:unknown=parseUniqueJson(raw);
   if(!value || typeof value!=="object" || Array.isArray(value))throw new Error("Invalid snapshot journal");
   const s=value as Record<string,unknown>;
-  if(Object.keys(s).sort().join(",")!=="after,cut,done,finished,inflight,version" || s.version!==1 || !validCut(s.cut) || typeof s.after!=="string" || (s.after!=="" && !uuid.test(s.after)) || typeof s.done!=="boolean" || typeof s.finished!=="boolean" || (s.done && s.inflight!==null) || (s.finished && !s.done))throw new Error("Invalid snapshot journal");
-  if(s.inflight!==null && (!validRemoteRevision(s.inflight) || BigInt(s.inflight.cursor)>BigInt(s.cut) || (s.after!=="" && s.inflight.file_id<=s.after)))throw new Error("Invalid snapshot journal");
-  return s as State;
+  const legacy=Object.keys(s).sort().join(",")==="after,cut,done,finished,inflight,version" && s.version===1;
+  const current=allowV2 && Object.keys(s).sort().join(",")==="after,cut,done,finished,inflight,protocol,version" && s.version===2 && s.protocol===2;
+  if((!legacy && !current) || !validCut(s.cut) || typeof s.after!=="string" || (s.after!=="" && !uuid.test(s.after)) || typeof s.done!=="boolean" || typeof s.finished!=="boolean" || (s.done && s.inflight!==null) || (s.finished && !s.done))throw new Error("Invalid snapshot journal");
+  if(s.inflight!==null){
+    if(!(current?validCompatibleRevision(s.inflight):validRemoteRevision(s.inflight)))throw new Error("Invalid snapshot journal");
+    const item=s.inflight as CompatibleRevision;
+    if(BigInt(item.cursor)>BigInt(s.cut) || (s.after!=="" && item.file_id<=s.after))throw new Error("Invalid snapshot journal");
+  }
+  return {state:{version:1,cut:s.cut,after:s.after,inflight:s.inflight as CompatibleRevision|null,done:s.done,finished:s.finished},v2:current};
 }
-export function snapshotPending(raw:string|null):boolean{return raw!==null && !parse(raw).finished;}
+export function snapshotPending(raw:string|null):boolean{return raw!==null && !parse(raw).state.finished;}
 export function snapshotInflight(raw:string|null):RemoteRevision|null{
-  if(raw===null)return null;const state=parse(raw);return state.finished || !state.inflight?null:{...state.inflight};
+  if(raw===null)return null;const state=parse(raw).state;return state.finished || !state.inflight?null:{...state.inflight} as RemoteRevision;
 }
 export function checkSnapshotCheckpoint(raw:string|null,cursorValue:string,downloadWasAbsent:boolean):void{
-  if(raw===null)return;const state=parse(raw);
+  if(raw===null)return;const state=parse(raw).state;
+  if(state.finished && (downloadWasAbsent || BigInt(cursorValue)<BigInt(state.cut)))throw new Error("Snapshot download checkpoint is missing or rolled back");
+}
+export function snapshotPendingV2(raw:string|null):boolean{return raw!==null && !parse(raw,true).state.finished;}
+export function snapshotInflightV2(raw:string|null):CompatibleRevision|null{
+  if(raw===null)return null;const state=parse(raw,true).state;return state.finished || !state.inflight?null:{...state.inflight};
+}
+export function checkSnapshotCheckpointV2(raw:string|null,cursorValue:string,downloadWasAbsent:boolean):void{
+  if(raw===null)return;const state=parse(raw,true).state;
   if(state.finished && (downloadWasAbsent || BigInt(cursorValue)<BigInt(state.cut)))throw new Error("Snapshot download checkpoint is missing or rolled back");
 }
 
 /** The cursor is advanced only after each staged encrypted item is durable. */
 export async function bootstrapSnapshot(storage:AtomicStorage,download:DownloadJournal,outgoing:OperationJournal,source:{snapshot(cut?:string,after?:string):Promise<SnapshotPage>},applier:RevisionApplier):Promise<void>{
+  return bootstrap(storage,download,outgoing,source,applier,false);
+}
+/** Only call after verifying the irreversible server protocol transition. */
+export async function bootstrapSnapshotV2(storage:AtomicStorage,download:DownloadJournal<CompatibleRevision>,outgoing:OperationJournal,source:{snapshot(cut?:string,after?:string):Promise<CompatibleSnapshot>},applier:RevisionApplier<CompatibleRevision>):Promise<void>{
+  return bootstrap(storage,download,outgoing,source,applier,true);
+}
+async function bootstrap<T extends CompatibleRevision>(storage:AtomicStorage,download:DownloadJournal<T>,outgoing:OperationJournal,source:{snapshot(cut?:string,after?:string):Promise<{cut:string;items:T[];nextAfter:string}>},applier:RevisionApplier<T>,allowV2:boolean):Promise<void>{
+  if(download.protocolVersion()!==(allowV2?2:1))throw new Error("Snapshot protocol differs from download journal");
   download.claim();
   try{
-    let raw=await storage.read(),state=raw===null?null:parse(raw);
+    const raw=await storage.read(),parsed=raw===null?null:parse(raw,allowV2);
+    let state=parsed?.state as State<T>|undefined;
     const initial=download.snapshot();
-    if(state?.finished)return;
+    const persist=async(next:State<T>)=>{await storage.replace(JSON.stringify(allowV2?{...next,version:2,protocol:2}:next));state=next;};
+    if(state?.finished){
+      if(allowV2 && BigInt(initial.cursor)<BigInt(state.cut))throw new Error("Snapshot download checkpoint is missing or rolled back");
+      if(allowV2 && !parsed?.v2)await persist(state);
+      return;
+    }
     if(initial.cursor!=="0" || initial.inflight){
       if(!state || !state.done || initial.inflight || initial.cursor!==state.cut)throw new Error("Incomplete snapshot conflicts with download journal");
-      await storage.replace(JSON.stringify({...state,finished:true}));return;
+      await persist({...state,finished:true});return;
     }
     if((await outgoing.pending()).length)throw new Error("Local operation pending during snapshot");
-    const persist=async(next:State)=>{await storage.replace(JSON.stringify(next));state=next;};
+    if(state && allowV2 && !parsed?.v2)await persist(state);
+    const valid=(item:unknown):item is T=>allowV2?validCompatibleRevision(item):validRemoteRevision(item);
     if(!state){
       const page=await source.snapshot();
-      if(!validCut(page.cut) || page.items.length>1 || (page.items.length===0 && (page.nextAfter!=="" || page.cut!=="0")) || (page.items.length===1 && (!validRemoteRevision(page.items[0]) || BigInt(page.items[0].cursor)>BigInt(page.cut) || page.nextAfter!==page.items[0].file_id)))throw new Error("Invalid snapshot page");
+      if(!validCut(page.cut) || page.items.length>1 || (page.items.length===0 && (page.nextAfter!=="" || page.cut!=="0")) || (page.items.length===1 && (!valid(page.items[0]) || BigInt(page.items[0].cursor)>BigInt(page.cut) || page.nextAfter!==page.items[0].file_id)))throw new Error("Invalid snapshot page");
       await persist({version:1,cut:page.cut,after:"",inflight:page.items[0]??null,done:page.items.length===0,finished:false});
     }
     while(state && !state.done){
@@ -49,7 +80,7 @@ export async function bootstrapSnapshot(storage:AtomicStorage,download:DownloadJ
         await persist({...state,after:revision.file_id,inflight:null});
       }else{
         const page=await source.snapshot(state.cut,state.after || undefined);
-        if(page.cut!==state.cut || page.items.length>1 || (page.items.length===0 && page.nextAfter!=="") || (page.items.length===1 && (!validRemoteRevision(page.items[0]) || BigInt(page.items[0].cursor)>BigInt(state.cut) || page.items[0].file_id<=state.after || page.nextAfter!==page.items[0].file_id)))throw new Error("Invalid snapshot page");
+        if(page.cut!==state.cut || page.items.length>1 || (page.items.length===0 && page.nextAfter!=="") || (page.items.length===1 && (!valid(page.items[0]) || BigInt(page.items[0].cursor)>BigInt(state.cut) || page.items[0].file_id<=state.after || page.nextAfter!==page.items[0].file_id)))throw new Error("Invalid snapshot page");
         await persist({...state,inflight:page.items[0]??null,done:page.items.length===0});
       }
     }

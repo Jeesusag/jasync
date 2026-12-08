@@ -18,6 +18,7 @@ import { sealPendingEnvelope } from "../src/pending-envelope.ts";
 import { EncryptedApplyIntent } from "../src/apply-intent.ts";
 import { IndexedMarkdownApplier } from "../src/indexed-applier.ts";
 import { IndexedAttachmentApplier } from "../src/indexed-attachment-applier.ts";
+import { inspectSnapshotRevision } from "../src/snapshot-applier.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
 class Storage{data=null;async read(){return this.data;}async replace(value){this.data=value;}}
@@ -95,4 +96,13 @@ test("outgoing attachment validation honors the configured excluded directory",a
     await assert.rejects(committer.prepare(op));
   }
   assert.deepEqual(await s.catalog.list(),[]);
+});
+
+test("snapshot reconstructs v2 deletions and rejects protocol regression",async()=>{
+  const s=await setup(),note=await enqueueLocalMarkdown({list:async()=>["note.md"],readText:async()=>"synthetic"},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"note.md",true,".obsidian",{deviceId:device});
+  const base=revision(note,"1"),payload={version:3,type:"delete",path:"note.md"};
+  const deleted=await sealPathOperation(s.keys.content,vault,note.fileId,"1",payload,".obsidian",{deviceId:device}),read=async()=>base;
+  assert.deepEqual(await inspectSnapshotRevision(vault,".obsidian",async()=>s.keys.content,read,false,revision(deleted,"2")),{path:"note.md",content:"synthetic",format:"markdown",deleted:true});
+  const legacy=await sealPathOperation(s.keys.content,vault,note.fileId,"1",payload),regressed={...revision(legacy,"2"),protocol_version:1};delete regressed.payload_format;
+  await assert.rejects(inspectSnapshotRevision(vault,".obsidian",async()=>s.keys.content,read,false,regressed),/protocol regressed/);
 });
