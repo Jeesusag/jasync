@@ -1,7 +1,7 @@
 import type { DownloadJournal } from "./download";
 import type { OperationJournal } from "./queue";
 import type { FolderRevisionApplier } from "./folder-revision-applier";
-import { assertPendingPathsDisjoint } from "./folder-pending-paths.ts";
+import { assertObservedPathsDisjoint,assertPendingPathsDisjoint } from "./folder-pending-paths.ts";
 import type { ObservedPathJournal } from "./observed-path-journal";
 import type { LockedPathGuard } from "./locked-path-guard";
 
@@ -14,7 +14,11 @@ export async function applyPendingFolderReview(download:DownloadJournal,outgoing
     const revision=download.snapshot().inflight;if(!revision)throw new Error("Pending folder revision unavailable");
     const checkPaths=async()=>{
       const locked=await pathState.locked.snapshot(),observed=await pathState.observed.snapshot();check();
-      if(locked.dirty || observed.overflowed || observed.events.length)throw new Error("Observed path changes require reconciliation before folder review");
+      if(locked.dirty || observed.overflowed)throw new Error("Observed path changes require reconciliation before folder review");
+      if(observed.events.length){
+        if(!pendingPathOptions)throw new Error("Observed path changes require reconciliation before folder review");
+        await assertObservedPathsDisjoint(pendingPathOptions,revision,observed.events.map(entry=>entry.event));check();
+      }
     };
     await checkPaths();
     const cancellation=await outgoing.cancellation(),pending=await outgoing.pending();check();

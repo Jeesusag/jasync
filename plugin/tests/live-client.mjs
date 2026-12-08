@@ -349,7 +349,8 @@ const receivedView={async listEntries(){return [{path:"mixed-empty",kind:"folder
 const independentFolder=await sealFolderOperation(key,vault,crypto.randomUUID(),"0",{version:4,type:"folder",action:"create",path:"independent-empty"});await receivedOutgoing.enqueue(independentFolder);
 const receivedProof=(await previewFolderRevision(key,vault,receivedFolder)).proof,guard={vaultId:vault,deviceId:writerId,contentKey:key,keyFor:async()=>key,isActive:()=>true};
 const receivedIntent=await deriveDeviceKey(root,vault,writerId,"intent"),receivedPathState={observed:new ObservedPathJournal(new MemoryStorage(),receivedIntent,vault,writerId),locked:new LockedPathGuard(new MemoryStorage())};
+await receivedPathState.observed.append({type:"move",from:"unrelated-old.md",to:"unrelated-new.md"});
 await applyPendingFolderReview(receivedJournal,receivedOutgoing,receivedApplier,receivedProof,()=>true,receivedPathState,guard);
-assert.equal(receivedJournal.snapshot().cursor,receivedFolder.cursor);assert.equal((await receivedIndex.get()).path,"mixed-empty");assert.deepEqual(await receivedOutgoing.pending(),[independentFolder]);
+assert.equal(receivedJournal.snapshot().cursor,receivedFolder.cursor);assert.equal((await receivedIndex.get()).path,"mixed-empty");assert.deepEqual(await receivedOutgoing.pending(),[independentFolder]);assert.equal((await receivedPathState.observed.snapshot()).events.length,1);
 assert.ok(digestRequests>0,"compact revision verification was not exercised");
 console.log("Synthetic TypeScript client exchange passed.");

@@ -162,3 +162,21 @@ test("path event arriving during folder application prevents cursor advancement"
   const [event]=(await s.pathState.observed.snapshot()).events;await s.pathState.observed.removeHead(event.id);s.view.listEntries=async()=>[{path:"a",kind:"folder"}];
   await applyPendingFolderReview(download,outgoing,s.applier(),proof,()=>true,s.pathState);assert.equal(download.snapshot().cursor,"1");assert.equal(await outgoing.confirmedBase(folder),"1");
 });
+test("authenticated observed paths allow unrelated work but fence either end of a move",async()=>{
+  for(const event of [
+    {type:"move",from:"outside/old.md",to:"elsewhere/new.md"},
+    {type:"move",from:"a/old.md",to:"elsewhere/new.md"},
+    {type:"move",from:"outside/old.md",to:"A/new.md"},
+    {type:"folder-delete",path:"a"},
+  ]){
+    const s=await setup(),rev=await s.revision({version:4,type:"folder",action:"create",path:"a"},"0","1"),proof=(await previewFolderRevision(s.key,vault,rev)).proof;
+    const download=await DownloadJournal.load(new Storage()),outgoing=await OperationJournal.load(new Storage());await download.stage(rev);await s.pathState.observed.append(event);s.view.entries=[{path:"a",kind:"folder"}];
+    const guard={vaultId:vault,deviceId:device,contentKey:s.key,keyFor:async()=>s.key,isActive:()=>true};
+    if("from" in event && event.from==="outside/old.md" && event.to==="elsewhere/new.md"){
+      await applyPendingFolderReview(download,outgoing,s.applier(),proof,()=>true,s.pathState,guard);assert.equal(download.snapshot().cursor,"1");
+    }else{
+      await assert.rejects(applyPendingFolderReview(download,outgoing,s.applier(),proof,()=>true,s.pathState,guard),/Observed path conflicts/);assert.equal(download.snapshot().cursor,"0");assert.equal(await s.index().get(),null);
+    }
+    assert.deepEqual((await s.pathState.observed.snapshot()).events.map(item=>item.event),[event]);
+  }
+});
