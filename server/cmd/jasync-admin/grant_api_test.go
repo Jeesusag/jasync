@@ -127,6 +127,18 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	if err = dbrole.VerifyCurrent(ctx, conn, "different_role"); err == nil {
 		t.Fatal("wrong configured role accepted")
 	}
+	if _, err = admin.Exec(ctx, "REVOKE UPDATE (folder_v4_supported) ON devices FROM "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	if err = dbrole.VerifyCurrent(ctx, conn, role); err == nil {
+		t.Fatal("missing capability update privilege accepted")
+	}
+	if err = grantAPIPrivileges(ctx, admin, role); err != nil {
+		t.Fatalf("restore capability grant: %v", err)
+	}
+	if err = dbrole.VerifyCurrent(ctx, conn, role); err != nil {
+		t.Fatalf("restored capability grant rejected: %v", err)
+	}
 	if _, err = admin.Exec(ctx, "REVOKE UPDATE (cursor) ON vaults FROM "+quoted); err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +163,21 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	runtime := store.Store{DB: conn}
 	if got, err := runtime.Authenticate(ctx, vault, token); err != nil || got != device {
 		t.Fatalf("authentication: %v", err)
+	}
+	capHandler := (api.API{Backend: runtime}).Handler()
+	capRequest := httptest.NewRequest(http.MethodPut, "/v1/vaults/"+vault+"/device-capabilities", strings.NewReader(`{"folder_v4":false}`))
+	capRequest.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+	capResponse := httptest.NewRecorder()
+	capHandler.ServeHTTP(capResponse, capRequest)
+	if capResponse.Code != http.StatusNoContent {
+		t.Fatalf("restricted capability declaration: %d", capResponse.Code)
+	}
+	capRequest = httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/device-capabilities", nil)
+	capRequest.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+	capResponse = httptest.NewRecorder()
+	capHandler.ServeHTTP(capResponse, capRequest)
+	if capResponse.Code != http.StatusOK || !strings.Contains(capResponse.Body.String(), `"folder_v4":false`) {
+		t.Fatalf("restricted capability inventory: %d", capResponse.Code)
 	}
 	op := store.Operation{VaultID: vault, DeviceID: device, ID: operation, FileID: file, Kind: "put", ProtocolVersion: 1, Nonce: make([]byte, 12), Ciphertext: make([]byte, 16)}
 	if _, err = runtime.Apply(ctx, op); err != nil {

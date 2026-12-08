@@ -1,0 +1,67 @@
+package api
+
+import (
+	"context"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"jasync/server/internal/store"
+)
+
+type deviceCapabilityFake struct {
+	fakeBackend
+	writes                int
+	seenVault, seenDevice string
+	supported             bool
+}
+
+func (b *deviceCapabilityFake) SetFolderCapability(_ context.Context, v, d string, supported bool) error {
+	b.writes++
+	b.seenVault = v
+	b.seenDevice = d
+	b.supported = supported
+	return nil
+}
+func (b *deviceCapabilityFake) FolderCapabilities(_ context.Context, v, d string) ([]store.DeviceFolderCapability, error) {
+	b.seenVault = v
+	b.seenDevice = d
+	return []store.DeviceFolderCapability{{DeviceID: d, FolderV4: nil}}, nil
+}
+
+func TestDeviceCapabilityContract(t *testing.T) {
+	b := &deviceCapabilityFake{}
+	handler := (API{Backend: b}).Handler()
+	token := make([]byte, 32)
+	token[0] = 42
+	request := func(method, body string, auth bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/v1/vaults/"+vault+"/device-capabilities", strings.NewReader(body))
+		if auth {
+			r.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	if w := request(http.MethodGet, "", false); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated: %d", w.Code)
+	}
+	for _, body := range []string{`{}`, `{"folder_v4":null}`, `{"folder_v4":true,"folder_v4":false}`, `{"folder_v4":true,"folder_\u00764":false}`, `{"folder_v4":true,"extra":0}`, `{"folder_v4":"true"}`, `{"folder_v4":true} {}`} {
+		if w := request(http.MethodPut, body, true); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid declaration accepted: %d", w.Code)
+		}
+	}
+	if b.writes != 0 {
+		t.Fatal("invalid declaration reached backend")
+	}
+	w := request(http.MethodPut, `{"folder_v4":true}`, true)
+	if w.Code != http.StatusNoContent || w.Header().Get("Cache-Control") != "no-store" || b.writes != 1 || !b.supported || b.seenVault != vault || b.seenDevice != device {
+		t.Fatalf("declaration: %d", w.Code)
+	}
+	w = request(http.MethodGet, "", true)
+	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), `"folder_v4":null`) {
+		t.Fatalf("inventory: %d %s", w.Code, w.Body.String())
+	}
+}

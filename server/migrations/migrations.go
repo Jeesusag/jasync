@@ -30,12 +30,15 @@ var operationDispositions string
 //go:embed 006_immutable_operation_history.sql
 var immutableOperationHistory string
 
+//go:embed 007_device_folder_capability.sql
+var deviceFolderCapability string
+
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
 
 func migrationVersions() []string {
-	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory}
+	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability}
 }
 
 // The migration text is the source of truth for these functions. PostgreSQL
@@ -117,6 +120,20 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	rows.Close()
 	if index != len(versions) {
 		return errors.New("database migration history is not current")
+	}
+	var capabilityColumn bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+	 SELECT 1 FROM pg_catalog.pg_namespace n
+	 JOIN pg_catalog.pg_class c ON c.relnamespace=n.oid AND c.relname='devices' AND c.relkind='r'
+	 JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attname='folder_v4_supported'
+	 WHERE n.nspname=current_schema() AND a.atttypid='pg_catalog.bool'::regtype
+	 AND a.attnum>0 AND NOT a.attisdropped AND NOT a.attnotnull AND NOT a.atthasdef
+	 AND a.attidentity='' AND a.attgenerated='')`).Scan(&capabilityColumn)
+	if err != nil {
+		return err
+	}
+	if !capabilityColumn {
+		return errors.New("device capability column is missing or unsafe")
 	}
 	// Check the critical trigger wiring, firing modes and uniqueness guard in
 	// the active schema. Privileged concurrent DDL or data changes still require

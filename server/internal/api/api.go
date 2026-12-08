@@ -40,6 +40,7 @@ func (a API) Handler() http.Handler {
 	bulk := newConcurrencyLimiter(4)
 	cancellations := newConcurrencyLimiter(4)
 	recovery := newConcurrencyLimiter(8)
+	deviceCapabilities := newConcurrencyLimiter(8)
 	a.events = newEventHub(a.Context, a.AllowedOrigin)
 	a.authFailures = newPairingLimiter()
 	a.authFailures.limit = 60
@@ -56,6 +57,8 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/vaults/{vault}/operations/{operation}/cancel", cancellations.wrap(a.cancelOperation))
 	mux.HandleFunc("GET /v1/vaults/{vault}/operations/{operation}/cancel", cancellations.wrap(a.verifyCancellation))
 	mux.HandleFunc("GET /v1/vaults/{vault}/capabilities", a.capabilities)
+	mux.HandleFunc("PUT /v1/vaults/{vault}/device-capabilities", deviceCapabilities.wrap(a.setDeviceCapability))
+	mux.HandleFunc("GET /v1/vaults/{vault}/device-capabilities", deviceCapabilities.wrap(a.deviceCapabilities))
 	mux.HandleFunc("GET /v1/vaults/{vault}/changes", bulk.wrap(a.changes))
 	mux.HandleFunc("GET /v1/vaults/{vault}/snapshot", bulk.wrap(a.snapshot))
 	mux.HandleFunc("GET /v1/vaults/{vault}/recovery", recovery.wrap(a.getRecovery))

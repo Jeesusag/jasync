@@ -61,6 +61,7 @@ func grantAPIPrivileges(ctx context.Context, pool *pgxpool.Pool, role string) er
 		fmt.Sprintf("GRANT UPDATE (cursor,stored_ciphertext_bytes) ON TABLE %s TO %s", tables("vaults"), qrole),
 		fmt.Sprintf("GRANT UPDATE (current_cursor) ON TABLE %s TO %s", tables("files"), qrole),
 		fmt.Sprintf("GRANT UPDATE (consumed_at) ON TABLE %s TO %s", tables("pairing_codes"), qrole),
+		fmt.Sprintf("GRANT UPDATE (folder_v4_supported) ON TABLE %s TO %s", tables("devices"), qrole),
 	}
 	for _, statement := range statements {
 		if _, err = tx.Exec(ctx, statement); err != nil {

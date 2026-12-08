@@ -40,7 +40,8 @@ func Safe(ctx context.Context, tx pgx.Tx, role string) error {
 		        AND pg_catalog.has_column_privilege(r.oid,c.oid,a.attnum,'UPDATE')
 		        AND NOT ((c.relname='vaults' AND a.attname IN ('cursor','stored_ciphertext_bytes'))
 		          OR (c.relname='files' AND a.attname='current_cursor')
-		          OR (c.relname='pairing_codes' AND a.attname='consumed_at'))))
+		          OR (c.relname='pairing_codes' AND a.attname='consumed_at')
+		          OR (c.relname='devices' AND a.attname='folder_v4_supported'))))
 		)
 	)`, role).Scan(&safe)
 	if err != nil {
@@ -84,7 +85,8 @@ func VerifyCurrent(ctx context.Context, db DB, expected string) error {
 		AND pg_catalog.has_column_privilege(current_user,format('%I.vaults',current_schema()),'cursor','UPDATE')
 		AND pg_catalog.has_column_privilege(current_user,format('%I.vaults',current_schema()),'stored_ciphertext_bytes','UPDATE')
 		AND pg_catalog.has_column_privilege(current_user,format('%I.files',current_schema()),'current_cursor','UPDATE')
-		AND pg_catalog.has_column_privilege(current_user,format('%I.pairing_codes',current_schema()),'consumed_at','UPDATE')`).Scan(&complete)
+		AND pg_catalog.has_column_privilege(current_user,format('%I.pairing_codes',current_schema()),'consumed_at','UPDATE')
+		AND pg_catalog.has_column_privilege(current_user,format('%I.devices',current_schema()),'folder_v4_supported','UPDATE')`).Scan(&complete)
 	if err != nil {
 		return err
 	}

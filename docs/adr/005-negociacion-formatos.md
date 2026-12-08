@@ -2,6 +2,8 @@
 
 Estado: diseño pendiente de implementación y auditoría. No autoriza activar carpetas ni otros formatos nuevos.
 
+Avance parcial: la migración 007 y una API autenticada registran y consultan declaraciones de soporte de carpeta por dispositivo activo, con estado desconocido por defecto. Se serializan con la vinculación y revocación bajo el bloqueo de bóveda. El inventario es informativo: no comprueba ejecutables, no establece una barrera de downgrade y no activa el formato. El complemento aún no declara capacidad.
+
 ## Problema
 
 El endpoint actual anuncia las capacidades del proceso de API, no las de los dispositivos de la bóveda. Las revisiones usan el mismo protocolo exterior 1 y el servidor no puede saber si un ciphertext contiene una carpeta. Un cliente antiguo puede recibirlo sin entenderlo; la consulta previa al servidor tampoco excluye versiones antiguas detrás de un proxy. Los dispositivos desconectados y las invitaciones sin canjear siguen siendo relevantes.
