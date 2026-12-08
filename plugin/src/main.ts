@@ -5,6 +5,7 @@ import { DownloadJournal } from "./download";
 import { applyMarkdown, LocalConflict } from "./apply-markdown";
 import { ObsidianMarkdownVault } from "./obsidian-vault";
 import { LinkCoordinator, type DeviceLink } from "./link";
+import type { RetryPairingView } from "./retry-pairing-journal";
 import { Transport, type Requester } from "./transport";
 import { PairingSettings } from "./pairing-settings";
 import { KeySession } from "./key-session";
@@ -388,10 +389,10 @@ export default class JasyncPlugin extends Plugin {
     this.renderStatus();
   }
 
-  pendingPairing():DeviceLink|null{if(!this.linker)throw new Error("Plugin is unavailable");return this.linker.pendingLink();}
-  async recoverPendingPairing(expected:DeviceLink):Promise<void>{
+  pendingPairing():RetryPairingView|null{if(!this.linker)throw new Error("Plugin is unavailable");return this.linker.pendingLink();}
+  async recoverPendingPairing(expected:RetryPairingView):Promise<boolean>{
     if(!this.linker)throw new Error("Plugin is unavailable");
-    await this.linker.recoverPending(expected);this.lockedGuard=null;this.renderStatus();
+    const link=await this.linker.recoverPending(expected);if(link){this.lockedGuard=null;this.renderStatus();}return link!==null;
   }
 
   recoveryTransport():Transport {

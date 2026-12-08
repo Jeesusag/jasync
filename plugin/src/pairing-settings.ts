@@ -12,11 +12,12 @@ export class PairingSettings extends PluginSettingTab {
     let pending:ReturnType<JasyncPlugin["pendingPairing"]>;
     try{pending=this.plugin.pendingPairing();}catch{containerEl.createEl("p",{text:"No se pudo leer la vinculación pendiente. Revisa el almacén de secretos antes de continuar."});return;}
     if(pending){
-      new Setting(containerEl).setName("Vinculación pendiente").setDesc(`Servidor: ${pending.serverUrl}. Bóveda: ${pending.vaultId}. Dispositivo: ${pending.deviceId}.`).addButton(button=>button.setButtonText("Finalizar vinculación").onClick(()=>{
+      new Setting(containerEl).setName("Vinculación pendiente").setDesc(`Servidor: ${pending.serverUrl}. Bóveda: ${pending.vaultId??"por confirmar"}. Dispositivo: ${pending.deviceId}.`).addButton(button=>button.setButtonText(pending.vaultId===null?"Reintentar vinculación":"Finalizar vinculación").onClick(()=>{
         button.setDisabled(true);
-        void this.plugin.recoverPendingPairing(pending!).then(()=>{new Notice("Jasync: vinculación recuperada.");this.display();})
-          .catch(()=>{new Notice("Jasync: no se pudo completar la vinculación pendiente; conserva el almacén de secretos y revisa la configuración.",12000);button.setDisabled(false);});
+        void this.plugin.recoverPendingPairing(pending!).then(done=>{new Notice(done?"Jasync: vinculación recuperada.":"Jasync: revisa el destino y finaliza la vinculación.");this.display();})
+        .catch(()=>{new Notice("Jasync: no se pudo completar la vinculación pendiente; conserva el almacén de secretos y revisa la configuración.",12000);button.setDisabled(false);});
       }));
+      if(!this.plugin.deviceLink)return;
     }
     if(this.plugin.deviceLink){
       containerEl.createEl("p",{text:`Dispositivo vinculado a la bóveda ${this.plugin.deviceLink.vaultId}. Hay sincronización experimental manual y automática para bóvedas de prueba.`});
@@ -29,8 +30,8 @@ export class PairingSettings extends PluginSettingTab {
     containerEl.createEl("p",{text:"Para pruebas locales se admite una URL HTTP de loopback; para cualquier servidor remoto se requiere HTTPS."});
     new Setting(containerEl).addButton(button=>button.setButtonText("Vincular dispositivo de prueba").onClick(()=>{
       button.setDisabled(true);
-      void this.plugin.linkDevice(server,code,server.startsWith("http://")).then(()=>{code="";new Notice("Jasync: dispositivo vinculado; la sincronización aún no está habilitada.");this.display();})
-        .catch(()=>{new Notice("Jasync: no se pudo completar la vinculación. Revisa si hay una vinculación pendiente; si no, puede ser necesaria otra invitación.",12000);this.display();});
+      void this.plugin.linkDevice(server,code,server.startsWith("http://")).then(()=>{code="";new Notice("Jasync: revisa el destino y finaliza la vinculación.");this.display();})
+        .catch(()=>{new Notice("Jasync: no se pudo completar la vinculación. Revisa la vinculación pendiente y conserva el almacén de secretos.",12000);this.display();});
     }));
   }
 

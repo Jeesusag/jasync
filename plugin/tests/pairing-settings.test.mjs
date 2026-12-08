@@ -32,8 +32,17 @@ test("cancelling key preparation warns after a possible publication and waits fo
 test("pending pairing exposes its context and can be explicitly completed",async()=>{
   globalThis.__pairButtons=[];globalThis.__pairModals=[];globalThis.__pairNotices=[];
   const pending={serverUrl:"https://example.test",vaultId:"synthetic-vault",deviceId:"synthetic-device",secretId:"synthetic-secret"};let recovered=null;
-  const plugin={deviceLink:null,linkCorrupt:false,pendingPairing:()=>recovered?null:pending,recoverPendingPairing:async value=>{recovered=value;plugin.deviceLink={vaultId:value.vaultId};},keySession:{isUnlocked:false,pendingCode:null}};
+  const plugin={deviceLink:null,linkCorrupt:false,pendingPairing:()=>recovered?null:pending,recoverPendingPairing:async value=>{recovered=value;plugin.deviceLink={vaultId:value.vaultId};return true;},keySession:{isUnlocked:false,pendingCode:null}};
   const settings=new PairingSettings({},plugin);settings.display();
   const button=globalThis.__pairButtons.find(item=>item.label==="Finalizar vinculación");assert.ok(button);button.callback();
   await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(recovered,pending);assert.match(globalThis.__pairNotices.at(-1),/vinculación recuperada/);
+});
+test("uncertain pairing is retried before destination can be finalized",async()=>{
+  globalThis.__pairButtons=[];globalThis.__pairModals=[];globalThis.__pairNotices=[];
+  let pending={serverUrl:"https://example.test",vaultId:null,deviceId:"synthetic-device",secretId:"synthetic-secret"};
+  const plugin={deviceLink:null,linkCorrupt:false,pendingPairing:()=>pending,recoverPendingPairing:async()=>{pending={...pending,vaultId:"synthetic-vault"};return false;}};
+  const settings=new PairingSettings({},plugin);settings.display();
+  const retry=globalThis.__pairButtons.find(item=>item.label==="Reintentar vinculación");assert.ok(retry);retry.callback();
+  await new Promise(resolve=>setImmediate(resolve));assert.match(globalThis.__pairNotices.at(-1),/revisa el destino/i);
+  assert.ok(globalThis.__pairButtons.find(item=>item.label==="Finalizar vinculación"));
 });

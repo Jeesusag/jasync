@@ -1,10 +1,10 @@
 # ADR 006: recuperación de vinculación tras pérdida de respuesta
 
-Estado: **implementación parcial y experimental, no integrada en el flujo del complemento**. El canje que utiliza actualmente el complemento sigue siendo de un solo uso y una respuesta perdida puede requerir otra invitación. La migración 008 impide reactivar una invitación ya consumida, pero no permite recuperar la credencial generada por el servidor. La migración 009 y una ruta de API diferenciada implementan la asociación inmutable de una identidad y el hash de su credencial. El complemento dispone de transporte y un registro local experimental que verifica la lectura tras guardar, pero todavía no los utiliza para vincular dispositivos ni ofrece recuperación de extremo a extremo.
+Estado: **implementación experimental integrada, sin validación de producción**. El complemento guarda y comprueba un registro pendiente antes de enviar el canje nuevo, reintenta los mismos datos y solicita revisar la bóveda antes de finalizar. Una prueba sintética con cliente, API y PostgreSQL recuperó una respuesta perdida después del commit. Se conservó la recuperación local de registros pendientes del protocolo anterior. Persisten las limitaciones y verificaciones de abajo.
 
 ## Problema
 
-El servidor genera el token durante el canje y guarda únicamente su hash. Si confirma la transacción y se pierde la respuesta, el cliente no conoce ese token y el servidor no puede reenviarlo. La recuperación local actual solo cubre fallos posteriores a recibir la respuesta y guardar el registro pendiente en el almacén de secretos.
+En el protocolo anterior el servidor genera el token durante el canje y guarda únicamente su hash. Si confirma la transacción y se pierde la respuesta, el cliente no conoce ese token y el servidor no puede reenviarlo. Los registros anteriores que ya recibieron una respuesta todavía pueden finalizarse localmente, pero una respuesta perdida del protocolo anterior puede exigir otra invitación.
 
 ## Invariantes para un protocolo futuro
 
@@ -23,6 +23,8 @@ La operación interna experimental rechaza un primer canje caducado o de un emis
 
 Antes de aplicar la migración 009 deben detenerse las instancias antiguas y verificarse los respaldos; después debe actualizarse el rol de API con `grant-api`. Una prueba sintética verificó la restauración del esquema y la operación con el rol restringido; falta comprobar que una asociación creada antes del respaldo pueda reintentarse después de restaurarla, así como el despliegue entre versiones.
 
+El complemento actualizado requiere la ruta nueva; no cambia automáticamente al protocolo anterior ante un 404 u otro resultado incierto. Conserva el registro pendiente ante errores, incluso si el servidor no admite la ruta o la invitación ya no puede canjearse. Todavía falta diseñar y verificar una cancelación explícita que permita gestionar esos casos sin descartar inadvertidamente una vinculación confirmada. Los complementos anteriores no comprenden el registro pendiente de versión 2: no volver a una versión anterior mientras exista ese registro.
+
 ## Verificación necesaria
 
-Probar ambos órdenes de las carreras entre canjes, revocación y expiración; respuesta perdida antes y después del commit; reinicio del cliente en cada escritura local; solicitudes con código, identidad o credencial distintos; y recuperación tras respaldo y restauración. Verificar el rol restringido, múltiples instancias de API, clientes antiguos y los dispositivos físicos antes de activar el protocolo.
+Ampliar las pruebas de ambos órdenes de las carreras entre canjes, revocación y expiración; respuesta perdida antes del commit; reinicio del cliente en cada escritura local; solicitudes con código, identidad o credencial distintos; y recuperación tras respaldo y restauración. Verificar múltiples instancias de API, clientes antiguos, durabilidad y dispositivos físicos antes de considerar el protocolo apto para uso real.

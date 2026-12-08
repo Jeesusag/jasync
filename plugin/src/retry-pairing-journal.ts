@@ -15,7 +15,7 @@ function normalizeServer(base:string,allowLoopbackHttp:boolean):string{
   if((url.protocol!=="https:" && !(allowLoopbackHttp && url.protocol==="http:" && loopback)) || url.username || url.password || url.search || url.hash)throw new Error("Invalid server configuration");
   return url.toString().replace(/\/$/,"");
 }
-function parse(raw:string|null):RetryPairingRecord|null{
+export function parseRetryPairingRecord(raw:string|null):RetryPairingRecord|null{
   if(raw===null || raw==="")return null;
   if(raw.length>4096)throw new Error("Invalid pending pairing");
   let value:unknown;try{value=parseFlatJson(raw);}catch{throw new Error("Invalid pending pairing");}
@@ -32,7 +32,7 @@ export class RetryPairingJournal{
   private readonly secrets:SecretStore;
   constructor(secrets:SecretStore){this.secrets=secrets;}
   private raw():string|null{try{return this.secrets.getSecret(pairingPendingSecretId);}catch{throw new Error("Could not read secure pairing storage");}}
-  read():RetryPairingRecord|null{return parse(this.raw());}
+  read():RetryPairingRecord|null{return parseRetryPairingRecord(this.raw());}
   private write(record:RetryPairingRecord):void{
     const raw=JSON.stringify(record);
     try{this.secrets.setSecret(pairingPendingSecretId,raw);}catch{throw new Error("Could not update secure pairing storage");}
