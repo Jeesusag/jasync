@@ -48,6 +48,13 @@ func TestDeviceCapabilityContract(t *testing.T) {
 	if w := request(http.MethodGet, "", false); w.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated: %d", w.Code)
 	}
+	capRequest := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/capabilities", nil)
+	capRequest.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+	capResponse := httptest.NewRecorder()
+	handler.ServeHTTP(capResponse, capRequest)
+	if capResponse.Code != http.StatusOK || !strings.Contains(capResponse.Body.String(), `"device_capabilities":1`) {
+		t.Fatalf("capability advertisement: %d", capResponse.Code)
+	}
 	for _, body := range []string{`{}`, `{"folder_v4":null}`, `{"folder_v4":true,"folder_v4":false}`, `{"folder_v4":true,"folder_\u00764":false}`, `{"folder_v4":true,"extra":0}`, `{"folder_v4":"true"}`, `{"folder_v4":true} {}`} {
 		if w := request(http.MethodPut, body, true); w.Code != http.StatusBadRequest {
 			t.Fatalf("invalid declaration accepted: %d", w.Code)

@@ -91,6 +91,10 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.Backend.(historyBackend); ok {
 		digest = 1
 	}
+	devices := 0
+	if _, ok := a.Backend.(deviceCapabilityBackend); ok {
+		devices = 1
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
@@ -100,7 +104,8 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 		Snapshot              int `json:"snapshot"`
 		RevisionDigest        int `json:"revision_digest"`
 		CancellationReadback  int `json:"cancellation_readback"`
-	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: 1, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback})
+		DeviceCapabilities    int `json:"device_capabilities"`
+	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: 1, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices})
 }
 
 type snapshotBackend interface {

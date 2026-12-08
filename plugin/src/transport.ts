@@ -142,6 +142,10 @@ export class Transport {
     if(!value || typeof value!=="object" || Array.isArray(value))throw new Error("Server does not advertise compatible synchronization");
     const capabilities=value as Record<string,unknown>;
     if(capabilities.version!==1 || capabilities.revision_protocol!==1 || capabilities.snapshot!==1 || capabilities.operation_cancellation!==1)throw new Error("Server does not advertise compatible synchronization");
+    if(capabilities.device_capabilities!==undefined && capabilities.device_capabilities!==0 && capabilities.device_capabilities!==1)throw new Error("Invalid device capability advertisement");
+    // This client cannot yet receive folder revisions end to end. A false
+    // declaration also retracts any stale positive declaration for its token.
+    if(capabilities.device_capabilities===1)await this.call("PUT","device-capabilities",JSON.stringify({folder_v4:false}),true);
     this.digestAvailable=capabilities.revision_digest===1;
   }
   /** A 204 confirms cancellation, including an idempotent retry. A 409 must

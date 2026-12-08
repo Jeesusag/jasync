@@ -129,6 +129,15 @@ test("synchronization requires compatible revision, snapshot and cancellation ca
     response={...valid,...change};await assert.rejects(t.requireSyncCapabilities(),/compatible synchronization/);
   }
 });
+test("current client declares folder support false only when advertised",async()=>{
+  const base={version:1,revision_protocol:1,snapshot:1,operation_cancellation:1},requests=[];let feature,writeStatus=204;
+  const t=new Transport("https://example.test",vault,token,async request=>{requests.push(request);if(request.method==="GET")return {status:200,text:JSON.stringify({...base,...(feature===undefined?{}:{device_capabilities:feature})})};return {status:writeStatus,text:""};},false,device);
+  await t.requireSyncCapabilities();assert.equal(requests.length,1);
+  requests.length=0;feature=0;await t.requireSyncCapabilities();assert.equal(requests.length,1);
+  requests.length=0;feature=1;await t.requireSyncCapabilities();assert.equal(requests.length,2);assert.equal(requests[1].method,"PUT");assert.equal(requests[1].body,'{"folder_v4":false}');assert.ok(requests[1].url.endsWith("/device-capabilities"));
+  requests.length=0;writeStatus=503;await assert.rejects(t.requireSyncCapabilities(),error=>error instanceof TransportError && error.status===503);assert.equal(requests.length,2);
+  requests.length=0;feature="1";await assert.rejects(t.requireSyncCapabilities(),/Invalid device capability/);assert.equal(requests.length,1);
+});
 test("requires TLS outside explicit loopback tests and rejects errors",async()=>{
   const request=async()=>({status:409,text:'sensitive server output'});
   assert.throws(()=>new Transport("http://example.test",vault,token,request));
