@@ -250,6 +250,7 @@ test("stores and fetches only an encrypted recovery envelope",async()=>{
   });
   await t.storeRecovery(envelope);assert.equal(saved.vault_id,vault);assert.equal(saved.ciphertext,envelope.ciphertext);
   assert.deepEqual(await t.recovery(),envelope);
+  saved.extra=true;await assert.rejects(t.recovery(),/Invalid server response/);delete saved.extra;
   await assert.rejects(t.storeRecovery({...envelope,vaultId:"10000000-0000-4000-8000-000000000002"}));
 });
 test("WebSocket ticket is authenticated and never included in its URL",async()=>{

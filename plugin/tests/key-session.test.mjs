@@ -21,3 +21,30 @@ test("key session requires confirmation, retries and unlocks without storing rec
   first.lock();await assert.rejects(first.deviceKey(device,"content"));
   const second=new KeySession();await second.unlock(code,vault,server);assert.deepEqual(await open(await second.deviceKey(device,"content"),context,encrypted),payload);second.lock();
 });
+test("publication retains the pending recovery material until exact server readback",async()=>{
+  const session=new KeySession(),code=await session.prepare(vault);let stored=null,mode="missing",writes=0;
+  const server={
+    storeRecovery:async envelope=>{writes++;if(mode==="mutated")envelope.nonce="A".repeat(16);stored={...envelope};},
+    recovery:async()=>{
+      if(mode==="missing")throw new Error("readback unavailable");
+      if(mode==="different")return {...stored,ciphertext:"A".repeat(64)};
+      if(mode==="extra")return {...stored,extra:true};
+      return {...stored};
+    }
+  };
+  for(const value of ["missing","different","extra","mutated"]){
+    mode=value;await assert.rejects(session.publish(code,server));
+    assert.equal(session.pendingCode,code);assert.equal(session.isUnlocked,false);
+  }
+  mode="valid";await session.publish(code,server);assert.equal(writes,5);
+  assert.equal(session.pendingCode,null);assert.equal(session.isUnlocked,true);
+  const restored=new KeySession();await restored.unlock(code,vault,server);
+  assert.equal(restored.isUnlocked,true);restored.lock();session.lock();
+});
+test("locking while recovery readback is pending never unlocks the old session",async()=>{
+  const session=new KeySession(),code=await session.prepare(vault);let saved,enter,release;
+  const entered=new Promise(resolve=>{enter=resolve;}),waiting=new Promise(resolve=>{release=resolve;});
+  const server={storeRecovery:async envelope=>{saved=envelope;},recovery:async()=>{enter();await waiting;return saved;}};
+  const publishing=session.publish(code,server);await entered;session.lock();release();
+  await assert.rejects(publishing,/session closed/);assert.equal(session.isUnlocked,false);assert.equal(session.pendingCode,null);
+});

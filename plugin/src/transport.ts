@@ -224,7 +224,7 @@ export class Transport {
   }
   async recovery():Promise<RecoveryEnvelope> {
     const value=await this.call("GET","recovery");
-    if(!value || typeof value!=="object")throw new Error("Invalid server response");
+    if(!value || typeof value!=="object" || Array.isArray(value) || Object.keys(value).sort().join(",")!=="ciphertext,kdf,nonce,salt,vault_id,version")throw new Error("Invalid server response");
     const data=value as Record<string,unknown>;
     if(data.version!==1 || data.vault_id!==this.vault || data.kdf!=="argon2id-v19-m65536-t3-p1" || typeof data.salt!=="string" || !/^[A-Za-z0-9_-]{22}$/.test(data.salt) || typeof data.nonce!=="string" || !/^[A-Za-z0-9_-]{16}$/.test(data.nonce) || typeof data.ciphertext!=="string" || !/^[A-Za-z0-9_-]{64}$/.test(data.ciphertext)) throw new Error("Invalid server response");
     return {version:1,vaultId:this.vault,kdf:"argon2id-v19-m65536-t3-p1",salt:data.salt,nonce:data.nonce,ciphertext:data.ciphertext};

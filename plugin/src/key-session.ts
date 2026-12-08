@@ -44,8 +44,14 @@ export class KeySession {
     return this.exclusive(async generation=>{
       const pending=this.pending;
       if(!pending || confirmation!==pending.code)throw new Error("Recovery code confirmation does not match");
-      // Publication is idempotent; on failure retain the same envelope for retry.
-      await transport.storeRecovery(pending.envelope);this.ensureCurrent(generation);
+      // Keep the code and original key until the server reads back the exact
+      // envelope; a lost response or false acknowledgement must be retryable.
+      const expected={...pending.envelope};
+      await transport.storeRecovery({...expected});this.ensureCurrent(generation);
+      const stored=await transport.recovery();this.ensureCurrent(generation);
+      if(!stored || Object.keys(stored).sort().join(",")!=="ciphertext,kdf,nonce,salt,vaultId,version" ||
+        stored.version!==expected.version || stored.vaultId!==expected.vaultId || stored.kdf!==expected.kdf ||
+        stored.salt!==expected.salt || stored.nonce!==expected.nonce || stored.ciphertext!==expected.ciphertext)throw new Error("Recovery envelope readback differs");
       const key=await importVaultRoot(pending.masterKey);
       this.ensureCurrent(generation);
       pending.masterKey.fill(0);this.pending=null;this.unlocked=key;this.vaultId=pending.envelope.vaultId;
