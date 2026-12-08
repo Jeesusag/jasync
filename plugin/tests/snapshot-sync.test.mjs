@@ -7,6 +7,7 @@ import { DownloadJournal } from "../src/download.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { TransportError } from "../src/transport.ts";
 import { prepareSnapshotReview } from "../src/snapshot-review.ts";
+import { prepareInitialQueuedReview } from "../src/initial-queue-review.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000002"];
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -112,6 +113,26 @@ test("offline first use queues local work instead of claiming a snapshot",async(
   const suffix=devices[0].replaceAll("-","");assert.equal((await (await OperationJournal.load(a.options.storage(`out-${suffix}`))).pending()).length,1);
   assert.equal(await a.options.storage(`snap-${suffix}`).read(),null);
   a.transport.offline=false;await syncMarkdown(a.options);
+});
+
+test("initial queued review preserves authenticated text and later local edits",async()=>{
+  const {clients}=await setup(),b=clients[1];b.transport.offline=true;b.vault.files.set("offline.md","queued version");
+  await assert.rejects(syncMarkdown(b.options),TransportError);b.vault.files.set("offline.md","later edit");
+  const suffix=devices[1].replaceAll("-","");const before=await (await OperationJournal.load(b.options.storage(`out-${suffix}`))).pending();
+  const copy=await prepareInitialQueuedReview(b.options,"offline.md");
+  assert.equal(b.vault.files.get(copy),"queued version");assert.equal(b.vault.files.get("offline.md"),"later edit");
+  assert.equal(await prepareInitialQueuedReview(b.options,"offline.md"),copy);
+  b.vault.files.set(copy,"altered");await assert.rejects(prepareInitialQueuedReview(b.options,"offline.md"),/verification failed/);
+  assert.deepEqual(await (await OperationJournal.load(b.options.storage(`out-${suffix}`))).pending(),before);
+});
+
+test("initial queued review preserves exact binary bytes without touching the original",async()=>{
+  const {clients}=await setup(),b=clients[1];b.transport.offline=true;b.vault.files.set("offline.bin",Uint8Array.of(0,128,255));
+  await assert.rejects(syncMarkdown(b.options),TransportError);b.vault.files.set("offline.bin",Uint8Array.of(4));
+  await assert.rejects(prepareInitialQueuedReview({...b.options,binary:undefined},"offline.bin"),/disabled/);
+  const copy=await prepareInitialQueuedReview(b.options,"offline.bin");
+  assert.deepEqual(b.vault.files.get(copy),Uint8Array.of(0,128,255));assert.deepEqual(b.vault.files.get("offline.bin"),Uint8Array.of(4));
+  b.vault.files.set(copy,Uint8Array.of(1));await assert.rejects(prepareInitialQueuedReview(b.options,"offline.bin"),/verification failed/);
 });
 
 test("first-use offline creation is not uploaded over a colliding server path",async()=>{
