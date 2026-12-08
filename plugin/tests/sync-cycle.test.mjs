@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SyncCycle } from "../src/sync-cycle.ts";
-import { TransportError } from "../src/transport.ts";
+import { RevisionConflictError,TransportError } from "../src/transport.ts";
 
 test("sync cycles serialize and apply downloads before and after upload",async()=>{
   const calls=[];let release;const gate=new Promise(resolve=>{release=resolve;});
@@ -18,6 +18,11 @@ test("offline changes are queued before reporting the network failure",async()=>
   await assert.rejects(cycle.run(),/network unavailable/);assert.deepEqual(calls,["upload","download","queue"]);
 });
 test("a conflict on the newly queued upload stages the remote revision",async()=>{
-  const calls=[];let uploads=0;const cycle=new SyncCycle({upload:async()=>{calls.push("upload");if(++uploads===2)throw new TransportError(409);},download:async()=>{calls.push("download");},queueLocal:async()=>{calls.push("queue");}});
+  const calls=[];let uploads=0;const cycle=new SyncCycle({upload:async()=>{calls.push("upload");if(++uploads===2)throw new RevisionConflictError();},download:async()=>{calls.push("download");},queueLocal:async()=>{calls.push("queue");}});
   await assert.rejects(cycle.run(),error=>error.status===409);assert.deepEqual(calls,["upload","download","queue","upload","download"]);
+});
+test("an unrelated 409 never starts a conflict download",async()=>{
+  const calls=[],cycle=new SyncCycle({upload:async()=>{calls.push("upload");throw new TransportError(409);},download:async()=>{calls.push("download");},queueLocal:async()=>{calls.push("queue");}});
+  await assert.rejects(cycle.run(),error=>error instanceof TransportError && error.status===409);
+  assert.deepEqual(calls,["upload"]);
 });

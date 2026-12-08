@@ -1,5 +1,5 @@
 import { retryableSyncError } from "./retry.ts";
-import { TransportError } from "./transport.ts";
+import { RevisionConflictError } from "./transport.ts";
 
 /** Serializes all mutations belonging to one vault during an explicit sync cycle. */
 export interface SyncStages {
@@ -43,7 +43,7 @@ export class SyncCycle {
     try{await this.stages.upload();}
     catch(error){
       // Keep the operation and stage its conflicting server revision.
-      if(error instanceof TransportError && error.status===409)await this.stages.download();
+      if(error instanceof RevisionConflictError)await this.stages.download();
       throw error;
     }
   }

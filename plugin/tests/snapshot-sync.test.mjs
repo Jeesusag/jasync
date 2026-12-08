@@ -5,7 +5,7 @@ import { syncMarkdown } from "../src/sync-engine.ts";
 import { enqueueExplicitPathChange,recordObservedMove } from "../src/local-path-operation.ts";
 import { DownloadJournal } from "../src/download.ts";
 import { OperationJournal } from "../src/queue.ts";
-import { CancellationConflictError,Transport,TransportError } from "../src/transport.ts";
+import { CancellationConflictError,RevisionConflictError,Transport,TransportError } from "../src/transport.ts";
 import { prepareSnapshotReview } from "../src/snapshot-review.ts";
 import { prepareInitialQueuedReview } from "../src/initial-queue-review.ts";
 import { prepareInitialCollisionReview } from "../src/initial-collision-review.ts";
@@ -44,9 +44,9 @@ async function setup(){
       },
       submit:async op=>{
         if(transport.offline)throw new TransportError(503);
-        if(cancelled.has(op.operationId))throw new TransportError(409);
+        if(cancelled.has(op.operationId))throw new RevisionConflictError();
         const prior=revisions.find(r=>r.operation_id===op.operationId);if(prior)return prior.cursor;
-        const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new TransportError(409);
+        const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new RevisionConflictError();
         const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});return cursor;
       },cancelOperation:async id=>{if(transport.offline)throw new TransportError(503);if(revisions.some(r=>r.operation_id===id))throw new CancellationConflictError();cancelled.add(id);}};
     const binarySource={list:async()=>vault.allPaths(),readBinary:path=>vault.readBinary(path)};
@@ -64,6 +64,11 @@ test("incompatible servers cannot exchange revisions; offline changes still queu
   assert.equal(revisions.length,0);assert.equal(client.vault.files.get("local.md"),"synthetic local edit");
   const storage=client.options.storage(`out-${devices[0].replaceAll("-","")}`);
   assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[]);
+  let downloads=0;const changes=client.transport.changes;client.transport.changes=async(...args)=>{downloads++;return changes(...args);};
+  const incompatible=new Transport("https://example.test",vaultId,"A".repeat(43),async()=>({status:409,text:"conflict"}));
+  client.transport.requireSyncCapabilities=()=>incompatible.requireSyncCapabilities();
+  await assert.rejects(syncMarkdown(client.options),error=>error instanceof TransportError && error.status===409);
+  assert.equal(downloads,0);assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[]);assert.equal(revisions.length,0);
   client.transport.requireSyncCapabilities=async()=>{throw new TransportError(503);};
   await assert.rejects(syncMarkdown(client.options),TransportError);
   assert.equal((await (await OperationJournal.load(storage)).pending()).length,1);assert.equal(revisions.length,0);
@@ -278,7 +283,7 @@ test("initial collision recovery retries a lost cancellation response and reject
 test("a cancellation conflict leaves the operation and both copies intact",async()=>{
   const {clients}=await setup(),[a,b]=clients;a.vault.files.set("same.md","remote");await syncMarkdown(a.options);
   b.transport.offline=true;b.vault.files.set("same.md","queued");await assert.rejects(syncMarkdown(b.options),TransportError);b.transport.offline=false;
-  b.vault.files.set("preserved.md","current");b.vault.files.delete("same.md");b.transport.cancelOperation=async()=>{throw new CancellationConflictError();};b.transport.submit=async()=>{throw new TransportError(409);};
+  b.vault.files.set("preserved.md","current");b.vault.files.delete("same.md");b.transport.cancelOperation=async()=>{throw new CancellationConflictError();};b.transport.submit=async()=>{throw new RevisionConflictError();};
   await assert.rejects(resolveInitialCollision(b.options,"same.md"),error=>error instanceof TransportError && error.status===409);
   const suffix=devices[1].replaceAll("-",""),journal=await OperationJournal.load(b.options.storage(`out-${suffix}`));
   const intent=await journal.cancellation();assert.equal(intent.confirmed,false);assert.equal((await journal.pending()).length,1);

@@ -4,7 +4,7 @@ import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { syncMarkdown } from "../src/sync-engine.ts";
 import { enqueueExplicitPathChange,recordObservedDelete,recordObservedFolderChange,recordObservedMove } from "../src/local-path-operation.ts";
 import { preparePathReview } from "../src/review-path-operation.ts";
-import { TransportError } from "../src/transport.ts";
+import { RevisionConflictError,TransportError } from "../src/transport.ts";
 import { enqueueDeletedRestore,prepareDeletedRestore } from "../src/restore-deleted.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { restoreLocalMarkdown } from "../src/restore-local.ts";
@@ -24,7 +24,7 @@ test("large folder moves and deletes recover lost acknowledgements across client
     const vault=new Vault(),stores=new Map();
     const transport={requireSyncCapabilities:async()=>{},changes:async after=>revisions.filter(r=>BigInt(r.cursor)>BigInt(after)).slice(0,1),history:async id=>revisions.filter(r=>r.file_id===id).slice(-1),revision:async cursor=>revisions.find(r=>r.cursor===cursor),submit:async op=>{
       const prior=revisions.find(r=>r.operation_id===op.operationId);if(prior)return prior.cursor;
-      const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new TransportError(409);
+      const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new RevisionConflictError();
       const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
       if(loseAck && ++moveSubmissions===52){lostOperation={...op};loseAck=false;throw new TransportError(503);}
       return cursor;
@@ -62,7 +62,7 @@ test("two clients reconcile explicit move and delete while preserving local edit
     const transport={requireSyncCapabilities:async()=>{},offline:false,changes:async after=>{if(transport.offline)throw new TransportError(503);return revisions.filter(r=>BigInt(r.cursor)>BigInt(after)).slice(0,1);},history:async id=>revisions.filter(r=>r.file_id===id).slice(-1),revision:async cursor=>revisions.find(r=>r.cursor===cursor),submit:async op=>{
       if(transport.offline)throw new TransportError(503);
       const prior=revisions.find(r=>r.operation_id===op.operationId);if(prior)return prior.cursor;
-      const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new TransportError(409);
+      const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new RevisionConflictError();
       const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});return cursor;
     }};
     return {vault,transport,options:{vaultId,deviceId,configDir:".obsidian",source:vault,vault,storage:prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);},transport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose),isActive:()=>true,approveNew:true}};

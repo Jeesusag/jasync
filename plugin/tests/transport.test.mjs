@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CancellationConflictError,CancellationQuotaError,QuotaError,Transport, TransportError, redeemPairing } from "../src/transport.ts";
+import { CancellationConflictError,CancellationQuotaError,QuotaError,RevisionConflictError,Transport, TransportError, redeemPairing } from "../src/transport.ts";
 
 const vault="10000000-0000-4000-8000-000000000001", token="A".repeat(43);
 const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
@@ -49,7 +49,7 @@ test("requires TLS outside explicit loopback tests and rejects errors",async()=>
   assert.throws(()=>new Transport("http://example.test",vault,token,request));
   assert.throws(()=>new Transport("https://user:pass@example.test",vault,token,request));
   const t=new Transport("http://127.0.0.1:8787",vault,token,request,true);
-  await assert.rejects(t.submit(op),error=>error instanceof TransportError && error.status===409 && !error.message.includes("sensitive"));
+  await assert.rejects(t.submit(op),error=>error instanceof RevisionConflictError && error.status===409 && !error.message.includes("sensitive"));
 });
 test("distinguishes quota exhaustion from temporary request limits",async()=>{
   const quota=new Transport("https://example.test",vault,token,async()=>({status:429,text:"quota exceeded\n"}));

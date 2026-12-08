@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { syncMarkdown } from "../src/sync-engine.ts";
 import { copyRemoteAttachmentForReview,prepareQueuedAttachmentForReview,preserveAttachmentConflict } from "../src/resolve-attachment-conflict.ts";
-import { TransportError } from "../src/transport.ts";
+import { RevisionConflictError,TransportError } from "../src/transport.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { DownloadJournal } from "../src/download.ts";
 import { prepareHistoricalAttachment,restoreLocalAttachment } from "../src/restore-attachment.ts";
@@ -28,7 +28,7 @@ test("two synthetic clients exchange attachment bytes and stop on concurrent edi
     const transport={requireSyncCapabilities:async()=>{},offline:false,changes:async after=>{if(transport.offline)throw new TransportError(503);return revisions.filter(r=>BigInt(r.cursor)>BigInt(after)).slice(0,1);},history:async id=>revisions.filter(r=>r.file_id===id).slice(-1),revision:async cursor=>revisions.find(r=>r.cursor===cursor),submit:async op=>{
       if(transport.offline)throw new TransportError(503);
       const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);
-      if((current?.cursor??"0")!==op.baseRevision)throw new TransportError(409);
+      if((current?.cursor??"0")!==op.baseRevision)throw new RevisionConflictError();
       const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});return cursor;
     }};
     const options={vaultId,deviceId,configDir:".obsidian",vault,source:{list:async()=>[],readText:async()=>""},binary:{source:vault,vault},storage:prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);},transport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose),isActive:()=>true,approveNew:true};
@@ -138,7 +138,7 @@ test("portable binary adapter exchanges new files and blocks remote replacement"
     const vault=new Vault(),stores=new Map(),binaryVault=new GuardedBinaryVault(vault,vault);
     const transport={requireSyncCapabilities:async()=>{},offline:false,changes:async after=>{if(transport.offline)throw new TransportError(503);return revisions.filter(r=>BigInt(r.cursor)>BigInt(after)).slice(0,1);},submit:async op=>{
       if(transport.offline)throw new TransportError(503);
-      const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new TransportError(409);
+      const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new RevisionConflictError();
       const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:1,nonce:op.nonce,ciphertext:op.ciphertext});return cursor;
     }};
     return {vault,transport,options:{vaultId,deviceId,configDir:".obsidian",vault,source:{list:async()=>[],readText:async()=>""},binary:{source:vault,vault:binaryVault,reviewOnly:true},storage:prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);},transport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose),isActive:()=>true,approveNew:true}};

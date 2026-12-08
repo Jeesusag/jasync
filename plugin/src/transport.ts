@@ -51,6 +51,11 @@ export class CancellationConflictError extends TransportError {
   constructor(){super(409);this.name="CancellationConflictError";}
 }
 
+/** A 409 specifically from submitting an encrypted revision. */
+export class RevisionConflictError extends TransportError {
+  constructor(){super(409);this.name="RevisionConflictError";}
+}
+
 export class QuotaError extends TransportError {
   constructor(){super(429);this.name="QuotaError";this.message="La cuota de revisiones cifradas está llena; el operador debe revisarla.";}
 }
@@ -80,7 +85,9 @@ export class Transport {
   }
   async submit(op: PendingOperation): Promise<string> {
     const body = JSON.stringify({operation_id:op.operationId,file_id:op.fileId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
-    const result = await this.call("POST","operations",body);
+    let result:unknown;
+    try{result=await this.call("POST","operations",body);}
+    catch(error){if(error instanceof TransportError && error.status===409)throw new RevisionConflictError();throw error;}
     if (!result || typeof result !== "object" || !validCursor((result as {cursor?: unknown}).cursor) || (result as {cursor:string}).cursor === "0") throw new Error("Invalid server response");
     return (result as {cursor:string}).cursor;
   }
