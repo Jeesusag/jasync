@@ -8,9 +8,13 @@ import { OperationJournal } from "../src/queue.ts";
 import { DownloadJournal } from "../src/download.ts";
 import { prepareHistoricalAttachment,restoreLocalAttachment } from "../src/restore-attachment.ts";
 import { GuardedBinaryVault } from "../src/guarded-binary-vault.ts";
-import { enqueueExplicitPathChange } from "../src/local-path-operation.ts";
+import { enqueueExplicitPathChange,recordObservedMove,recordObservedDelete } from "../src/local-path-operation.ts";
 import { preparePathReview } from "../src/review-path-operation.ts";
 import { enqueueDeletedRestore,prepareDeletedRestore } from "../src/restore-deleted.ts";
+import { ObservedPathJournal } from "../src/observed-path-journal.ts";
+import { ObservedPathWorker } from "../src/observed-path-worker.ts";
+import { decryptAttachment } from "../src/attachment-payload.ts";
+import { inspectSnapshotRevision } from "../src/snapshot-applier.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000002"];
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(v){if(this.fail)throw new Error("disk full");this.data=v;}}
@@ -131,6 +135,28 @@ test("two synthetic clients exchange attachment bytes and stop on concurrent edi
   const restoreReview=await preparePathReview(clients[1].options);assert.equal(restoreReview.type,"restore");
   clients[1].vault.files.set("moved.pdf",clients[1].vault.files.get(restoreReview.copy));await syncMarkdown(clients[1].options);
   assert.deepEqual(clients[1].vault.files.get("moved.pdf"),Uint8Array.of(0,128,255));
+  const sender=clients[0],suffix0=devices[0].replaceAll("-",""),eventKey=await sender.options.deviceKey(devices[0],"intent");
+  const openWorker=()=>new ObservedPathWorker(new ObservedPathJournal(sender.options.storage(`observed-${suffix0}`),eventKey,vaultId,devices[0]),event=>event.type==="move"?recordObservedMove(sender.options,event.from,event.to):recordObservedDelete(sender.options,event.path));
+  for(const kind of ["move","delete"]){
+    const path=`deferred-${kind}.pdf`,destination=`relocated-${kind}.pdf`,bytes=Uint8Array.of(0,128,255,kind.length);
+    sender.vault.files.set(path,Uint8Array.of(1));await syncMarkdown(sender.options);
+    sender.transport.offline=true;sender.vault.files.set(path,bytes);await assert.rejects(syncMarkdown(sender.options),TransportError);
+    const outgoing=sender.options.storage(`out-${suffix0}`),queued=(await (await OperationJournal.load(outgoing)).pending())[0];
+    sender.vault.files.delete(path);if(kind==="move")sender.vault.files.set(destination,bytes);
+    let worker=openWorker();await worker.record(kind==="move"?{type:"move",from:path,to:destination}:{type:"delete",path});
+    assert.equal(await worker.process(),"deferred");worker=openWorker();assert.equal((await worker.snapshot()).events[0].event.deferred,true);
+    sender.transport.offline=false;await syncMarkdown(sender.options);
+    const uploaded=revisions.find(r=>r.operation_id===queued.operationId);assert.ok(uploaded);
+    const contents=await decryptAttachment(await sender.options.deviceKey(devices[0],"content"),vaultId,uploaded);
+    assert.equal(contents.path,path);assert.deepEqual(contents.bytes,bytes);
+    assert.equal(await worker.process(),"recorded");await syncMarkdown(sender.options);
+    assert.equal((await worker.snapshot()).events.length,0);
+    const final=revisions.filter(r=>r.file_id===uploaded.file_id).at(-1);assert.equal(final.base_revision,uploaded.cursor);
+    const material=await inspectSnapshotRevision(vaultId,".obsidian",id=>sender.options.deviceKey(id,"content"),async cursor=>revisions.find(r=>r.cursor===cursor),true,final);
+    assert.equal(material.path,kind==="move"?destination:path);assert.equal(material.deleted,kind==="delete");
+    assert.deepEqual(Uint8Array.from(atob(material.content),character=>character.charCodeAt(0)),bytes);
+    if(kind==="delete")assert.equal(final.kind,"delete");else assert.deepEqual(sender.vault.files.get(destination),bytes);
+  }
 });
 test("portable binary adapter exchanges new files and blocks remote replacement",async()=>{
   const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),revisions=[];
