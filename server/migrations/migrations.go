@@ -42,12 +42,15 @@ var pairingRetryBinding string
 //go:embed 010_pairing_cancellation.sql
 var pairingCancellation string
 
+//go:embed 011_folder_capability_fence.sql
+var folderCapabilityFence string
+
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
 
 func migrationVersions() []string {
-	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation}
+	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence}
 }
 
 // The migration text is the source of truth for these functions. PostgreSQL
@@ -102,6 +105,12 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		if _, err = tx.Exec(ctx, `UPDATE pairing_codes SET consumed_at=consumed_at WHERE false`); err != nil {
 			return err
 		}
+		if _, err = tx.Exec(ctx, `UPDATE vaults SET cursor=cursor WHERE false`); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE devices SET folder_v4_supported=folder_v4_supported WHERE false`); err != nil {
+			return err
+		}
 	}
 	versions := migrationVersions()
 	rows, err := tx.Query(ctx, `SELECT version,checksum FROM jasync_schema_migrations ORDER BY version`)
@@ -149,6 +158,21 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	}
 	if !capabilityColumn {
 		return errors.New("device capability column is missing or unsafe")
+	}
+	var folderFence bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+	 SELECT 1 FROM pg_catalog.pg_namespace n
+	 JOIN pg_catalog.pg_class c ON c.relnamespace=n.oid AND c.relname='vaults' AND c.relkind='r'
+	 JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attname='folder_v4_enabled'
+	 JOIN pg_catalog.pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum
+	 WHERE n.nspname=current_schema() AND a.atttypid='pg_catalog.bool'::regtype
+	 AND a.attnum>0 AND NOT a.attisdropped AND a.attnotnull AND a.atthasdef
+	 AND a.attidentity='' AND a.attgenerated='' AND pg_catalog.pg_get_expr(d.adbin,d.adrelid)='false')`).Scan(&folderFence)
+	if err != nil {
+		return err
+	}
+	if !folderFence {
+		return errors.New("folder capability fence is missing or unsafe")
 	}
 	var pairingBinding bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS (
@@ -203,7 +227,9 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		 ('operations','jasync_no_truncate_operations','jasync_reject_history_mutation',34),
 		 ('pairing_codes','jasync_immutable_pairing_consumption','jasync_guard_pairing_consumption',19),
 		 ('pairing_codes','jasync_immutable_pairing_binding','jasync_guard_pairing_binding',19),
-		 ('pairing_codes','jasync_immutable_pairing_cancellation','jasync_guard_pairing_cancellation',19)
+		 ('pairing_codes','jasync_immutable_pairing_cancellation','jasync_guard_pairing_cancellation',19),
+		 ('vaults','jasync_folder_activation_guard','jasync_guard_folder_activation',23),
+		 ('devices','jasync_folder_device_guard','jasync_guard_folder_device',23)
 		)
 		SELECT count(*) FROM expected e
 		JOIN pg_catalog.pg_namespace n ON n.nspname=current_schema()
@@ -215,7 +241,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	if err != nil {
 		return err
 	}
-	if triggerCount != 14 {
+	if triggerCount != 16 {
 		return errors.New("database integrity triggers are missing or disabled")
 	}
 	var primaryKey bool
@@ -245,6 +271,8 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		"jasync_guard_pairing_consumption":   pairingConsumptionGuard,
 		"jasync_guard_pairing_binding":       pairingRetryBinding,
 		"jasync_guard_pairing_cancellation":  pairingCancellation,
+		"jasync_guard_folder_activation":     folderCapabilityFence,
+		"jasync_guard_folder_device":         folderCapabilityFence,
 	}
 	expected := make(map[string]string, len(definitions))
 	names := make([]string, 0, len(definitions))

@@ -90,6 +90,8 @@ func TestCancellationAndDelayedSubmissionAreSerialized(t *testing.T) {
 		`ALTER TABLE pairing_codes DISABLE TRIGGER jasync_immutable_pairing_consumption`,
 		`ALTER TABLE pairing_codes DISABLE TRIGGER jasync_immutable_pairing_binding`,
 		`ALTER TABLE pairing_codes DISABLE TRIGGER jasync_immutable_pairing_cancellation`,
+		`ALTER TABLE vaults DISABLE TRIGGER jasync_folder_activation_guard`,
+		`ALTER TABLE devices DISABLE TRIGGER jasync_folder_device_guard`,
 	} {
 		ddl, err := pool.Begin(ctx)
 		if err != nil {

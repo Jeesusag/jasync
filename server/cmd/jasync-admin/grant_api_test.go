@@ -296,7 +296,7 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("restricted HTTP write: %d", response.Code)
 	}
-	for _, statement := range []string{`DELETE FROM revisions`, `UPDATE revisions SET ciphertext=ciphertext`, `TRUNCATE operation_dispositions`, `ALTER TABLE revisions DISABLE TRIGGER jasync_reserve_revision_operation`, `CREATE OR REPLACE FUNCTION jasync_reserve_revision_operation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$`} {
+	for _, statement := range []string{`DELETE FROM revisions`, `UPDATE revisions SET ciphertext=ciphertext`, `UPDATE vaults SET folder_v4_enabled=true`, `TRUNCATE operation_dispositions`, `ALTER TABLE revisions DISABLE TRIGGER jasync_reserve_revision_operation`, `ALTER TABLE devices DISABLE TRIGGER jasync_folder_device_guard`, `CREATE OR REPLACE FUNCTION jasync_reserve_revision_operation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$`} {
 		tx, err := conn.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
