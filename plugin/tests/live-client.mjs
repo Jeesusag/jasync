@@ -71,9 +71,12 @@ const declared=await requester({url:declarationURL,method:"PUT",headers:authHead
 await transport.requireSyncCapabilities();const inventory=await transport.deviceCapabilityInventory();
 assert.equal(inventory.find(item=>item.deviceId===writerId).folderV4,false);assert.equal(capabilityReadbacks,1);
 class SecretStore {values=new Map();getSecret(id){return this.values.get(id)??null;}setSecret(id,value){this.values.set(id,value);}}
-class Settings {link=null;async get(){return this.link;}async save(value){this.link=value;}}
+class Settings {link=null;fail=true;async get(){return this.link;}async save(value){if(this.fail){this.fail=false;throw new Error("simulated settings failure");}this.link=value;}}
 const secrets=new SecretStore(), settings=new Settings();
-const link=await new LinkCoordinator(secrets,settings,requester).link(url,process.env.JASYNC_LIVE_CODE,true);
+const firstLink=new LinkCoordinator(secrets,settings,requester);
+await assert.rejects(firstLink.link(url,process.env.JASYNC_LIVE_CODE,true),/pending pairing/);
+const pendingLink=firstLink.pendingLink();assert.ok(pendingLink);
+const link=await new LinkCoordinator(secrets,settings,async()=>{throw new Error("unexpected second redemption");}).recoverPending(pendingLink);
 assert.equal(link.vaultId,vault);assert.ok(!JSON.stringify(settings.link).includes(process.env.JASYNC_LIVE_CODE));
 const second=new Transport(url,vault,secrets.getSecret(link.secretId),requester,true,link.deviceId);
 const ticket=await second.eventTicket(),socket=new WebSocket(second.eventURL());

@@ -7,7 +7,7 @@ globalThis.__pairButtons=[];globalThis.__pairModals=[];globalThis.__pairNotices=
 export class PluginSettingTab {constructor(app){this.app=app;this.containerEl={empty(){},createEl(){}};}}
 export class Setting {
  constructor(){} setName(){return this;} setDesc(){return this;} setHeading(){return this;}
- addText(fn){const input={inputEl:{},setValue(){return this;},onChange(){return this;}};fn(input);return this;}
+ addText(fn){const input={inputEl:{},setValue(){return this;},setPlaceholder(){return this;},onChange(){return this;}};fn(input);return this;}
  addButton(fn){const b={label:"",callback:null,setButtonText(s){this.label=s;return this;},setDisabled(){return this;},setCta(){return this;},onClick(f){this.callback=f;return this;}};fn(b);globalThis.__pairButtons.push(b);return this;}
 }
 export class Modal {constructor(){this.titleEl={setText(){}};this.contentEl={createEl(){}};} open(){globalThis.__pairModals.push(this);} close(){}}
@@ -21,11 +21,19 @@ const {PairingSettings}=moduleObject.exports;
 test("cancelling key preparation warns after a possible publication and waits for active requests",()=>{
   globalThis.__pairButtons=[];globalThis.__pairModals=[];globalThis.__pairNotices=[];
   let locks=0;const session={isUnlocked:false,pendingCode:"synthetic-code",isBusy:true,pendingMayBePublished:true,lock(){locks++;}};
-  const plugin={keySession:session,deviceLink:{vaultId:"synthetic"},linkCorrupt:false},settings=new PairingSettings({},plugin);
+  const plugin={keySession:session,deviceLink:{vaultId:"synthetic"},linkCorrupt:false,pendingPairing:()=>null},settings=new PairingSettings({},plugin);
   settings.display();const cancel=globalThis.__pairButtons.find(button=>button.label==="Cancelar preparación");assert.ok(cancel);
   cancel.callback();assert.equal(locks,0);assert.match(globalThis.__pairNotices.at(-1),/espera/i);assert.equal(globalThis.__pairModals.length,0);
   session.isBusy=false;cancel.callback();assert.equal(locks,0);assert.equal(globalThis.__pairModals.length,1);
   const confirm=globalThis.__pairButtons.find(button=>button.label==="Conservo el código");assert.ok(confirm);
   session.isBusy=true;confirm.callback();assert.equal(locks,0);
   session.isBusy=false;confirm.callback();assert.equal(locks,1);
+});
+test("pending pairing exposes its context and can be explicitly completed",async()=>{
+  globalThis.__pairButtons=[];globalThis.__pairModals=[];globalThis.__pairNotices=[];
+  const pending={serverUrl:"https://example.test",vaultId:"synthetic-vault",deviceId:"synthetic-device",secretId:"synthetic-secret"};let recovered=null;
+  const plugin={deviceLink:null,linkCorrupt:false,pendingPairing:()=>recovered?null:pending,recoverPendingPairing:async value=>{recovered=value;plugin.deviceLink={vaultId:value.vaultId};},keySession:{isUnlocked:false,pendingCode:null}};
+  const settings=new PairingSettings({},plugin);settings.display();
+  const button=globalThis.__pairButtons.find(item=>item.label==="Finalizar vinculación");assert.ok(button);button.callback();
+  await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(recovered,pending);assert.match(globalThis.__pairNotices.at(-1),/vinculación recuperada/);
 });

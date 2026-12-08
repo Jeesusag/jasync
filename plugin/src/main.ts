@@ -388,6 +388,12 @@ export default class JasyncPlugin extends Plugin {
     this.renderStatus();
   }
 
+  pendingPairing():DeviceLink|null{if(!this.linker)throw new Error("Plugin is unavailable");return this.linker.pendingLink();}
+  async recoverPendingPairing(expected:DeviceLink):Promise<void>{
+    if(!this.linker)throw new Error("Plugin is unavailable");
+    await this.linker.recoverPending(expected);this.lockedGuard=null;this.renderStatus();
+  }
+
   recoveryTransport():Transport {
     const link=this.deviceLink;if(!link)throw new Error("Device not linked");
     const token=this.app.secretStorage.getSecret(link.secretId);if(!token)throw new Error("Device credential unavailable");

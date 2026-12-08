@@ -4,7 +4,7 @@ Revisión de trabajo del 5 de diciembre de 2026 basada en `Jasync_Requerimientos
 
 | Requisito | Estado y trabajo pendiente |
 | --- | --- |
-| RF-01, RF-12 | Parcial: inicialización, invitaciones y credenciales por dispositivo existen. Falta validar la experiencia completa entre dispositivos físicos; QR es opcional. |
+| RF-01, RF-12 | Parcial: inicialización, invitaciones y credenciales por dispositivo existen; una vinculación con respuesta recibida puede reanudarse tras fallos locales si se guardó el registro temporal en el almacén de secretos. Falta validar durabilidad y experiencia completa entre dispositivos físicos; QR es opcional. |
 | RF-02 | Parcial: ciclo automático de Markdown optativo, reanudación y polling; probar apertura, primer plano, bloqueo y reconexión en cada plataforma. |
 | RF-03 | Parcial: señales WebSocket con tickets efímeros y respaldo REST probadas localmente; faltan WSS real, dispositivos y medición de latencia. |
 | RF-04 | Parcial: Markdown, adjuntos nuevos y operaciones explícitas de archivo y de descendientes de carpeta con revisión manual; faltan carpetas vacías, automatización completa y validación real. |
