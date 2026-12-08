@@ -61,7 +61,7 @@ var pairingDeviceID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[
 // RedeemPairingRetryable binds an invitation to a client-generated device and
 // credential. An identical replay can confirm the same active device, even
 // after invitation expiry; it never creates or reactivates a second device.
-// This store operation is not exposed by the current API.
+// The experimental API exposes this separately from the legacy redemption.
 func (s Store) RedeemPairingRetryable(ctx context.Context, code []byte, deviceID string, token []byte) (PairingResult, error) {
 	if len(code) != 32 || len(token) != 32 || !pairingDeviceID.MatchString(deviceID) {
 		return PairingResult{}, ErrUnauthorized

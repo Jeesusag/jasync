@@ -96,8 +96,11 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 	if w := pair(); w.Code != http.StatusUnauthorized {
 		t.Fatalf("code replay: %d", w.Code)
 	}
-	retryCode, err := (store.Store{DB: conn}).IssuePairing(ctx, v, d1)
-	if err != nil {
+	// Deterministic synthetic inputs let a separate restore process replay the
+	// exact association created before the backup; these are never real secrets.
+	retryCode := bytes.Repeat([]byte{0x4d}, 32)
+	retryHash := sha256.Sum256(retryCode)
+	if _, err = conn.Exec(ctx, `INSERT INTO pairing_codes(code_hash,vault_id,issued_by,expires_at) VALUES($1,$2,$3,clock_timestamp()+interval '10 minutes')`, retryHash[:], v, d1); err != nil {
 		t.Fatal(err)
 	}
 	defer clear(retryCode)
@@ -118,9 +121,6 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 	}
 	if got, err := (store.Store{DB: conn}).Authenticate(ctx, v, retryToken); err != nil || got != retryDevice {
 		t.Fatalf("retryable device authentication: %v", err)
-	}
-	if err = (store.Store{DB: conn}).Revoke(ctx, v, retryDevice); err != nil {
-		t.Fatal(err)
 	}
 	// Fixed test-only key lets the isolated restore test verify decryption.
 	key := bytes.Repeat([]byte{0x73}, 32)
@@ -291,8 +291,21 @@ func TestRestoredSyntheticRevision(t *testing.T) {
 	}
 	restored := store.Store{DB: conn}
 	owner := "22000000-0000-4000-8000-000000000001"
+	retryCode := bytes.Repeat([]byte{0x4d}, 32)
+	retryToken := bytes.Repeat([]byte{0x47}, 32)
+	retryDevice := "22000000-0000-4000-8000-000000000099"
+	for i := 0; i < 2; i++ {
+		paired, err := restored.RedeemPairingRetryable(ctx, retryCode, retryDevice, retryToken)
+		if err != nil || paired.VaultID != v || paired.DeviceID != retryDevice {
+			t.Fatalf("restored pairing replay %d: %v", i, err)
+		}
+	}
+	wrongToken := bytes.Repeat([]byte{0x48}, 32)
+	if _, err = restored.RedeemPairingRetryable(ctx, retryCode, retryDevice, wrongToken); !errors.Is(err, store.ErrUnauthorized) {
+		t.Fatalf("restored pairing accepted another credential: %v", err)
+	}
 	capabilities, err := restored.FolderCapabilities(ctx, v, owner)
-	if err != nil || len(capabilities) != 2 {
+	if err != nil || len(capabilities) != 3 {
 		t.Fatalf("restored capability inventory: count=%d error=%v", len(capabilities), err)
 	}
 	var ownerFalse, otherUnknown bool
