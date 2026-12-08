@@ -23,6 +23,12 @@ test("retained encrypted Markdown survives copy alteration and can be recovered 
   assert.equal(files.get(copy),"synthetic");assert.equal(await preparePreservedOperation(options,operationId),copy);
   files.set(copy,"changed");await assert.rejects(preparePreservedOperation(options,operationId),/verification failed/);
   files.delete(copy);assert.equal(await preparePreservedOperation(options,operationId),copy);assert.equal(files.get(copy),"synthetic");
+  files.delete(copy);const replacement={...options,deviceId:"20000000-0000-4000-8000-000000000002"};
+  await assert.rejects(preparePreservedOperation(replacement,operationId),/unavailable/);
+  const wrongRoot=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32)));
+  await assert.rejects(preparePreservedOperation({...replacement,deviceKey:(id,purpose)=>deriveDeviceKey(wrongRoot,vaultId,id,purpose)},operationId,deviceId));
+  assert.equal(files.has(copy),false);
+  assert.equal(await preparePreservedOperation(replacement,operationId,deviceId),copy);assert.equal(files.get(copy),"synthetic");
   files.delete(copy);const altered=JSON.parse(archive.data);
   altered.pending[0].ciphertext=(altered.pending[0].ciphertext[0]==="A"?"B":"A")+altered.pending[0].ciphertext.slice(1);archive.data=JSON.stringify(altered);
   await assert.rejects(preparePreservedOperation(options,operationId));assert.equal(files.has(copy),false);
@@ -31,7 +37,10 @@ test("inventory finds complete and interrupted archives without reading or chang
   const directory=".obsidian/plugins/jasync",stem=`${directory}/keep-${deviceId.replaceAll("-","")}-`;
   const other="30000000-0000-4000-8000-000000000002",name=id=>id.replaceAll("-","");
   const files=[`${stem}${name(operationId)}-b.json`,`${stem}${name(other)}-a.json`,`${stem}${name(operationId)}-a.json`,`${directory}/unrelated.json`];
-  assert.deepEqual(await listPreservedOperations(deviceId,directory,{list:async()=>({files,folders:[]})},()=>true),[{operationId,slots:2},{operationId:other,slots:1}]);
+  assert.deepEqual(await listPreservedOperations(deviceId,directory,{list:async()=>({files,folders:[]})},()=>true),[{deviceId,operationId,slots:2},{deviceId,operationId:other,slots:1}]);
+  const previousDevice="20000000-0000-4000-8000-000000000002";
+  const prior=`${directory}/keep-${previousDevice.replaceAll("-","")}-${name(other)}-a.json`;
+  assert.deepEqual(await listPreservedOperations(null,directory,{list:async()=>({files:[...files,prior],folders:[]})},()=>true),[{deviceId,operationId,slots:2},{deviceId,operationId:other,slots:1},{deviceId:previousDevice,operationId:other,slots:1}]);
   await assert.rejects(listPreservedOperations(deviceId,directory,{list:async()=>({files:[`${stem}unexpected`],folders:[]})},()=>true),/Unrecognized/);
   await assert.rejects(listPreservedOperations(deviceId,directory,{list:async()=>({files:[files[0],files[0]],folders:[]})},()=>true),/Duplicate/);
   let active=true;await assert.rejects(listPreservedOperations(deviceId,directory,{list:async()=>{active=false;return {files,folders:[]};}},()=>active),/session closed/);

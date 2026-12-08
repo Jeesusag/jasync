@@ -188,12 +188,13 @@ export default class JasyncPlugin extends Plugin {
     }});
     this.addCommand({id:"recover-preserved-operation-experimental",name:"Recuperar operación conservada",callback:()=>{
       const modal=new Modal(this.app);modal.titleEl.setText("Recuperar operación conservada");
-      modal.contentEl.createEl("p",{text:"Introduce el identificador de la operación que aparece en el nombre de la copia de conflicto. Se creará una copia autenticada sin modificar el archivo original."});
-      let id="";new Setting(modal.contentEl).setName("Identificador de operación").addText(input=>input.onChange(value=>{id=value.trim();}));
+      modal.contentEl.createEl("p",{text:"Introduce los identificadores del inventario. Si la operación pertenece al dispositivo actual, deja vacío el identificador de dispositivo. Se necesita la clave original de la bóveda."});
+      let id="",sourceDevice="";new Setting(modal.contentEl).setName("Identificador de operación").addText(input=>input.onChange(value=>{id=value.trim();}));
+      new Setting(modal.contentEl).setName("Dispositivo original (opcional)").addText(input=>input.onChange(value=>{sourceDevice=value.trim();}));
       new Setting(modal.contentEl).addButton(button=>button.setButtonText("Preparar copia").onClick(()=>{
         if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
         this.syncRunning=true;button.setDisabled(true);
-        void preparePreservedOperation(this.syncOptions(),id).then(copy=>{modal.close();new Notice(`Jasync: copia autenticada en ${copy}.`,15000);})
+        void preparePreservedOperation(this.syncOptions(),id,sourceDevice||undefined).then(copy=>{modal.close();new Notice(`Jasync: copia autenticada en ${copy}.`,15000);})
           .catch((error:unknown)=>new Notice(`Jasync: no se preparó la copia. ${error instanceof Error?error.message:"Error desconocido"}`,12000))
           .finally(()=>{this.syncRunning=false;button.setDisabled(false);});
       })).addButton(button=>button.setButtonText("Cerrar").onClick(()=>modal.close()));modal.open();
@@ -493,12 +494,12 @@ export default class JasyncPlugin extends Plugin {
     this.syncRunning=true;
     try{
       const options=this.syncOptions(),directory=`${this.app.vault.configDir}/plugins/jasync`;
-      const items=await listPreservedOperations(options.deviceId,directory,this.app.vault.adapter,options.isActive);
+      const items=await listPreservedOperations(null,directory,this.app.vault.adapter,options.isActive);
       if(!options.isActive())throw new Error("Sync session closed");
       const modal=new Modal(this.app);modal.titleEl.setText("Operaciones conservadas");
       modal.contentEl.createEl("p",{text:"Inventario local por nombre de archivo. Los contenidos se autentican al preparar una copia; una ranura puede indicar una escritura interrumpida. No se eliminan automáticamente."});
-      if(!items.length)modal.contentEl.createEl("p",{text:"No se encontraron operaciones conservadas para este dispositivo."});
-      for(const item of items)modal.contentEl.createEl("p",{text:`${item.operationId} — ${item.slots} ranura(s)`});
+      if(!items.length)modal.contentEl.createEl("p",{text:"No se encontraron operaciones conservadas."});
+      for(const item of items)modal.contentEl.createEl("p",{text:`Dispositivo ${item.deviceId} — operación ${item.operationId} — ${item.slots} ranura(s)`});
       modal.open();
     }finally{this.syncRunning=false;}
   }

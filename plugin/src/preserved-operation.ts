@@ -6,28 +6,30 @@ import type { PendingOperation } from "./queue";
 import type { SyncEngineOptions } from "./sync-engine";
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function expand(raw:string):string{return `${raw.slice(0,8)}-${raw.slice(8,12)}-${raw.slice(12,16)}-${raw.slice(16,20)}-${raw.slice(20)}`;}
 function prefix(device:string,operation:string):string{
   if(!uuid.test(device) || !uuid.test(operation))throw new Error("Invalid preserved operation identity");
   return `keep-${device.replace(/-/g,"")}-${operation.replace(/-/g,"")}`;
 }
 /** Inventory filenames only; actual recovery authenticates each operation. */
-export async function listPreservedOperations(device:string,directory:string,source:{list(path:string):Promise<{files:string[];folders:string[]}>},isActive:()=>boolean):Promise<Array<{operationId:string;slots:number}>>{
-  if(!uuid.test(device) || !directory || directory.startsWith("/") || directory.includes("\\") || directory.split("/").some(part=>!part || part==="." || part===".."))throw new Error("Invalid preserved operation inventory");
+export async function listPreservedOperations(device:string|null,directory:string,source:{list(path:string):Promise<{files:string[];folders:string[]}>},isActive:()=>boolean):Promise<Array<{deviceId:string;operationId:string;slots:number}>>{
+  if((device!==null && !uuid.test(device)) || !directory || directory.startsWith("/") || directory.includes("\\") || directory.split("/").some(part=>!part || part==="." || part===".."))throw new Error("Invalid preserved operation inventory");
   const check=()=>{if(!isActive())throw new Error("Sync session closed");};check();
   const listing=await source.list(directory);check();
   if(!listing || !Array.isArray(listing.files) || !Array.isArray(listing.folders) || listing.files.length>40000 || listing.folders.length>40000)throw new Error("Invalid preserved operation inventory");
-  const stem=`${directory}/keep-${device.replace(/-/g,"")}-`,items=new Map<string,Set<string>>();
+  const stem=`${directory}/keep-`,items=new Map<string,Set<string>>();
   for(const path of listing.files){
     if(typeof path!=="string")throw new Error("Invalid preserved operation inventory");
     if(!path.startsWith(stem))continue;
-    const match=/^([0-9a-f]{32})-([ab])\.json$/.exec(path.slice(stem.length));
+    const match=/^([0-9a-f]{32})-([0-9a-f]{32})-([ab])\.json$/.exec(path.slice(stem.length));
     if(!match)throw new Error("Unrecognized preserved operation file");
-    const raw=match[1],id=`${raw.slice(0,8)}-${raw.slice(8,12)}-${raw.slice(12,16)}-${raw.slice(16,20)}-${raw.slice(20)}`;
-    if(!uuid.test(id))throw new Error("Invalid preserved operation identity");
-    const slots=items.get(id)??new Set<string>();if(slots.has(match[2]))throw new Error("Duplicate preserved operation file");
-    slots.add(match[2]);items.set(id,slots);if(items.size>10000)throw new Error("Preserved operation inventory limit exceeded");
+    const deviceId=expand(match[1]),operationId=expand(match[2]);
+    if(!uuid.test(deviceId) || !uuid.test(operationId))throw new Error("Invalid preserved operation identity");
+    if(device!==null && deviceId!==device)continue;
+    const id=`${deviceId}/${operationId}`,slots=items.get(id)??new Set<string>();if(slots.has(match[3]))throw new Error("Duplicate preserved operation file");
+    slots.add(match[3]);items.set(id,slots);if(items.size>10000)throw new Error("Preserved operation inventory limit exceeded");
   }
-  check();return [...items].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([operationId,slots])=>({operationId,slots:slots.size}));
+  check();return [...items].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([id,slots])=>{const [deviceId,operationId]=id.split("/");return {deviceId,operationId,slots:slots.size};});
 }
 /** Retain the original ciphertext independently of an editable review copy.
  * It is never sent automatically or removed by this module. */
@@ -43,13 +45,13 @@ export async function preserveOperation(options:SyncEngineOptions,operation:Pend
 }
 
 /** Export a retained operation only after authenticating its ciphertext. */
-export async function preparePreservedOperation(options:SyncEngineOptions,operationId:string):Promise<string>{
+export async function preparePreservedOperation(options:SyncEngineOptions,operationId:string,sourceDeviceId=options.deviceId):Promise<string>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};check();
-  const journal=await OperationJournal.load(options.storage(prefix(options.deviceId,operationId))),items=await journal.pending();check();
+  const journal=await OperationJournal.load(options.storage(prefix(sourceDeviceId,operationId))),items=await journal.pending();check();
   if(items.length!==1 || items[0].operationId!==operationId || items[0].kind!=="put")throw new Error("Preserved operation unavailable");
   const op=items[0],cursor=(BigInt(op.baseRevision)+1n).toString();
-  const revision={cursor,file_id:op.fileId,operation_id:op.operationId,device_id:options.deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
-  const key=await options.deviceKey(options.deviceId,"content");check();
+  const revision={cursor,file_id:op.fileId,operation_id:op.operationId,device_id:sourceDeviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
+  const key=await options.deviceKey(sourceDeviceId,"content");check();
   let content:string|undefined,bytes:Uint8Array<ArrayBuffer>|undefined,path:string;
   try{const payload=await decryptMarkdownRevision(key,options.vaultId,revision);path=payload.path;content=payload.content;}
   catch{const payload=await decryptAttachment(key,options.vaultId,revision,options.configDir);path=payload.path;bytes=payload.bytes;}
