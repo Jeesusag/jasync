@@ -1,5 +1,19 @@
 import { TFile, TFolder, type Vault } from "obsidian";
 import type { MarkdownVault } from "./apply-markdown";
+import type { FolderPathEntry,FolderPathSource } from "./folder-path-check";
+
+/** Read-only adapter; reconciliation and mutations remain engine concerns. */
+export class ObsidianFolderPathSource implements FolderPathSource{
+  constructor(private readonly vault:Vault){}
+  async listEntries():Promise<FolderPathEntry[]>{
+    const files=this.vault.getAllLoadedFiles();if(files.length>10000)throw new Error("Vault scan limit exceeded");
+    return files.map(file=>{
+      if(file instanceof TFile)return {path:file.path,kind:"file" as const};
+      if(file instanceof TFolder)return {path:file.path,kind:"folder" as const};
+      throw new Error("Unsupported vault entry");
+    });
+  }
+}
 
 /** Adapter is separate so the sync engine can be exercised without Obsidian. */
 export class ObsidianMarkdownVault implements MarkdownVault {

@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 
 // Bundle the real adapter with a minimal API-shaped Obsidian test double.
-const compiled=await build({stdin:{contents:'export {ObsidianMarkdownVault} from "./src/obsidian-vault.ts"; export {TFile,TFolder} from "obsidian";',resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,platform:"node",format:"esm",plugins:[{name:"fake-obsidian",setup(build){
+const compiled=await build({stdin:{contents:'export {ObsidianMarkdownVault,ObsidianFolderPathSource} from "./src/obsidian-vault.ts"; export {TFile,TFolder} from "obsidian";',resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,platform:"node",format:"esm",plugins:[{name:"fake-obsidian",setup(build){
   build.onResolve({filter:/^obsidian$/},()=>({path:"obsidian",namespace:"fake"}));
   build.onLoad({filter:/.*/,namespace:"fake"},()=>({contents:'export class TFile { constructor(path,size=0){this.path=path;this.stat={size};} } export class TFolder { constructor(path){this.path=path;} }',loader:"js"}));
 }}]});
-const {ObsidianMarkdownVault,TFile,TFolder}=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].contents).toString("base64")}`);
+const {ObsidianMarkdownVault,ObsidianFolderPathSource,TFile,TFolder}=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].contents).toString("base64")}`);
 
 test("Obsidian adapter creates nested binary files and reads their exact bytes",async()=>{
   const files=new Map(),contents=new Map();
@@ -29,4 +29,11 @@ test("Obsidian adapter rejects a binary moved while reading",async()=>{
   const file=new TFile("a.pdf",1);
   const api={getAbstractFileByPath:()=>file,readBinary:async()=>{file.path="moved.pdf";return Uint8Array.of(1).buffer;}};
   await assert.rejects(new ObsidianMarkdownVault(api).readBinary("a.pdf"),/moved/);
+});
+test("folder path adapter includes files and folders and rejects unknown entries",async()=>{
+  let items=[new TFolder("/"),new TFolder("empty"),new TFile("empty/file.md")];
+  const source=new ObsidianFolderPathSource({getAllLoadedFiles:()=>items});
+  assert.deepEqual(await source.listEntries(),[{path:"/",kind:"folder"},{path:"empty",kind:"folder"},{path:"empty/file.md",kind:"file"}]);
+  items=[{path:"unknown"}];await assert.rejects(source.listEntries(),/Unsupported vault entry/);
+  items=Array.from({length:10001},()=>new TFile("x"));await assert.rejects(source.listEntries(),/scan limit/);
 });
