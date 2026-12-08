@@ -4,14 +4,15 @@ import { build } from "esbuild";
 
 const stub=`
 export class TFile {constructor(path){this.path=path;}}
-export class TFolder {constructor(path){this.path=path;}}
+export class TFolder {constructor(path,children=[]){this.path=path;this.children=children;}}
 globalThis.__jasyncTestFile=TFile;
+globalThis.__jasyncTestFolder=TFolder;
 export class Plugin {
   constructor(app){this.app=app;}
   addStatusBarItem(){return {setText(){}};} addSettingTab(){} addCommand(){}
   registerEvent(){} registerDomEvent(){} registerInterval(){} async loadData(){return null;}
 }
-export class App {} export class Modal {} export class Notice {} export class Setting {}
+export class App {} export class Modal {} export class Notice {constructor(message){globalThis.__jasyncLastNotice=message;}} export class Setting {}
 export class PluginSettingTab {constructor(app,plugin){this.app=app;this.plugin=plugin;}}
 `;
 const bundled=await build({entryPoints:[new URL("../src/main.ts",import.meta.url).pathname],bundle:true,write:false,platform:"node",format:"cjs",plugins:[{name:"mock-obsidian",setup(builder){
@@ -27,13 +28,21 @@ async function setup(){
   globalThis.document={visibilityState:"visible"};
   const files=new Map(),handlers=new Map();let fail=false,writeGate=null,writeStarted=null;
   const adapter={exists:async path=>files.has(path),read:async path=>{if(!files.has(path))throw new Error("missing");return files.get(path);},write:async(path,value)=>{if(writeGate){writeStarted?.();await writeGate;}if(fail)throw new Error("disk full");files.set(path,value);}};
-  const app={vault:{adapter,configDir:".obsidian",on:(name,fn)=>{handlers.set(name,fn);return {};},getFiles:()=>[]},workspace:{onLayoutReady:fn=>fn()},secretStorage:{getSecret:()=>"A".repeat(43)}};
+  const app={vault:{adapter,configDir:".obsidian",on:(name,fn)=>{handlers.set(name,fn);return {};},getFiles:()=>[],getAllLoadedFiles:()=>[]},workspace:{onLayoutReady:fn=>fn()},secretStorage:{getSecret:()=>"A".repeat(43)}};
   const plugin=new Plugin(app);await plugin.onload();
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
   const session={isUnlocked:true,deviceKey:async()=>key,lock(){this.isUnlocked=false;}};plugin.keySession=session;
   plugin.deviceLink={serverUrl:"https://example.test",vaultId:"10000000-0000-4000-8000-000000000001",deviceId:"20000000-0000-4000-8000-000000000001",secretId:"jasync-20000000000040008000000000000001"};
   return {plugin,session,handlers,files,runTimer:()=>{const fn=timers.shift();if(!fn)throw new Error("missing timer");fn();},failWrites:value=>{fail=value;},holdWrites:()=>{let release;writeGate=new Promise(resolve=>{release=resolve;});const done=()=>{writeGate=null;release();};done.entered=new Promise(resolve=>{writeStarted=resolve;});return done;},restore:()=>{globalThis.window=oldWindow;globalThis.document=oldDocument;}};
 }
+
+test("status reports unsupported empty folders without counting excluded or nonempty folders",async()=>{
+  const s=await setup();try{
+    const Folder=globalThis.__jasyncTestFolder,File=globalThis.__jasyncTestFile;
+    s.plugin.app.vault.getAllLoadedFiles=()=>[new Folder("/"),new Folder(""),new Folder("empty"),new Folder("parent",[new Folder("parent/empty")]),new Folder("parent/empty"),new Folder(".obsidian/private"),new File("note.md")];
+    await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/2 carpeta\(s\) vacía\(s\) no se sincronizan/);
+  }finally{s.restore();}
+});
 
 test("Obsidian rename capture persists encrypted event and reloads it after locking",async()=>{
   const s=await setup();try{

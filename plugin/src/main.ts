@@ -391,7 +391,9 @@ export default class JasyncPlugin extends Plugin {
       await this.lockedWrites;await this.loadObservedPaths();await this.observedWrites;
       if(this.observedFault)throw new Error("El diario de rutas requiere recuperación");
       await syncMarkdown(this.syncOptions());
-      this.autoPaused=this.observedBlocked;this.lastSyncAt=new Date();this.statusMessage=this.observedMoves.length?"Cambios de ruta pendientes":"Ciclo de prueba completado";
+      this.autoPaused=this.observedBlocked;this.lastSyncAt=new Date();
+      const emptyFolders=this.unsynchronizedEmptyFolders();
+      this.statusMessage=this.observedMoves.length?"Cambios de ruta pendientes":emptyFolders?`${emptyFolders} carpeta(s) vacía(s) sin sincronizar`:"Ciclo de prueba completado";
     }catch(error){this.statusMessage="Requiere atención";throw error;}
     finally{this.syncRunning=false;this.renderStatus();}
   }
@@ -437,15 +439,20 @@ export default class JasyncPlugin extends Plugin {
     this.statusItem.setText(`Jasync: ${status}`);
   }
 
+  private unsynchronizedEmptyFolders():number{
+    return this.app.vault.getAllLoadedFiles().filter(file=>file instanceof TFolder && file.path!=="/" && file.path!=="" && file.children.length===0 && !excludedPath(file.path,this.app.vault.configDir)).length;
+  }
+
   private async showSyncStatus():Promise<void>{
     if(!this.deviceLink){new Notice("Jasync: dispositivo sin vincular.");return;}
     if(this.syncRunning){new Notice("Jasync: sincronización en curso.");return;}
     const directory=`${this.app.vault.configDir}/plugins/jasync`,prefix=`out-${this.deviceLink.deviceId.replace(/-/g,"")}`;
     const pending=await (await OperationJournal.load(new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix))).pending();
     const unsupported=this.app.vault.getFiles().filter(file=>!excludedPath(file.path,this.app.vault.configDir) && !file.path.toLowerCase().endsWith(".md")).length;
+    const emptyFolders=this.unsynchronizedEmptyFolders();
     const when=this.lastSyncAt?this.lastSyncAt.toLocaleString():"sin confirmación en esta sesión";
     const attachmentStatus=this.attachmentsEnabled?`${unsupported} adjunto(s) detectado(s); los reemplazos remotos requieren revisión.`:`${unsupported} archivo(s) no Markdown no se sincronizan.`;
-    new Notice(`Jasync: ${pending.length} operación(es) en cola; puede haber cambios aún no explorados. ${attachmentStatus} Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."}`,12000);
+    new Notice(`Jasync: ${pending.length} operación(es) en cola; puede haber cambios aún no explorados. ${attachmentStatus} ${emptyFolders} carpeta(s) vacía(s) no se sincronizan. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."}`,12000);
   }
 
   async setAutoSync(enabled:boolean):Promise<void>{
