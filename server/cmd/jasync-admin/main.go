@@ -144,7 +144,7 @@ func invite(ctx context.Context, db store.Store, output, vault, device string) e
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: jasync-admin migrate|init|invite|devices|revoke [options]")
+		return errors.New("usage: jasync-admin migrate|grant-api|init|invite|devices|revoke [options]")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
@@ -152,16 +152,24 @@ func run(args []string) error {
 	vault := flags.String("vault", "", "vault UUID")
 	device := flags.String("issuer", "", "authorized issuer UUID")
 	target := flags.String("device", "", "device UUID to revoke")
+	role := flags.String("role", "", "existing API database login role")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
 		return errors.New("unexpected argument")
 	}
-	if args[0] != "init" && args[0] != "invite" && args[0] != "migrate" && args[0] != "devices" && args[0] != "revoke" {
+	if args[0] != "init" && args[0] != "invite" && args[0] != "migrate" && args[0] != "devices" && args[0] != "revoke" && args[0] != "grant-api" {
 		return errors.New("unknown command")
 	}
+	if args[0] != "grant-api" && *role != "" {
+		return errors.New("role is only accepted by grant-api")
+	}
 	switch args[0] {
+	case "grant-api":
+		if !apiRolePattern.MatchString(*role) || *output != "" || *vault != "" || *device != "" || *target != "" {
+			return errors.New("grant-api requires only an existing API role")
+		}
 	case "migrate":
 		if *output != "" || *vault != "" || *device != "" || *target != "" {
 			return errors.New("migrate takes no options")
@@ -198,6 +206,12 @@ func run(args []string) error {
 		return errors.New("database unavailable")
 	}
 	db := store.Store{DB: pool}
+	if args[0] == "grant-api" {
+		if err := grantAPIPrivileges(ctx, pool, *role); err != nil {
+			return fmt.Errorf("API role grant failed: %w", err)
+		}
+		return nil
+	}
 	if args[0] == "migrate" {
 		if err := migrations.Apply(ctx, pool); err != nil {
 			return fmt.Errorf("migration failed: %w", err)

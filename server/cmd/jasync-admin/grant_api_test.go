@@ -1,0 +1,200 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"jasync/server/internal/api"
+	"jasync/server/internal/store"
+	"jasync/server/migrations"
+)
+
+func TestGrantAPIUsesRestrictedRole(t *testing.T) {
+	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires isolated disposable PostgreSQL")
+	}
+	ctx := context.Background()
+	admin, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	if err = migrations.Apply(ctx, admin); err != nil {
+		t.Fatal(err)
+	}
+	id, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := "jasync_test_" + strings.ReplaceAll(id, "-", "")[:12]
+	quoted := pgx.Identifier{role}.Sanitize()
+	if _, err = admin.Exec(ctx, "CREATE ROLE "+quoted+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := admin.Exec(context.Background(), "DROP OWNED BY "+quoted); err != nil {
+			t.Errorf("remove synthetic grants: %v", err)
+		}
+		if _, err := admin.Exec(context.Background(), "DROP ROLE "+quoted); err != nil {
+			t.Errorf("remove synthetic role: %v", err)
+		}
+	}()
+	t.Setenv("JASYNC_DATABASE_URL", url)
+	t.Setenv("JASYNC_DATABASE_URL_FILE", "")
+	if err = run([]string{"grant-api", "-role", role}); err != nil {
+		t.Fatal(err)
+	}
+	if err = grantAPIPrivileges(ctx, admin, role); err != nil {
+		t.Fatalf("repeat grant: %v", err)
+	}
+	var current string
+	if err = admin.QueryRow(ctx, `SELECT current_user`).Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	if err = grantAPIPrivileges(ctx, admin, current); err == nil {
+		t.Fatal("administrative role accepted")
+	}
+	vault, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := make([]byte, 32)
+	token[0] = 77
+	owner := store.Store{DB: admin}
+	if err = owner.Bootstrap(ctx, vault, device, token); err != nil {
+		t.Fatal(err)
+	}
+	code, err := owner.IssuePairing(ctx, vault, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	if _, err = conn.Exec(ctx, "SET ROLE "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	if err = migrations.Verify(ctx, conn); err != nil {
+		t.Fatalf("restricted schema verification: %v", err)
+	}
+	runtime := store.Store{DB: conn}
+	if got, err := runtime.Authenticate(ctx, vault, token); err != nil || got != device {
+		t.Fatalf("authentication: %v", err)
+	}
+	op := store.Operation{VaultID: vault, DeviceID: device, ID: operation, FileID: file, Kind: "put", ProtocolVersion: 1, Nonce: make([]byte, 12), Ciphertext: make([]byte, 16)}
+	if _, err = runtime.Apply(ctx, op); err != nil {
+		t.Fatalf("revision: %v", err)
+	}
+	if _, err = runtime.Changes(ctx, vault, device, 0, 1); err != nil {
+		t.Fatalf("changes: %v", err)
+	}
+	if _, _, err = runtime.SnapshotPage(ctx, vault, device, nil, nil); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	cancelID, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = runtime.CancelOperation(ctx, vault, device, cancelID); err != nil {
+		t.Fatalf("cancellation: %v", err)
+	}
+	envelope := store.RecoveryEnvelope{Version: 1, KDF: store.RecoveryKDF, Salt: make([]byte, 16), Nonce: make([]byte, 12), Ciphertext: make([]byte, 48)}
+	if err = runtime.SetRecovery(ctx, vault, device, envelope); err != nil {
+		t.Fatalf("recovery: %v", err)
+	}
+	if _, err = runtime.GetRecovery(ctx, vault, device); err != nil {
+		t.Fatalf("get recovery: %v", err)
+	}
+	if _, err = runtime.RedeemPairing(ctx, code); err != nil {
+		t.Fatalf("pairing: %v", err)
+	}
+	httpFile, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpOperation, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(map[string]any{"operation_id": httpOperation, "file_id": httpFile, "base_revision": "0", "kind": "put", "protocol_version": 1, "nonce": make([]byte, 12), "ciphertext": make([]byte, 16)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/v1/vaults/"+vault+"/operations", bytes.NewReader(payload))
+	request.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+	response := httptest.NewRecorder()
+	(api.API{Backend: runtime}).Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("restricted HTTP write: %d", response.Code)
+	}
+	for _, statement := range []string{`DELETE FROM revisions`, `UPDATE revisions SET ciphertext=ciphertext`, `TRUNCATE operation_dispositions`, `ALTER TABLE revisions DISABLE TRIGGER jasync_reserve_revision_operation`, `CREATE OR REPLACE FUNCTION jasync_reserve_revision_operation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$`} {
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, failure := tx.Exec(ctx, statement)
+		tx.Rollback(ctx)
+		var denied *pgconn.PgError
+		if !errors.As(failure, &denied) || denied.Code != "42501" {
+			t.Fatalf("role unexpectedly allowed privileged statement %q: %v", statement, failure)
+		}
+	}
+	if _, err = admin.Exec(ctx, "GRANT UPDATE (id) ON vaults TO "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	if err = grantAPIPrivileges(ctx, admin, role); err == nil {
+		t.Fatal("role with unexpected vault update accepted")
+	}
+	if _, err = admin.Exec(ctx, "REVOKE UPDATE (id) ON vaults FROM "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = admin.Exec(ctx, "GRANT SELECT ON revisions TO "+quoted+" WITH GRANT OPTION"); err != nil {
+		t.Fatal(err)
+	}
+	if err = grantAPIPrivileges(ctx, admin, role); err == nil {
+		t.Fatal("role with grant option accepted")
+	}
+	if _, err = admin.Exec(ctx, "REVOKE GRANT OPTION FOR SELECT ON revisions FROM "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = admin.Exec(ctx, "GRANT UPDATE ON revisions TO "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	if err = grantAPIPrivileges(ctx, admin, role); err == nil {
+		t.Fatal("role with history update privilege accepted")
+	}
+}
+
+func TestGrantAPIRejectsInvalidArguments(t *testing.T) {
+	for _, args := range [][]string{{"grant-api"}, {"grant-api", "-role", "Bad-Name"}, {"grant-api", "-role", "safe", "-vault", "unexpected"}, {"migrate", "-role", "safe"}} {
+		if err := run(args); err == nil {
+			t.Fatalf("invalid arguments accepted: %v", args)
+		}
+	}
+}
