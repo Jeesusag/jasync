@@ -30,6 +30,7 @@ import { EncryptedFolderIndex } from "../src/encrypted-folder-index.ts";
 import { FolderRevisionApplier,previewFolderRevision } from "../src/folder-revision-applier.ts";
 import { enqueueReviewedFolderOperation } from "../src/local-folder-operation.ts";
 import { FolderOutgoingCommitter } from "../src/folder-outgoing-committer.ts";
+import { MixedOutgoingCommitter } from "../src/mixed-outgoing-committer.ts";
 
 const vault=process.env.JASYNC_LIVE_VAULT, token=process.env.JASYNC_LIVE_TOKEN, url=process.env.JASYNC_LIVE_URL;
 const context={vaultId:vault,fileId:"53000000-0000-4000-8000-000000000001",operationId:"54000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
@@ -308,7 +309,7 @@ for(const value of [
 // Exercise the experimental local queue and catalog with server
 // revisions. The folder view remains synthetic and no real paths are touched.
 const localFolderCatalogStorage=new MemoryStorage(),localFolderCatalog=new EncryptedCatalog(localFolderCatalogStorage,folderCatalogKey,vault,writerId,".obsidian",true);
-const localFolderJournal=await OperationJournal.load(new MemoryStorage()),localFolderIndexes=new Map(),localFolderView={entries:[],async listEntries(){return this.entries;}};
+const localFolderQueueStorage=new MemoryStorage(),localFolderJournal=await OperationJournal.load(localFolderQueueStorage),localFolderIndexes=new Map(),localFolderView={entries:[],async listEntries(){return this.entries;}};
 const localFolderIndexFor=async id=>{if(!localFolderIndexes.has(id))localFolderIndexes.set(id,new MemoryStorage());return new EncryptedFolderIndex(localFolderIndexes.get(id),folderIndexKey,vault,id);};
 const localFolderOptions={vaultId:vault,deviceId:writerId,source:localFolderView,catalog:localFolderCatalog,indexFor:localFolderIndexFor,journal:localFolderJournal,contentKey:key,isActive:()=>true};
 const localFolderActions=[{version:4,type:"folder",action:"create",path:"queued-empty"},{version:4,type:"folder",action:"move",from:"queued-empty",path:"queued-moved"},{version:4,type:"folder",action:"delete",path:"queued-moved"},{version:4,type:"folder",action:"restore",path:"queued-moved"}];
@@ -321,5 +322,21 @@ for(let i=0;i<localFolderActions.length;i++){
   const state=await (await localFolderIndexFor(localFolderId)).get();assert.ok(state);localFolderBase=state.revision;
 }
 assert.deepEqual(await localFolderJournal.pending(),[]);assert.equal((await (await localFolderIndexFor(localFolderId)).get()).revision,localFolderBase);
+// A mixed queue keeps its folder ciphertext when the server committed it but
+// the acknowledgement was lost. The retried operation must be identical.
+const mixedFileStores=new Map(),mixedFileIndexFor=async id=>{if(!mixedFileStores.has(id))mixedFileStores.set(id,new MemoryStorage());return new EncryptedIndex(mixedFileStores.get(id),folderIndexKey,vault,id);};
+const mixedNote=await enqueueLocalMarkdown({list:async()=>["mixed-note.md"],readText:async()=>"synthetic mixed note"},localFolderCatalog,mixedFileIndexFor,localFolderJournal,key,vault,"mixed-note.md",true);
+localFolderView.entries=[{path:"queued-moved",kind:"folder"},{path:"mixed-empty",kind:"folder"},{path:"mixed-note.md",kind:"file"}];
+const mixedFolder=await enqueueReviewedFolderOperation(localFolderOptions,{version:4,type:"folder",action:"create",path:"mixed-empty"});
+const mixedCommitter=new MixedOutgoingCommitter(key,vault,new OutgoingIndexer(vault,writerId,key,mixedFileIndexFor,localFolderCatalog),new FolderOutgoingCommitter(localFolderOptions));
+let lostMixed=true,firstMixedFolder;
+const mixedTransport={submit:async op=>{if(op.operationId===mixedFolder.operationId){if(firstMixedFolder)assert.deepEqual(op,firstMixedFolder);else firstMixedFolder={...op};const cursor=await transport.submit(op);if(lostMixed){lostMixed=false;throw new Error("mixed acknowledgement lost");}return cursor;}return transport.submit(op);}};
+await assert.rejects(new Uploader(localFolderJournal,mixedTransport,mixedCommitter).flush(),/mixed acknowledgement lost/);
+assert.deepEqual(await localFolderJournal.pending(),[mixedFolder]);assert.equal((await (await mixedFileIndexFor(mixedNote.fileId)).get()).content,"synthetic mixed note");
+const reopenedMixedJournal=await OperationJournal.load(localFolderQueueStorage),reopenedMixedOptions={...localFolderOptions,journal:reopenedMixedJournal};
+const reopenedMixedCommitter=new MixedOutgoingCommitter(key,vault,new OutgoingIndexer(vault,writerId,key,mixedFileIndexFor,localFolderCatalog),new FolderOutgoingCommitter(reopenedMixedOptions));
+await new Uploader(reopenedMixedJournal,mixedTransport,reopenedMixedCommitter).flush();
+assert.deepEqual(await reopenedMixedJournal.pending(),[]);const mixedFolderState=await (await localFolderIndexFor(mixedFolder.fileId)).get();assert.ok(mixedFolderState);
+assert.equal((await transport.revision(mixedFolderState.revision)).operation_id,mixedFolder.operationId);
 assert.ok(digestRequests>0,"compact revision verification was not exercised");
 console.log("Synthetic TypeScript client exchange passed.");
