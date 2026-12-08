@@ -38,9 +38,26 @@ export class TransportV2 {
     if(body!==undefined)headers["Content-Type"]="application/json";
     return this.request({url:`${this.root}/v2/vaults/${this.vault}/${path}`,method,headers,body,throw:false});
   }
+  private async legacyRead(path:string):Promise<unknown>{
+    const response=await this.request({url:`${this.root}/v1/vaults/${this.vault}/${path}`,method:"GET",headers:{Authorization:`Bearer ${this.token}`,Accept:"application/json"},throw:false});
+    if(response.status<200 || response.status>=300)throw new TransportError(response.status);
+    if(response.status!==200)throw new Error("Invalid server response");
+    return this.parsed(response.text,4096);
+  }
   private parsed(text:string,max:number):unknown{
     if(text.length>max)throw new Error("Invalid server response");
     try{return parseUniqueJson(text);}catch{throw new Error("Invalid server response");}
+  }
+  /** Verify the server fence and this device's declaration without changing either. */
+  async requireSyncCapabilities():Promise<void>{
+    const value=await this.legacyRead("capabilities");
+    if(!value || typeof value!=="object" || Array.isArray(value))throw new Error("Invalid server capability response");
+    const caps=value as Record<string,unknown>;
+    if(caps.version!==1 || caps.revision_protocol!==0 || caps.folder_revision_rest!==1 || caps.folder_mode_readback!==1 || caps.device_capability_readback!==1 || caps.snapshot!==1 || caps.operation_cancellation!==1 || caps.cancellation_readback!==1)throw new Error("Server does not advertise compatible version 2 synchronization");
+    const mode=await this.legacyRead("folder-mode");
+    if(!mode || typeof mode!=="object" || Array.isArray(mode) || Object.keys(mode).join(",")!=="folder_v4_enabled" || (mode as Record<string,unknown>).folder_v4_enabled!==true)throw new Error("Folder protocol is not enabled");
+    const self=await this.legacyRead("device-capabilities/self");
+    if(!self || typeof self!=="object" || Array.isArray(self) || Object.keys(self).join(",")!=="folder_v4" || (self as Record<string,unknown>).folder_v4!==true)throw new Error("Device has not declared folder support");
   }
   async revision(id:string):Promise<CompatibleRevision>{
     if(!validCursor(id) || id==="0")throw new Error("Invalid revision");
@@ -82,10 +99,8 @@ export class TransportV2 {
   /** Both a cancellation receipt and its readback are required. */
   async cancelOperation(operationId:string):Promise<void>{
     if(!uuid.test(operationId))throw new Error("Invalid operation ID");
-    const capabilities=await this.request({url:`${this.root}/v1/vaults/${this.vault}/capabilities`,method:"GET",headers:{Authorization:`Bearer ${this.token}`,Accept:"application/json"},throw:false});
-    if(capabilities.status<200 || capabilities.status>=300)throw new TransportError(capabilities.status);
-    const value=this.parsed(capabilities.text,4096);
-    if(capabilities.status!==200 || !value || typeof value!=="object" || Array.isArray(value))throw new Error("Invalid server capability response");
+    const value=await this.legacyRead("capabilities");
+    if(!value || typeof value!=="object" || Array.isArray(value))throw new Error("Invalid server capability response");
     const flags=value as Record<string,unknown>;
     if(flags.version!==1 || flags.operation_cancellation!==1 || flags.cancellation_readback!==1 || flags.folder_revision_rest!==1)throw new Error("Server does not advertise compatible operation cancellation");
     for(const method of ["POST","GET"] as const){

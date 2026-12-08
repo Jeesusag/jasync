@@ -47,6 +47,7 @@ const transport=new TransportV2(url,vault,device,token,async request=>{
   if(request.method==="POST" && response.ok && lost){lost=false;throw new Error("synthetic lost acknowledgement");}
   return {status:response.status,text};
 },true);
+await transport.requireSyncCapabilities();
 await assert.rejects(new Uploader(journal,transport,committer(journal)).flush());
 const reopened=await OperationJournal.load(storage);assert.deepEqual(await reopened.pending(),[op]);
 assert.deepEqual(await new Uploader(reopened,transport,committer(reopened)).flush(),{sent:1,remaining:0});

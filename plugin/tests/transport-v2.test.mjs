@@ -15,6 +15,27 @@ function digest(operation=op){
 }
 const storage=()=>({data:null,async read(){return this.data;},async replace(value){this.data=value;}});
 
+test("v2 capability preflight reads the fence and device declaration without mutating them",async()=>{
+  const good={version:1,revision_protocol:0,folder_revision_rest:1,folder_mode_readback:1,device_capability_readback:1,snapshot:1,operation_cancellation:1,cancellation_readback:1};
+  let caps=good,mode='{"folder_v4_enabled":true}',self='{"folder_v4":true}',calls=[];
+  const t=new TransportV2("https://example.test",vault,device,token,async request=>{
+    calls.push(request);
+    if(request.url.endsWith("/capabilities"))return {status:200,text:JSON.stringify(caps)};
+    if(request.url.endsWith("/folder-mode"))return {status:200,text:mode};
+    if(request.url.endsWith("/device-capabilities/self"))return {status:200,text:self};
+    throw new Error("unexpected request");
+  });
+  await t.requireSyncCapabilities();assert.deepEqual(calls.map(call=>call.method),["GET","GET","GET"]);
+  assert.ok(calls.every(call=>call.headers.Authorization===`Bearer ${token}`));
+  for(const bad of [{...good,revision_protocol:1},{...good,folder_revision_rest:0},{...good,device_capability_readback:0},{...good,cancellation_readback:0}]){
+    caps=bad;calls=[];await assert.rejects(t.requireSyncCapabilities(),/compatible/);assert.equal(calls.length,1);
+  }
+  caps=good;mode='{"folder_v4_enabled":false}';await assert.rejects(t.requireSyncCapabilities(),/not enabled/);
+  mode='{"folder_v4_enabled":true,"folder_v4_enabled":true}';await assert.rejects(t.requireSyncCapabilities(),/Invalid server response/);
+  mode='{"folder_v4_enabled":true}';self='{"folder_v4":false}';await assert.rejects(t.requireSyncCapabilities(),/not declared/);
+  self='{"folder_v4":null}';await assert.rejects(t.requireSyncCapabilities(),/not declared/);
+});
+
 test("v2 verifies the stored digest before confirming and retries a lost response",async()=>{
   const disk=storage(),journal=await OperationJournal.load(disk);await journal.enqueue(op);
   let lost=true,posts=0;
