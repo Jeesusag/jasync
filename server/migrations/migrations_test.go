@@ -67,6 +67,22 @@ func TestDeviceCapabilityMigrationPreservesUnknown(t *testing.T) {
 	if err = Verify(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
+	var unbound bool
+	if err = conn.QueryRow(ctx, `SELECT redeemed_device_id IS NULL FROM pairing_codes`).Scan(&unbound); err != nil || !unbound {
+		t.Fatalf("legacy invitation must remain unbound: %v", err)
+	}
+	if _, err = conn.Exec(ctx, `UPDATE pairing_codes SET redeemed_device_id=issued_by WHERE code_hash=decode(repeat('11',32),'hex')`); err == nil {
+		t.Fatal("legacy consumed invitation acquired a binding")
+	}
+	if _, err = conn.Exec(ctx, `ALTER TABLE pairing_codes DISABLE TRIGGER jasync_immutable_pairing_binding`); err != nil {
+		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err == nil {
+		t.Fatal("disabled pairing binding guard accepted")
+	}
+	if _, err = conn.Exec(ctx, `ALTER TABLE pairing_codes ENABLE TRIGGER jasync_immutable_pairing_binding`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = conn.Exec(ctx, `UPDATE pairing_codes SET consumed_at=NULL WHERE code_hash=decode(repeat('11',32),'hex')`); err == nil {
 		t.Fatal("a consumed invitation was reactivated")
 	}
@@ -224,7 +240,7 @@ func TestMigrationsPostgres(t *testing.T) {
 		t.Fatalf("restored function rejected: %v", err)
 	}
 	var count int
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 8 {
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 9 {
 		t.Fatalf("ledger count %d: %v", count, err)
 	}
 	if _, err = conn.Exec(ctx, `UPDATE jasync_schema_migrations SET checksum=decode(repeat('00',32),'hex') WHERE version=1`); err != nil {
@@ -301,7 +317,7 @@ func TestMigrationsPostgres(t *testing.T) {
 	if err = conn.QueryRow(ctx, `SELECT stored_ciphertext_bytes FROM vaults WHERE id='10000000-0000-4000-8000-000000000001'`).Scan(&stored); err != nil || stored != 32 {
 		t.Fatalf("post-upgrade ciphertext accounting: %d %v", stored, err)
 	}
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 8 {
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 9 {
 		t.Fatalf("upgrade ledger: %v", err)
 	}
 }

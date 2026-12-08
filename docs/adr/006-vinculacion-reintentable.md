@@ -1,6 +1,6 @@
 # ADR 006: recuperación de vinculación tras pérdida de respuesta
 
-Estado: **diseño pendiente; no implementado**. El canje actual sigue siendo de un solo uso y una respuesta perdida puede requerir otra invitación. La migración 008 impide reactivar una invitación ya consumida, pero no permite recuperar la credencial generada por el servidor.
+Estado: **implementación parcial y experimental, no conectada a la API ni al cliente**. El canje actual sigue siendo de un solo uso y una respuesta perdida puede requerir otra invitación. La migración 008 impide reactivar una invitación ya consumida, pero no permite recuperar la credencial generada por el servidor. La migración 009 y una operación interna preparan la asociación inmutable de una identidad y el hash de su credencial; todavía no ofrecen recuperación de extremo a extremo.
 
 ## Problema
 
@@ -18,6 +18,10 @@ El servidor genera el token durante el canje y guarda únicamente su hash. Si co
 ## Alternativa a evaluar
 
 Un canje versionado podría usar una identidad y una credencial aleatorias generadas por el cliente y guardadas junto con la invitación en el almacén de secretos antes de la solicitud. El servidor guardaría el hash de la credencial y una referencia inmutable al dispositivo creado; un reintento idéntico comprobaría ambas. Esta descripción no es una aprobación del diseño: faltan la revisión de amenazas, las decisiones de expiración y limpieza, la negociación entre versiones y pruebas de seguridad independientes.
+
+La operación interna experimental rechaza un primer canje caducado o de un emisor revocado. Una repetición exacta después de un canje confirmado se permite aun después de caducar la invitación o revocar al emisor, mientras el dispositivo creado siga activo; revocar ese dispositivo impide repetirlo. Estas reglas necesitan revisión antes de exponer el protocolo. Las invitaciones consumidas por la versión anterior no adquieren una asociación recuperable.
+
+Antes de aplicar la migración 009 deben detenerse las instancias antiguas y verificarse los respaldos; después debe actualizarse el rol de API con `grant-api`. Una prueba sintética verificó la restauración del esquema y la operación con el rol restringido; falta comprobar que una asociación creada antes del respaldo pueda reintentarse después de restaurarla, así como el despliegue entre versiones.
 
 ## Verificación necesaria
 

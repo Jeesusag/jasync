@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"fmt"
+	"regexp"
 
 	"github.com/jackc/pgx/v5"
 	"jasync/server/migrations"
@@ -52,6 +54,97 @@ type PairingResult struct {
 	VaultID  string
 	DeviceID string
 	Token    []byte
+}
+
+var pairingDeviceID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// RedeemPairingRetryable binds an invitation to a client-generated device and
+// credential. An identical replay can confirm the same active device, even
+// after invitation expiry; it never creates or reactivates a second device.
+// This store operation is not exposed by the current API.
+func (s Store) RedeemPairingRetryable(ctx context.Context, code []byte, deviceID string, token []byte) (PairingResult, error) {
+	if len(code) != 32 || len(token) != 32 || !pairingDeviceID.MatchString(deviceID) {
+		return PairingResult{}, ErrUnauthorized
+	}
+	codeHash, tokenHash := sha256.Sum256(code), sha256.Sum256(token)
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return PairingResult{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err = migrations.VerifyForWrite(ctx, tx); err != nil {
+		return PairingResult{}, err
+	}
+	var vaultID string
+	err = tx.QueryRow(ctx, `SELECT vault_id::text FROM pairing_codes WHERE code_hash=$1`, codeHash[:]).Scan(&vaultID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PairingResult{}, ErrUnauthorized
+	}
+	if err != nil {
+		return PairingResult{}, err
+	}
+	var cursor int64
+	if err = tx.QueryRow(ctx, `SELECT cursor FROM vaults WHERE id=$1 FOR UPDATE`, vaultID).Scan(&cursor); err != nil {
+		return PairingResult{}, err
+	}
+	var issuer, redeemed string
+	var consumed, unexpired bool
+	err = tx.QueryRow(ctx, `SELECT issued_by::text,consumed_at IS NOT NULL,COALESCE(redeemed_device_id::text,''),expires_at>clock_timestamp() FROM pairing_codes WHERE code_hash=$1 FOR UPDATE`, codeHash[:]).Scan(&issuer, &consumed, &redeemed, &unexpired)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PairingResult{}, ErrUnauthorized
+	}
+	if err != nil {
+		return PairingResult{}, err
+	}
+	if consumed {
+		if redeemed != deviceID {
+			return PairingResult{}, ErrUnauthorized
+		}
+		var stored []byte
+		err = tx.QueryRow(ctx, `SELECT token_hash FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL`, vaultID, deviceID).Scan(&stored)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return PairingResult{}, ErrUnauthorized
+		}
+		if err != nil {
+			return PairingResult{}, err
+		}
+		if subtle.ConstantTimeCompare(stored, tokenHash[:]) != 1 {
+			return PairingResult{}, ErrUnauthorized
+		}
+		if err = tx.Commit(ctx); err != nil {
+			return PairingResult{}, err
+		}
+		return PairingResult{VaultID: vaultID, DeviceID: deviceID}, nil
+	}
+	if !unexpired {
+		return PairingResult{}, ErrUnauthorized
+	}
+	var active bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id=$1 AND vault_id=$2 AND revoked_at IS NULL)`, issuer, vaultID).Scan(&active); err != nil {
+		return PairingResult{}, err
+	}
+	if !active {
+		return PairingResult{}, ErrUnauthorized
+	}
+	var inserted string
+	err = tx.QueryRow(ctx, `INSERT INTO devices(id,vault_id,token_hash) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id::text`, deviceID, vaultID, tokenHash[:]).Scan(&inserted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PairingResult{}, ErrUnauthorized
+	}
+	if err != nil {
+		return PairingResult{}, err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE pairing_codes SET consumed_at=clock_timestamp(),redeemed_device_id=$2 WHERE code_hash=$1 AND consumed_at IS NULL AND expires_at>clock_timestamp()`, codeHash[:], deviceID)
+	if err != nil {
+		return PairingResult{}, err
+	}
+	if tag.RowsAffected() != 1 {
+		return PairingResult{}, ErrUnauthorized
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return PairingResult{}, err
+	}
+	return PairingResult{VaultID: vaultID, DeviceID: deviceID}, nil
 }
 
 // RedeemPairing consumes a code once and creates its device in one transaction.

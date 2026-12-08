@@ -217,6 +217,31 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	if _, err = runtime.RedeemPairing(ctx, code); err != nil {
 		t.Fatalf("pairing: %v", err)
 	}
+	retryCode, err := owner.IssuePairing(ctx, vault, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(retryCode)
+	retryDevice, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	retryToken := make([]byte, 32)
+	retryToken[0] = 78
+	for i := 0; i < 2; i++ {
+		if _, err = runtime.RedeemPairingRetryable(ctx, retryCode, retryDevice, retryToken); err != nil {
+			t.Fatalf("restricted retryable pairing %d: %v", i, err)
+		}
+	}
+	retryHash := sha256.Sum256(retryCode)
+	if _, err = conn.Exec(ctx, `UPDATE pairing_codes SET redeemed_device_id=NULL WHERE code_hash=$1`, retryHash[:]); err == nil {
+		t.Fatal("restricted role changed a consumed pairing binding")
+	} else {
+		var rejected *pgconn.PgError
+		if !errors.As(err, &rejected) || rejected.Code != "55000" {
+			t.Fatalf("unexpected binding guard error: %v", err)
+		}
+	}
 	codeHash := sha256.Sum256(code)
 	if _, err = conn.Exec(ctx, `UPDATE pairing_codes SET consumed_at=NULL WHERE code_hash=$1`, codeHash[:]); err == nil {
 		t.Fatal("restricted role reactivated a consumed invitation")
