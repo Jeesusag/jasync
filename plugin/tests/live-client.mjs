@@ -32,6 +32,8 @@ import { enqueueReviewedFolderOperation } from "../src/local-folder-operation.ts
 import { FolderOutgoingCommitter } from "../src/folder-outgoing-committer.ts";
 import { MixedOutgoingCommitter } from "../src/mixed-outgoing-committer.ts";
 import { applyPendingFolderReview } from "../src/review-pending-folder.ts";
+import { ObservedPathJournal } from "../src/observed-path-journal.ts";
+import { LockedPathGuard } from "../src/locked-path-guard.ts";
 
 const vault=process.env.JASYNC_LIVE_VAULT, token=process.env.JASYNC_LIVE_TOKEN, url=process.env.JASYNC_LIVE_URL;
 const context={vaultId:vault,fileId:"53000000-0000-4000-8000-000000000001",operationId:"54000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
@@ -346,7 +348,8 @@ const receivedOutgoing=await OperationJournal.load(new MemoryStorage()),received
 const receivedView={async listEntries(){return [{path:"mixed-empty",kind:"folder"}];}},receivedApplier=new FolderRevisionApplier(vault,receivedView,receivedCat,async()=>receivedIndex,async()=>key,()=>true);
 const independentFolder=await sealFolderOperation(key,vault,crypto.randomUUID(),"0",{version:4,type:"folder",action:"create",path:"independent-empty"});await receivedOutgoing.enqueue(independentFolder);
 const receivedProof=(await previewFolderRevision(key,vault,receivedFolder)).proof,guard={vaultId:vault,deviceId:writerId,contentKey:key,keyFor:async()=>key,isActive:()=>true};
-await applyPendingFolderReview(receivedJournal,receivedOutgoing,receivedApplier,receivedProof,()=>true,guard);
+const receivedIntent=await deriveDeviceKey(root,vault,writerId,"intent"),receivedPathState={observed:new ObservedPathJournal(new MemoryStorage(),receivedIntent,vault,writerId),locked:new LockedPathGuard(new MemoryStorage())};
+await applyPendingFolderReview(receivedJournal,receivedOutgoing,receivedApplier,receivedProof,()=>true,receivedPathState,guard);
 assert.equal(receivedJournal.snapshot().cursor,receivedFolder.cursor);assert.equal((await receivedIndex.get()).path,"mixed-empty");assert.deepEqual(await receivedOutgoing.pending(),[independentFolder]);
 assert.ok(digestRequests>0,"compact revision verification was not exercised");
 console.log("Synthetic TypeScript client exchange passed.");
