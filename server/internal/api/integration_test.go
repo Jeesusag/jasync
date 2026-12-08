@@ -96,6 +96,32 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 	if w := pair(); w.Code != http.StatusUnauthorized {
 		t.Fatalf("code replay: %d", w.Code)
 	}
+	retryCode, err := (store.Store{DB: conn}).IssuePairing(ctx, v, d1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(retryCode)
+	retryToken := bytes.Repeat([]byte{0x47}, 32)
+	retryDevice := "22000000-0000-4000-8000-000000000099"
+	retryBody, err := json.Marshal(map[string]string{"code": base64.RawURLEncoding.EncodeToString(retryCode), "device_id": retryDevice, "token": base64.RawURLEncoding.EncodeToString(retryToken)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retryHandler := (API{Backend: store.Store{DB: conn}}).Handler()
+	for i := 0; i < 2; i++ {
+		r := httptest.NewRequest(http.MethodPost, "/v1/pair/redeem-retryable", bytes.NewReader(retryBody))
+		w := httptest.NewRecorder()
+		retryHandler.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("retryable HTTP pairing %d: %d", i, w.Code)
+		}
+	}
+	if got, err := (store.Store{DB: conn}).Authenticate(ctx, v, retryToken); err != nil || got != retryDevice {
+		t.Fatalf("retryable device authentication: %v", err)
+	}
+	if err = (store.Store{DB: conn}).Revoke(ctx, v, retryDevice); err != nil {
+		t.Fatal(err)
+	}
 	// Fixed test-only key lets the isolated restore test verify decryption.
 	key := bytes.Repeat([]byte{0x73}, 32)
 	block, err := aes.NewCipher(key)

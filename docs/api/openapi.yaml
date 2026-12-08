@@ -52,6 +52,41 @@ paths:
         '401': {description: Código inválido, caducado o consumido}
         '429': {description: Límite experimental por conexión}
         '503': {description: Servicio no disponible}
+  /v1/pair/redeem-retryable:
+    post:
+      security: []
+      description: >-
+        Experimental. El cliente debe conservar de forma segura el código,
+        la identidad y la credencial antes de enviar la primera solicitud.
+        Un reintento idéntico confirma el mismo dispositivo activo. No usar
+        fallback automático a la ruta anterior tras un resultado incierto.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, device_id, token]
+              properties:
+                code: {$ref: '#/components/schemas/Token'}
+                device_id: {$ref: '#/components/schemas/UUID'}
+                token: {$ref: '#/components/schemas/Token'}
+      responses:
+        '200':
+          description: Identidad vinculada o confirmada; la respuesta no contiene la credencial.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [vault_id, device_id]
+                properties:
+                  vault_id: {$ref: '#/components/schemas/UUID'}
+                  device_id: {$ref: '#/components/schemas/UUID'}
+        '400': {description: Solicitud inválida}
+        '401': {description: Invitación, identidad o credencial no aceptadas}
+        '429': {description: Límite experimental compartido por conexión}
+        '503': {description: Servicio no disponible}
   /v1/vaults/{vault}/operations:
     parameters:
       - $ref: '#/components/parameters/Vault'
