@@ -5,6 +5,34 @@ import { DownloadJournal,Downloader } from "../src/download.ts";
 const revision={cursor:"1",file_id:"40000000-0000-4000-8000-000000000001",operation_id:"30000000-0000-4000-8000-000000000001",device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
 class Storage {data=null; writes=0; failAt=0;async read(){return this.data;}async replace(value){this.writes++;if(this.writes===this.failAt)throw new Error("disk full");this.data=value;}}
 const source={changes:async cursor=>cursor==="0"?[revision]:[]};
+const v2={...revision,protocol_version:2,payload_format:4};
+
+test("v2 download journal fences downgrade and retries staged work after a crash",async()=>{
+  const storage=new Storage(),journal=await DownloadJournal.loadV2(storage);
+  assert.equal(JSON.parse(storage.data).protocol,2);
+  await assert.rejects(DownloadJournal.load(storage),/Invalid download journal/);
+  let calls=0;const applier={apply:async item=>{assert.deepEqual(item,v2);calls++;}};
+  storage.failAt=3;
+  await assert.rejects(new Downloader(journal,{changes:async cursor=>cursor==="0"?[v2]:[]},applier).drain(),/disk full/);
+  storage.failAt=0;
+  const reopened=await DownloadJournal.loadV2(storage);assert.equal(reopened.snapshot().cursor,"0");assert.deepEqual(reopened.snapshot().inflight,v2);
+  assert.equal(await new Downloader(reopened,{changes:async()=>[]},applier).drain(),1);
+  assert.equal(calls,2);assert.equal(reopened.snapshot().cursor,"1");await assert.rejects(DownloadJournal.load(storage));
+});
+
+test("v2 journal migration preserves legacy inflight data and fails safely",async()=>{
+  const storage=new Storage();storage.data=JSON.stringify({version:1,cursor:"0",inflight:revision});const original=storage.data;
+  storage.failAt=1;await assert.rejects(DownloadJournal.loadV2(storage),/disk full/);assert.equal(storage.data,original);
+  storage.failAt=0;const migrated=await DownloadJournal.loadV2(storage);assert.deepEqual(migrated.snapshot().inflight,revision);
+  assert.equal(JSON.parse(storage.data).protocol,2);await assert.rejects(DownloadJournal.load(storage));
+  const invalid=new Storage();invalid.data=JSON.stringify({version:1,cursor:"0",inflight:v2});await assert.rejects(DownloadJournal.loadV2(invalid));
+});
+
+test("legacy downloader refuses a v2 revision before applying it",async()=>{
+  const storage=new Storage(),journal=await DownloadJournal.load(storage);let applied=false;
+  await assert.rejects(new Downloader(journal,{changes:async()=>[v2]},{apply:async()=>{applied=true;}}).drain(),/Invalid or out-of-order/);
+  assert.equal(applied,false);assert.equal(storage.data,null);assert.equal(journal.snapshot().cursor,"0");
+});
 
 test("failed application leaves the staged change and cursor intact",async()=>{
   const storage=new Storage(), journal=await DownloadJournal.load(storage);

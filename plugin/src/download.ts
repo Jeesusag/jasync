@@ -1,50 +1,53 @@
 import type { AtomicStorage } from "./queue";
 import type { RemoteRevision } from "./transport";
-import { isCanonicalBase64 } from "./base64.ts";
+import { validRemoteRevision } from "./transport.ts";
+import { validCompatibleRevision } from "./transport-v2.ts";
+import type { CompatibleRevision } from "./transport-v2";
 import { parseUniqueJson } from "./unique-json.ts";
 
-type DownloadState = {version: 1; cursor: string; inflight: RemoteRevision | null};
-const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+type DownloadState<T extends CompatibleRevision> = {version: 1; cursor: string; inflight: T | null};
 const integer=/^(0|[1-9][0-9]{0,18})$/;
 function validCursor(value: unknown): value is string { return typeof value === "string" && integer.test(value) && BigInt(value)<=9223372036854775807n; }
-function validRevision(value: unknown, after: string): value is RemoteRevision {
-  if (!value || typeof value!=="object" || Array.isArray(value)) return false;
-  const r=value as Record<string,unknown>;
-  const fields=["cursor","file_id","operation_id","device_id","base_revision","kind","protocol_version","nonce","ciphertext"];
-  return Object.keys(r).length===fields.length && fields.every(field=>Object.prototype.hasOwnProperty.call(r,field)) &&
-    validCursor(r.cursor) && BigInt(r.cursor)===BigInt(after)+1n && validCursor(r.base_revision) && BigInt(r.base_revision)<BigInt(r.cursor) &&
-    [r.file_id,r.operation_id,r.device_id].every(x=>typeof x==="string" && uuid.test(x)) &&
-    (r.kind==="put" || r.kind==="delete") && r.protocol_version===1 &&
-    typeof r.nonce==="string" && /^[A-Za-z0-9+/]{16}$/.test(r.nonce) &&
-    typeof r.ciphertext==="string" && r.ciphertext.length>=24 && r.ciphertext.length<=35_000_100 && isCanonicalBase64(r.ciphertext);
+function validRevision(value: unknown, after: string, allowV2:boolean): value is CompatibleRevision {
+  if(allowV2?!validCompatibleRevision(value):!validRemoteRevision(value))return false;
+  return BigInt((value as CompatibleRevision).cursor)===BigInt(after)+1n;
 }
-function parse(raw:string|null): DownloadState {
-  if(raw===null) return {version:1,cursor:"0",inflight:null};
+function parse(raw:string|null,allowV2:boolean): {state:DownloadState<CompatibleRevision>;v2:boolean} {
+  if(raw===null) return {state:{version:1,cursor:"0",inflight:null},v2:false};
   const value:unknown=parseUniqueJson(raw);
   if(!value || typeof value!=="object" || Array.isArray(value)) throw new Error("Invalid download journal");
   const state=value as Record<string,unknown>;
-  if(Object.keys(state).sort().join(",")!=="cursor,inflight,version" || state.version!==1 || !validCursor(state.cursor) || (state.inflight!==null && !validRevision(state.inflight,state.cursor))) throw new Error("Invalid download journal");
-  return state as DownloadState;
+  const legacy=Object.keys(state).sort().join(",")==="cursor,inflight,version" && state.version===1;
+  const current=allowV2 && Object.keys(state).sort().join(",")==="cursor,inflight,protocol,version" && state.version===2 && state.protocol===2;
+  if((!legacy && !current) || !validCursor(state.cursor) || (state.inflight!==null && !validRevision(state.inflight,state.cursor,current))) throw new Error("Invalid download journal");
+  return {state:{version:1,cursor:state.cursor,inflight:state.inflight as CompatibleRevision|null},v2:current};
 }
 
 /** Writes only opaque encrypted payloads. Storage must provide durable replacement. */
-export class DownloadJournal {
+export class DownloadJournal<T extends CompatibleRevision=RemoteRevision> {
   private readonly storage: AtomicStorage;
-  private state: DownloadState;
+  private state: DownloadState<T>;
+  private readonly allowV2:boolean;
   private poisoned=false;
   private claimed=false;
-  private constructor(storage:AtomicStorage,state:DownloadState){this.storage=storage;this.state=state;}
-  static async load(storage:AtomicStorage):Promise<DownloadJournal>{return new DownloadJournal(storage,parse(await storage.read()));}
-  snapshot():DownloadState { if(this.poisoned) throw new Error("Download journal must be reloaded"); return {version:1,cursor:this.state.cursor,inflight:this.state.inflight ? {...this.state.inflight} : null}; }
+  private constructor(storage:AtomicStorage,state:DownloadState<T>,allowV2:boolean){this.storage=storage;this.state=state;this.allowV2=allowV2;}
+  static async load(storage:AtomicStorage):Promise<DownloadJournal>{return new DownloadJournal(storage,parse(await storage.read(),false).state as DownloadState<RemoteRevision>,false);}
+  /** Call only after the caller verifies the server's irreversible v2 fence. */
+  static async loadV2(storage:AtomicStorage):Promise<DownloadJournal<CompatibleRevision>>{
+    const {state,v2}=parse(await storage.read(),true);
+    if(!v2)await storage.replace(JSON.stringify({...state,version:2,protocol:2}));
+    return new DownloadJournal(storage,state,true);
+  }
+  snapshot():DownloadState<T> { if(this.poisoned) throw new Error("Download journal must be reloaded"); return {version:1,cursor:this.state.cursor,inflight:this.state.inflight ? {...this.state.inflight} : null}; }
   claim():void { if(this.claimed)throw new Error("Download journal already in use"); this.claimed=true; }
   release():void { this.claimed=false; }
-  private async persist(next:DownloadState):Promise<void>{
+  private async persist(next:DownloadState<T>):Promise<void>{
     if(this.poisoned)throw new Error("Download journal must be reloaded");
-    try { await this.storage.replace(JSON.stringify(next)); } catch(error) { this.poisoned=true;throw error; }
+    try { await this.storage.replace(JSON.stringify(this.allowV2?{...next,version:2,protocol:2}:next)); } catch(error) { this.poisoned=true;throw error; }
     this.state=next;
   }
-  async stage(revision:RemoteRevision):Promise<void>{
-    if(this.state.inflight || !validRevision(revision,this.state.cursor))throw new Error("Invalid or out-of-order revision");
+  async stage(revision:T):Promise<void>{
+    if(this.state.inflight || !validRevision(revision,this.state.cursor,this.allowV2))throw new Error("Invalid or out-of-order revision");
     await this.persist({...this.state,inflight:{...revision}});
   }
   async commit(cursor:string):Promise<void>{
@@ -58,18 +61,18 @@ export class DownloadJournal {
   }
 }
 
-export interface ChangeSource { changes(after:string):Promise<RemoteRevision[]> }
-export interface RevisionApplier {
+export interface ChangeSource<T extends CompatibleRevision=RemoteRevision> { changes(after:string):Promise<T[]> }
+export interface RevisionApplier<T extends CompatibleRevision=RemoteRevision> {
   /** Must authenticate before mutation, durably preserve conflicts, and be idempotent across restart. */
-  apply(revision:RemoteRevision):Promise<void>;
+  apply(revision:T):Promise<void>;
 }
 
-export class Downloader {
+export class Downloader<T extends CompatibleRevision=RemoteRevision> {
   private active:Promise<number>|null=null;
-  private readonly journal:DownloadJournal;
-  private readonly source:ChangeSource;
-  private readonly applier:RevisionApplier;
-  constructor(journal:DownloadJournal,source:ChangeSource,applier:RevisionApplier){this.journal=journal;this.source=source;this.applier=applier;}
+  private readonly journal:DownloadJournal<T>;
+  private readonly source:ChangeSource<T>;
+  private readonly applier:RevisionApplier<T>;
+  constructor(journal:DownloadJournal<T>,source:ChangeSource<T>,applier:RevisionApplier<T>){this.journal=journal;this.source=source;this.applier=applier;}
   drain(limit=100):Promise<number>{
     if(!Number.isSafeInteger(limit)||limit<1||limit>1000)return Promise.reject(new Error("Invalid download limit"));
     if(this.active)return this.active;
@@ -87,11 +90,13 @@ export class Downloader {
         if(!revision){
           const page=await this.source.changes(state.cursor);
           if(page.length===0)return applied;
-          if(page.length!==1 || !validRevision(page[0],state.cursor))throw new Error("Invalid or missing revision");
+          if(page.length!==1 || !validCompatibleRevision(page[0]) || BigInt(page[0].cursor)!==BigInt(state.cursor)+1n)throw new Error("Invalid or missing revision");
           revision=page[0];await this.journal.stage(revision);
         }
+        if(!revision)throw new Error("Missing staged revision");
+        const revisionCursor=revision.cursor;
         await this.applier.apply(revision);
-        await this.journal.commit(revision.cursor);
+        await this.journal.commit(revisionCursor);
         applied++;
       }
       return applied;

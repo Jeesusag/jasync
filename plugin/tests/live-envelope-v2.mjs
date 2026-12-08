@@ -4,6 +4,7 @@ import { sealFolderOperationV2,openFolderOperationV2 } from "../src/folder-opera
 import { TransportV2 } from "../src/transport-v2.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { Uploader } from "../src/upload.ts";
+import { DownloadJournal,Downloader } from "../src/download.ts";
 
 const { JASYNC_LIVE_VAULT:vault, JASYNC_LIVE_DEVICE:device, JASYNC_LIVE_TOKEN:token, JASYNC_LIVE_URL:url } = process.env;
 const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
@@ -23,6 +24,13 @@ const reopened=await OperationJournal.load(storage);assert.deepEqual(await reope
 assert.deepEqual(await new Uploader(reopened,transport).flush(),{sent:1,remaining:0});
 const revision=await transport.revision("1");
 assert.deepEqual(await transport.changes("0"),[revision]);
+const incoming={data:null,writes:0,failAt:3,async read(){return this.data;},async replace(value){if(++this.writes===this.failAt)throw new Error("synthetic disk failure");this.data=value;}};
+const journalV2=await DownloadJournal.loadV2(incoming);let applied=0;
+const applier={apply:async item=>{assert.deepEqual(await openFolderOperationV2(key,vault,item),payload);applied++;}};
+await assert.rejects(new Downloader(journalV2,transport,applier).drain());
+incoming.failAt=0;const recovered=await DownloadJournal.loadV2(incoming);
+assert.deepEqual(recovered.snapshot().inflight,revision);assert.equal(await new Downloader(recovered,transport,applier).drain(),1);assert.equal(applied,2);
+await assert.rejects(DownloadJournal.load(incoming));
 assert.deepEqual(await transport.history(op.fileId),[revision]);
 assert.deepEqual(await transport.snapshot(),{cut:"1",items:[revision],nextAfter:op.fileId});
 assert.deepEqual(await transport.snapshot("1",op.fileId),{cut:"1",items:[],nextAfter:""});
