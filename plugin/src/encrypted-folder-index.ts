@@ -1,6 +1,7 @@
 import { validatePath } from "./paths.ts";
 import { excludedPath } from "./scan.ts";
 import { decodeBase64,encodeBase64 } from "./base64.ts";
+import { parseFlatJson } from "./flat-json.ts";
 import type { AtomicStorage } from "./queue";
 
 /** Experimental local base for a folder identity; not used by the engine. */
@@ -27,7 +28,7 @@ export class EncryptedFolderIndex{
   private run<T>(task:()=>Promise<T>):Promise<T>{const result=this.chain.then(()=>{if(this.poisoned)throw new Error("Folder index must be reopened");return task();});this.chain=result.then(()=>undefined,()=>undefined);return result;}
   private async read():Promise<FolderIndexEntry|null>{
     const raw=await this.storage.read();if(raw===null)return null;
-    let envelope:unknown;try{envelope=JSON.parse(raw);}catch{throw new Error("Invalid folder index envelope");}
+    let envelope:unknown;try{envelope=parseFlatJson(raw);}catch{throw new Error("Invalid folder index envelope");}
     if(!envelope || typeof envelope!=="object" || Array.isArray(envelope))throw new Error("Invalid folder index envelope");
     const data=envelope as Record<string,unknown>;
     if(Object.keys(data).sort().join(",")!=="ciphertext,nonce,version" || data.version!==1 || typeof data.nonce!=="string" || typeof data.ciphertext!=="string")throw new Error("Invalid folder index envelope");

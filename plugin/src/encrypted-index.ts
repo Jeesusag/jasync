@@ -2,6 +2,8 @@ import { validatePath } from "./paths.ts";
 import type { AtomicStorage } from "./queue";
 import { importVaultRoot,deriveDeviceKey } from "./key-derivation.ts";
 import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
+import { parseFlatJson } from "./flat-json.ts";
+import { parseUniqueJson } from "./unique-json.ts";
 
 export type IndexEntry={fileId:string;revision:string;path:string;content:string;deleted?:true};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -47,14 +49,14 @@ export class EncryptedIndex {
   }
   private async read():Promise<IndexEntry|null>{
     const raw=await this.storage.read();if(raw===null)return null;
-    let envelope:unknown;try{envelope=JSON.parse(raw);}catch{throw new Error("Invalid index envelope");}
+    let envelope:unknown;try{envelope=parseFlatJson(raw);}catch{throw new Error("Invalid index envelope");}
     if(!envelope || typeof envelope!=="object" || Array.isArray(envelope))throw new Error("Invalid index envelope");
     const data=envelope as Record<string,unknown>;
     if(Object.keys(data).sort().join(",")!=="ciphertext,nonce,version" || data.version!==1)throw new Error("Invalid index envelope");
     const nonce=unb64(data.nonce,12),ciphertext=unb64(data.ciphertext);
     if(ciphertext.byteLength<16)throw new Error("Invalid index envelope");
     const plain=new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:nonce,additionalData:this.context,tagLength:128},this.key,ciphertext));
-    try {const entry=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain)) as IndexEntry;validateIndexEntry(entry,this.fileId,this.configDir);return entry;}
+    try {const entry=parseUniqueJson(new TextDecoder("utf-8",{fatal:true}).decode(plain)) as IndexEntry;validateIndexEntry(entry,this.fileId,this.configDir);return entry;}
     finally{plain.fill(0);}
   }
   get():Promise<IndexEntry|null>{return this.run(()=>this.read());}

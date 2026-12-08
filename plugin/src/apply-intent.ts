@@ -1,6 +1,8 @@
 import { validatePath } from "./paths.ts";
 import type { AtomicStorage } from "./queue";
 import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
+import { parseFlatJson } from "./flat-json.ts";
+import { parseUniqueJson } from "./unique-json.ts";
 
 export type ApplyIntent={fileId:string;revision:string;baseRevision:string;path:string;expected:string|null;desired:string};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -28,13 +30,13 @@ export class EncryptedApplyIntent {
   private run<T>(task:()=>Promise<T>):Promise<T>{const result=this.chain.then(()=>{if(this.poisoned)throw new Error("Intent journal must be reopened");return task();});this.chain=result.then(()=>undefined,()=>undefined);return result;}
   private async read():Promise<ApplyIntent|null>{
     const raw=await this.storage.read();if(raw===null)return null;
-    let envelope:unknown;try{envelope=JSON.parse(raw);}catch{throw new Error("Invalid intent envelope");}
+    let envelope:unknown;try{envelope=parseFlatJson(raw);}catch{throw new Error("Invalid intent envelope");}
     if(!envelope||typeof envelope!=="object"||Array.isArray(envelope))throw new Error("Invalid intent envelope");
     const data=envelope as Record<string,unknown>;if(Object.keys(data).sort().join(",")!=="ciphertext,nonce,version"||data.version!==1)throw new Error("Invalid intent envelope");
     const nonce=decode(data.nonce,12);if(nonce.byteLength!==12)throw new Error("Invalid intent envelope");
     const cipher=decode(data.ciphertext,2*limit+4096);if(cipher.byteLength<16)throw new Error("Invalid intent envelope");
     const plain=new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:nonce,additionalData:this.aad,tagLength:128},this.key,cipher));
-    try{const value:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain));if(value===null)return null;check(value as ApplyIntent,this.fileId,this.configDir);return value as ApplyIntent;}finally{plain.fill(0);}
+    try{const value:unknown=parseUniqueJson(new TextDecoder("utf-8",{fatal:true}).decode(plain));if(value===null)return null;check(value as ApplyIntent,this.fileId,this.configDir);return value as ApplyIntent;}finally{plain.fill(0);}
   }
   get():Promise<ApplyIntent|null>{return this.run(()=>this.read());}
   private async write(value:ApplyIntent|null):Promise<void>{

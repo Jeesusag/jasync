@@ -1,6 +1,8 @@
 import { collisionKey,validatePath } from "./paths.ts";
 import type { AtomicStorage } from "./queue";
 import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
+import { parseFlatJson } from "./flat-json.ts";
+import { parseUniqueJson } from "./unique-json.ts";
 
 /** Legacy file entries have no kind; folder identity is always explicit. */
 export type CatalogEntry={fileId:string;path:string;kind?:"folder"};
@@ -35,12 +37,12 @@ export class EncryptedCatalog {
   private run<T>(task:()=>Promise<T>):Promise<T>{const result=this.chain.then(()=>{if(this.poisoned)throw new Error("Catalog must be reopened");return task();});this.chain=result.then(()=>undefined,()=>undefined);return result;}
   private async read():Promise<CatalogEntry[]>{
     const raw=await this.storage.read();if(raw===null)return [];
-    let envelope:unknown;try{envelope=JSON.parse(raw);}catch{throw new Error("Invalid catalog envelope");}
+    let envelope:unknown;try{envelope=parseFlatJson(raw);}catch{throw new Error("Invalid catalog envelope");}
     if(!envelope||typeof envelope!=="object"||Array.isArray(envelope))throw new Error("Invalid catalog envelope");
     const data=envelope as Record<string,unknown>;if(Object.keys(data).sort().join(",")!=="ciphertext,nonce,version" || data.version!==1)throw new Error("Invalid catalog envelope");
     const nonce=decode(data.nonce,12),ciphertext=decode(data.ciphertext,maxBytes+16);if(nonce.length!==12 || ciphertext.length<16)throw new Error("Invalid catalog envelope");
     const plain=new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:nonce,additionalData:this.aad,tagLength:128},this.key,ciphertext));
-    try{const parsed:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain));validate(parsed,this.configDir);if(!this.allowFolders && parsed.some(entry=>entry.kind==="folder"))throw new Error("Folder catalog requires a compatible client");return parsed.map(value=>({...value}));}finally{plain.fill(0);}
+    try{const parsed:unknown=parseUniqueJson(new TextDecoder("utf-8",{fatal:true}).decode(plain));validate(parsed,this.configDir);if(!this.allowFolders && parsed.some(entry=>entry.kind==="folder"))throw new Error("Folder catalog requires a compatible client");return parsed.map(value=>({...value}));}finally{plain.fill(0);}
   }
   list():Promise<CatalogEntry[]>{return this.run(()=>this.read());}
   private async write(entries:CatalogEntry[]):Promise<void>{

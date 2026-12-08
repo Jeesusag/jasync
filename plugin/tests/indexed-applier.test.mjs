@@ -20,7 +20,7 @@ async function setup(){
   const catalog=()=>new EncryptedCatalog(catalogStorage,catalogKey,vaultId,deviceId);
   const applier=()=>new IndexedMarkdownApplier(v,vaultId,async()=>contentKey,async()=>index(),async()=>intent(),".obsidian",catalog());
   async function revision(cursor,base,content){const operationId=`30000000-0000-4000-8000-${cursor.padStart(12,"0")}`;const e=await seal(contentKey,{vaultId,fileId,operationId,baseRevision:base,kind:"put"},new TextEncoder().encode(JSON.stringify({version:1,path:"synthetic.md",content})));return {cursor,file_id:fileId,operation_id:operationId,device_id:deviceId,base_revision:base,kind:"put",protocol_version:1,nonce:encode(e.nonce),ciphertext:encode(e.ciphertext)};}
-  return {v,indexStorage,intentStorage,downloadStorage,catalogStorage,index,intent,catalog,applier,revision};
+  return {v,indexKey,indexStorage,intentStorage,downloadStorage,catalogStorage,index,intent,catalog,applier,revision};
 }
 test("replays a create safely after index write failure and commits only afterwards",async()=>{
   const s=await setup(),rev=await s.revision("1","0","remote");s.indexStorage.fail=true;
@@ -48,6 +48,17 @@ test("existing local changes prevent remote overwrite and leave cursor unchanged
   assert.equal(await new Downloader(journal,source,s.applier()).drain(1),1);
   s.v.files.set("synthetic.md","offline edit");await assert.rejects(new Downloader(journal,source,s.applier()).drain());
   assert.equal(s.v.files.get("synthetic.md"),"offline edit");assert.equal(journal.snapshot().cursor,"1");assert.equal((await s.index().get()).revision,"1");assert.equal((await s.intent().get()).revision,"2");
+});
+test("an authenticated but ambiguous index blocks overwrite and preserves the staged revision",async()=>{
+  const s=await setup(),one=await s.revision("1","0","base"),two=await s.revision("2","1","remote");
+  const journal=await DownloadJournal.load(s.downloadStorage),source={changes:async after=>after==="0"?[one]:after==="1"?[two]:[]};
+  assert.equal(await new Downloader(journal,source,s.applier()).drain(1),1);
+  const text=`{"fileId":"${fileId}","revision":"1","path":"synthetic.md","content":"other","content":"base"}`;
+  const nonce=crypto.getRandomValues(new Uint8Array(12)),aad=new TextEncoder().encode(JSON.stringify(["jasync-file-index",1,vaultId,fileId]));
+  const cipher=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,additionalData:aad,tagLength:128},s.indexKey,new TextEncoder().encode(text)));
+  s.indexStorage.data=JSON.stringify({version:1,nonce:encode(nonce),ciphertext:encode(cipher)});
+  await assert.rejects(new Downloader(journal,source,s.applier()).drain(),/Duplicate JSON field/);
+  assert.equal(s.v.files.get("synthetic.md"),"base");assert.equal(journal.snapshot().cursor,"1");assert.equal(journal.snapshot().inflight.cursor,"2");
 });
 test("new remote file never adopts a preexisting local file",async()=>{
   const s=await setup(),rev=await s.revision("1","0","remote");s.v.files.set("synthetic.md","local");
