@@ -135,3 +135,61 @@ func TestRevocationBeforeConcurrentPairingCommit(t *testing.T) {
 		t.Fatalf("invitation consumed=%t device count=%d", consumed, count)
 	}
 }
+
+func TestPairingStopsWhenConsumptionGuardIsDisabled(t *testing.T) {
+	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err = migrations.Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	vault, issuer := "b1000000-0000-4000-8000-000000000002", "b2000000-0000-4000-8000-000000000002"
+	token := make([]byte, 32)
+	token[0] = 74
+	s := Store{DB: pool}
+	if err = s.Bootstrap(ctx, vault, issuer, token); err != nil {
+		t.Fatal(err)
+	}
+	code, err := s.IssuePairing(ctx, vault, issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(code)
+	if _, err = pool.Exec(ctx, `ALTER TABLE pairing_codes DISABLE TRIGGER jasync_immutable_pairing_consumption`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := pool.Exec(context.Background(), `ALTER TABLE pairing_codes ENABLE TRIGGER jasync_immutable_pairing_consumption`); err != nil {
+			t.Errorf("restore pairing guard: %v", err)
+		}
+	}()
+	if _, err = s.RedeemPairing(ctx, code); err == nil {
+		t.Fatal("pairing succeeded without the consumption guard")
+	}
+	hash := sha256.Sum256(code)
+	var consumed bool
+	var count int
+	if err = pool.QueryRow(ctx, `SELECT consumed_at IS NOT NULL FROM pairing_codes WHERE code_hash=$1`, hash[:]).Scan(&consumed); err != nil {
+		t.Fatal(err)
+	}
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM devices WHERE vault_id=$1`, vault).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if consumed || count != 1 {
+		t.Fatalf("invitation consumed=%t device count=%d", consumed, count)
+	}
+	if _, err = pool.Exec(ctx, `ALTER TABLE pairing_codes ENABLE TRIGGER jasync_immutable_pairing_consumption`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.RedeemPairing(ctx, code); err != nil {
+		t.Fatalf("pairing did not recover after guard restoration: %v", err)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"jasync/server/migrations"
 )
 
 // IssuePairing is for a trusted operator or an already authorized issuer.
@@ -77,6 +78,9 @@ func (s Store) RedeemPairing(ctx context.Context, code []byte) (PairingResult, e
 		return PairingResult{}, err
 	}
 	defer tx.Rollback(ctx)
+	if err = migrations.VerifyForWrite(ctx, tx); err != nil {
+		return PairingResult{}, err
+	}
 	// Lock order is vault then code, matching revocation and invitation issuance.
 	var vaultID string
 	err = tx.QueryRow(ctx, `SELECT vault_id::text FROM pairing_codes WHERE code_hash=$1`, hash[:]).Scan(&vaultID)

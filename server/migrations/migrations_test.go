@@ -54,6 +54,9 @@ func TestDeviceCapabilityMigrationPreservesUnknown(t *testing.T) {
 	if _, err = conn.Exec(ctx, `INSERT INTO devices(id,vault_id,token_hash) VALUES('c2000000-0000-4000-8000-000000000001','c1000000-0000-4000-8000-000000000001',decode(repeat('00',32),'hex'))`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = conn.Exec(ctx, `INSERT INTO pairing_codes(code_hash,vault_id,issued_by,expires_at,consumed_at) VALUES(decode(repeat('11',32),'hex'),'c1000000-0000-4000-8000-000000000001','c2000000-0000-4000-8000-000000000001',clock_timestamp()+interval '10 minutes',clock_timestamp())`); err != nil {
+		t.Fatal(err)
+	}
 	if err = Apply(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +65,21 @@ func TestDeviceCapabilityMigrationPreservesUnknown(t *testing.T) {
 		t.Fatalf("existing device must remain unknown: %v", err)
 	}
 	if err = Verify(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `UPDATE pairing_codes SET consumed_at=NULL WHERE code_hash=decode(repeat('11',32),'hex')`); err == nil {
+		t.Fatal("a consumed invitation was reactivated")
+	}
+	if _, err = conn.Exec(ctx, `UPDATE pairing_codes SET consumed_at=consumed_at WHERE code_hash=decode(repeat('11',32),'hex')`); err != nil {
+		t.Fatalf("idempotent update rejected: %v", err)
+	}
+	if _, err = conn.Exec(ctx, `ALTER TABLE pairing_codes DISABLE TRIGGER jasync_immutable_pairing_consumption`); err != nil {
+		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err == nil {
+		t.Fatal("disabled pairing guard accepted")
+	}
+	if _, err = conn.Exec(ctx, `ALTER TABLE pairing_codes ENABLE TRIGGER jasync_immutable_pairing_consumption`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = conn.Exec(ctx, `ALTER TABLE devices ALTER COLUMN folder_v4_supported SET DEFAULT true`); err != nil {
@@ -206,7 +224,7 @@ func TestMigrationsPostgres(t *testing.T) {
 		t.Fatalf("restored function rejected: %v", err)
 	}
 	var count int
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 7 {
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 8 {
 		t.Fatalf("ledger count %d: %v", count, err)
 	}
 	if _, err = conn.Exec(ctx, `UPDATE jasync_schema_migrations SET checksum=decode(repeat('00',32),'hex') WHERE version=1`); err != nil {
@@ -283,7 +301,7 @@ func TestMigrationsPostgres(t *testing.T) {
 	if err = conn.QueryRow(ctx, `SELECT stored_ciphertext_bytes FROM vaults WHERE id='10000000-0000-4000-8000-000000000001'`).Scan(&stored); err != nil || stored != 32 {
 		t.Fatalf("post-upgrade ciphertext accounting: %d %v", stored, err)
 	}
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 7 {
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 8 {
 		t.Fatalf("upgrade ledger: %v", err)
 	}
 }

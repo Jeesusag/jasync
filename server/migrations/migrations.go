@@ -33,12 +33,15 @@ var immutableOperationHistory string
 //go:embed 007_device_folder_capability.sql
 var deviceFolderCapability string
 
+//go:embed 008_pairing_consumption_guard.sql
+var pairingConsumptionGuard string
+
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
 
 func migrationVersions() []string {
-	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability}
+	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard}
 }
 
 // The migration text is the source of truth for these functions. PostgreSQL
@@ -85,6 +88,12 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	}
 	if writing {
 		if _, err = tx.Exec(ctx, `LOCK TABLE revisions, cancelled_operations, operation_dispositions, operations IN ROW EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		// A no-row update acquires ROW EXCLUSIVE while using the API role's
+		// column-scoped privilege. ACCESS SHARE alone does not block disabling
+		// a trigger, and LOCK TABLE requires a broader table-level privilege.
+		if _, err = tx.Exec(ctx, `UPDATE pairing_codes SET consumed_at=consumed_at WHERE false`); err != nil {
 			return err
 		}
 	}
@@ -151,7 +160,8 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		 ('operation_dispositions','jasync_immutable_dispositions','jasync_reject_history_mutation',27),
 		 ('operation_dispositions','jasync_no_truncate_dispositions','jasync_reject_history_mutation',34),
 		 ('operations','jasync_immutable_operations','jasync_reject_history_mutation',27),
-		 ('operations','jasync_no_truncate_operations','jasync_reject_history_mutation',34)
+		 ('operations','jasync_no_truncate_operations','jasync_reject_history_mutation',34),
+		 ('pairing_codes','jasync_immutable_pairing_consumption','jasync_guard_pairing_consumption',19)
 		)
 		SELECT count(*) FROM expected e
 		JOIN pg_catalog.pg_namespace n ON n.nspname=current_schema()
@@ -163,7 +173,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	if err != nil {
 		return err
 	}
-	if triggerCount != 11 {
+	if triggerCount != 12 {
 		return errors.New("database integrity triggers are missing or disabled")
 	}
 	var primaryKey bool
@@ -190,6 +200,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		"jasync_reserve_revision_operation":  operationDispositions,
 		"jasync_reserve_cancelled_operation": operationDispositions,
 		"jasync_reject_history_mutation":     immutableOperationHistory,
+		"jasync_guard_pairing_consumption":   pairingConsumptionGuard,
 	}
 	expected := make(map[string]string, len(definitions))
 	names := make([]string, 0, len(definitions))

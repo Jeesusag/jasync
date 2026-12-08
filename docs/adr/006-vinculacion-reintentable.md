@@ -1,0 +1,24 @@
+# ADR 006: recuperación de vinculación tras pérdida de respuesta
+
+Estado: **diseño pendiente; no implementado**. El canje actual sigue siendo de un solo uso y una respuesta perdida puede requerir otra invitación. La migración 008 impide reactivar una invitación ya consumida, pero no permite recuperar la credencial generada por el servidor.
+
+## Problema
+
+El servidor genera el token durante el canje y guarda únicamente su hash. Si confirma la transacción y se pierde la respuesta, el cliente no conoce ese token y el servidor no puede reenviarlo. La recuperación local actual solo cubre fallos posteriores a recibir la respuesta y guardar el registro pendiente en el almacén de secretos.
+
+## Invariantes para un protocolo futuro
+
+- El cliente debe conservar de forma segura todo el material necesario **antes** de enviar el primer canje. Repetir una solicitud tras un fallo no debe generar otra identidad o credencial.
+- El servidor debe vincular transaccionalmente la invitación consumida, la identidad de dispositivo y el hash de la credencial. Un reintento solo puede confirmar exactamente esa vinculación; otra identidad o credencial debe rechazarse sin crear dispositivos.
+- La emisión, el canje, la revocación y el reintento deben serializarse con el bloqueo de la bóveda. Debe definirse explícitamente la política de expiración y de revocación del emisor y del dispositivo ya creado, sin reactivar invitaciones ni dispositivos revocados.
+- La respuesta nunca debe revelar una credencial que el solicitante no haya demostrado poseer. No se almacenarán tokens en claro en PostgreSQL ni se registrarán invitaciones o credenciales.
+- El formato nuevo necesita ruta o versión inequívoca, contrato API, migración, privilegios y comprobaciones de esquema. Un 404 de una instancia detrás de un proxy no demuestra que todas las instancias sean antiguas; no hacer fallback automático después de una solicitud de resultado incierto.
+- El registro pendiente debe resistir fallos de escritura, cierre, reintentos y coexistencia de bóvedas. La interfaz debe mostrar el destino antes de completar el vínculo y no sobrescribir un vínculo o una credencial distintos. El almacén de secretos de Obsidian no garantiza por sí solo durabilidad física ni exclusión entre procesos.
+
+## Alternativa a evaluar
+
+Un canje versionado podría usar una identidad y una credencial aleatorias generadas por el cliente y guardadas junto con la invitación en el almacén de secretos antes de la solicitud. El servidor guardaría el hash de la credencial y una referencia inmutable al dispositivo creado; un reintento idéntico comprobaría ambas. Esta descripción no es una aprobación del diseño: faltan la revisión de amenazas, las decisiones de expiración y limpieza, la negociación entre versiones y pruebas de seguridad independientes.
+
+## Verificación necesaria
+
+Probar ambos órdenes de las carreras entre canjes, revocación y expiración; respuesta perdida antes y después del commit; reinicio del cliente en cada escritura local; solicitudes con código, identidad o credencial distintos; y recuperación tras respaldo y restauración. Verificar el rol restringido, múltiples instancias de API, clientes antiguos y los dispositivos físicos antes de activar el protocolo.

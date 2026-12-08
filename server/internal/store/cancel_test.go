@@ -85,23 +85,29 @@ func TestCancellationAndDelayedSubmissionAreSerialized(t *testing.T) {
 		guarded.Rollback(ctx)
 		t.Fatal(err)
 	}
-	ddl, err := pool.Begin(ctx)
-	if err != nil {
-		guarded.Rollback(ctx)
-		t.Fatal(err)
-	}
-	if _, err = ddl.Exec(ctx, `SET LOCAL lock_timeout='100ms'`); err != nil {
+	for _, statement := range []string{
+		`ALTER TABLE revisions DISABLE TRIGGER jasync_reserve_revision_operation`,
+		`ALTER TABLE pairing_codes DISABLE TRIGGER jasync_immutable_pairing_consumption`,
+	} {
+		ddl, err := pool.Begin(ctx)
+		if err != nil {
+			guarded.Rollback(ctx)
+			t.Fatal(err)
+		}
+		if _, err = ddl.Exec(ctx, `SET LOCAL lock_timeout='100ms'`); err != nil {
+			ddl.Rollback(ctx)
+			guarded.Rollback(ctx)
+			t.Fatal(err)
+		}
+		_, ddlErr := ddl.Exec(ctx, statement)
 		ddl.Rollback(ctx)
-		guarded.Rollback(ctx)
-		t.Fatal(err)
+		var lockErr *pgconn.PgError
+		if !errors.As(ddlErr, &lockErr) || lockErr.Code != "55P03" {
+			guarded.Rollback(ctx)
+			t.Fatalf("trigger DDL was not blocked: %v", ddlErr)
+		}
 	}
-	_, ddlErr := ddl.Exec(ctx, `ALTER TABLE revisions DISABLE TRIGGER jasync_reserve_revision_operation`)
-	ddl.Rollback(ctx)
 	guarded.Rollback(ctx)
-	var lockErr *pgconn.PgError
-	if !errors.As(ddlErr, &lockErr) || lockErr.Code != "55P03" {
-		t.Fatalf("trigger DDL was not blocked: %v", ddlErr)
-	}
 	start := make(chan struct{})
 	applied, cancelled := make(chan error, 1), make(chan error, 1)
 	go func() { <-start; _, err := s.Apply(ctx, op); applied <- err }()

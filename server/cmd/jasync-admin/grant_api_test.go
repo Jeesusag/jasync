@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -215,6 +216,15 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	}
 	if _, err = runtime.RedeemPairing(ctx, code); err != nil {
 		t.Fatalf("pairing: %v", err)
+	}
+	codeHash := sha256.Sum256(code)
+	if _, err = conn.Exec(ctx, `UPDATE pairing_codes SET consumed_at=NULL WHERE code_hash=$1`, codeHash[:]); err == nil {
+		t.Fatal("restricted role reactivated a consumed invitation")
+	} else {
+		var rejected *pgconn.PgError
+		if !errors.As(err, &rejected) || rejected.Code != "55000" {
+			t.Fatalf("unexpected pairing guard error: %v", err)
+		}
 	}
 	httpFile, err := newUUID()
 	if err != nil {
