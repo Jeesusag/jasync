@@ -73,6 +73,11 @@ func TestTypeScriptClientWithPostgres(t *testing.T) {
 }
 
 func TestInitialCollisionReconciliationWithPostgres(t *testing.T) {
+	t.Run("markdown", func(t *testing.T) { testInitialCollisionReconciliation(t, false) })
+	t.Run("attachment", func(t *testing.T) { testInitialCollisionReconciliation(t, true) })
+}
+
+func testInitialCollisionReconciliation(t *testing.T, binary bool) {
 	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("requires isolated PostgreSQL and Node 24")
@@ -87,17 +92,26 @@ func TestInitialCollisionReconciliationWithPostgres(t *testing.T) {
 	if err = migrations.Apply(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
-	vault, device := "61000000-0000-4000-8000-000000000001", "62000000-0000-4000-8000-000000000001"
-	token := make([]byte, 32)
-	if _, err = rand.Read(token); err != nil {
-		t.Fatal(err)
+	vault := "61000000-0000-4000-8000-000000000001"
+	devices := []string{"62000000-0000-4000-8000-000000000001", "62000000-0000-4000-8000-000000000002", "62000000-0000-4000-8000-000000000003"}
+	if binary {
+		vault = "61000000-0000-4000-8000-000000000002"
+		devices = []string{"62000000-0000-4000-8000-000000000004", "62000000-0000-4000-8000-000000000005", "62000000-0000-4000-8000-000000000006"}
 	}
-	hash := sha256.Sum256(token)
+	tokens := make([]string, len(devices))
 	if _, err = conn.Exec(ctx, `INSERT INTO vaults(id) VALUES($1)`, vault); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = conn.Exec(ctx, `INSERT INTO devices(id,vault_id,token_hash) VALUES($1,$2,$3)`, device, vault, hash[:]); err != nil {
-		t.Fatal(err)
+	for i, device := range devices {
+		token := make([]byte, 32)
+		if _, err = rand.Read(token); err != nil {
+			t.Fatal(err)
+		}
+		hash := sha256.Sum256(token)
+		if _, err = conn.Exec(ctx, `INSERT INTO devices(id,vault_id,token_hash) VALUES($1,$2,$3)`, device, vault, hash[:]); err != nil {
+			t.Fatal(err)
+		}
+		tokens[i] = base64.RawURLEncoding.EncodeToString(token)
 	}
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
@@ -107,7 +121,10 @@ func TestInitialCollisionReconciliationWithPostgres(t *testing.T) {
 	server := httptest.NewServer((API{Backend: store.Store{DB: pool}}).Handler())
 	defer server.Close()
 	cmd := exec.CommandContext(ctx, "node", "../../../plugin/tests/live-initial-collision.mjs")
-	cmd.Env = append(os.Environ(), "JASYNC_LIVE_VAULT="+vault, "JASYNC_LIVE_DEVICE="+device, "JASYNC_LIVE_TOKEN="+base64.RawURLEncoding.EncodeToString(token), "JASYNC_LIVE_URL="+server.URL)
+	cmd.Env = append(os.Environ(), "JASYNC_LIVE_VAULT="+vault, "JASYNC_LIVE_DEVICE="+devices[0], "JASYNC_LIVE_TOKEN="+tokens[0], "JASYNC_LIVE_DEVICE_2="+devices[1], "JASYNC_LIVE_TOKEN_2="+tokens[1], "JASYNC_LIVE_DEVICE_3="+devices[2], "JASYNC_LIVE_TOKEN_3="+tokens[2], "JASYNC_LIVE_URL="+server.URL)
+	if binary {
+		cmd.Env = append(cmd.Env, "JASYNC_LIVE_BINARY=1")
+	}
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("synthetic collision client failed: %v\n%s", err, output)
 	}
