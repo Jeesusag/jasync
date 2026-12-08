@@ -10,7 +10,7 @@ import { OperationJournal } from "../src/queue.ts";
 import { applyPendingFolderReview } from "../src/review-pending-folder.ts";
 import { sealPathOperation } from "../src/path-operation.ts";
 import { assertPendingPathsDisjoint } from "../src/folder-pending-paths.ts";
-import { seal } from "../src/crypto.ts";
+import { seal,sealV2 } from "../src/crypto.ts";
 import { encodeAttachment } from "../src/attachment-payload.ts";
 import { encodeBase64 } from "../src/base64.ts";
 import { ObservedPathJournal } from "../src/observed-path-journal.ts";
@@ -50,6 +50,45 @@ test("reviewed v2 folder revisions authenticate and recover an interrupted catal
   assert.equal((await s.index().get()).path,"b");assert.equal((await s.catalog().list())[0].path,"a");
   await s.applier().applyReviewed(rev,proof);await s.applier().applyReviewed(rev,proof);
   assert.equal((await s.catalog().list())[0].path,"b");
+});
+test("v2 folder review preserves unrelated queued work and fences overlapping paths",async()=>{
+  for(const overlap of [false,true]){
+    const s=await setup(),remote=await sealFolderOperationV2(s.key,vault,device,folder,"0",{version:4,type:"folder",action:"create",path:"remote"});
+    const rev={cursor:"1",file_id:folder,operation_id:remote.operationId,device_id:device,base_revision:"0",kind:remote.kind,protocol_version:2,payload_format:4,nonce:remote.nonce,ciphertext:remote.ciphertext};
+    const pending=await sealFolderOperationV2(s.key,vault,device,"40000000-0000-4000-8000-000000000002","0",{version:4,type:"folder",action:"create",path:overlap?"remote/nested":"other"});
+    const download=await DownloadJournal.loadV2(new Storage()),outgoing=await OperationJournal.load(new Storage());await download.stage(rev);await outgoing.enqueue(pending);
+    s.view.entries=[{path:"remote",kind:"folder"}];const proof=(await previewFolderRevision(s.key,vault,rev)).proof;
+    const guard={vaultId:vault,deviceId:device,contentKey:s.key,keyFor:async()=>s.key,isActive:()=>true};
+    if(overlap){
+      await assert.rejects(applyPendingFolderReview(download,outgoing,s.applier(),proof,()=>true,s.pathState,guard),/Pending path conflicts/);
+      assert.equal(download.snapshot().cursor,"0");assert.equal(await s.index().get(),null);
+    }else{
+      await applyPendingFolderReview(download,outgoing,s.applier(),proof,()=>true,s.pathState,guard);
+      assert.equal(download.snapshot().cursor,"1");assert.equal((await s.catalog().list())[0].path,"remote");
+    }
+    assert.deepEqual(await outgoing.pending(),[pending]);
+  }
+});
+test("v2 pending discriminator must match the authenticated body and sender",async()=>{
+  const s=await setup(),remote=await s.revision({version:4,type:"folder",action:"create",path:"remote"},"0","1");
+  const guard={vaultId:vault,deviceId:device,contentKey:s.key,keyFor:async()=>s.key,isActive:()=>true},fileId="40000000-0000-4000-8000-000000000002",operationId=crypto.randomUUID();
+  const context={vaultId:vault,deviceId:device,fileId,operationId,baseRevision:"0",kind:"put",payloadFormat:3};
+  const encrypted=await sealV2(s.key,context,new TextEncoder().encode(JSON.stringify({version:4,type:"folder",action:"create",path:"other"})));
+  const pending={operationId,fileId,baseRevision:"0",kind:"put",protocolVersion:2,payloadFormat:3,nonce:encodeBase64(encrypted.nonce),ciphertext:encodeBase64(encrypted.ciphertext)};
+  await assert.rejects(assertPendingPathsDisjoint(guard,remote,[pending]),/requires review/);
+  const valid=await sealFolderOperationV2(s.key,vault,device,fileId,"0",{version:4,type:"folder",action:"create",path:"other"});
+  await assert.rejects(assertPendingPathsDisjoint({...guard,deviceId:crypto.randomUUID()},remote,[valid]),/requires review/);
+});
+test("v2 pending file moves fence either endpoint of a reviewed folder",async()=>{
+  const s=await setup(),remote=await s.revision({version:4,type:"folder",action:"create",path:"remote"},"0","1");
+  const guard={vaultId:vault,deviceId:device,contentKey:s.key,keyFor:async()=>s.key,isActive:()=>true},fileId="40000000-0000-4000-8000-000000000002";
+  for(const [from,path,conflicts] of [["other/a.md","other/b.md",false],["other/a.md","remote/b.md",true],["remote/a.md","other/b.md",true]]){
+    const operationId=crypto.randomUUID(),kind="put",payload={version:3,type:"move",from,path,format:"markdown",content:"synthetic"};
+    const encrypted=await sealV2(s.key,{vaultId:vault,deviceId:device,fileId,operationId,baseRevision:"1",kind,payloadFormat:3},new TextEncoder().encode(JSON.stringify(payload)));
+    const pending={operationId,fileId,baseRevision:"1",kind,protocolVersion:2,payloadFormat:3,nonce:encodeBase64(encrypted.nonce),ciphertext:encodeBase64(encrypted.ciphertext)};
+    if(conflicts)await assert.rejects(assertPendingPathsDisjoint(guard,remote,[pending]),/Pending path conflicts/);
+    else await assertPendingPathsDisjoint(guard,remote,[pending]);
+  }
 });
 test("review proof, visible contents and catalog descendants block application",async()=>{
   const s=await setup(),rev=await s.revision({version:4,type:"folder",action:"create",path:"a"},"0","1"),applier=s.applier();

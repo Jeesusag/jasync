@@ -1,10 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sealPathOperation,openPathOperation } from "../src/path-operation.ts";
-import { seal } from "../src/crypto.ts";
+import { sealPathOperation,openPathOperation,openPathOperationV2 } from "../src/path-operation.ts";
+import { seal,sealV2 } from "../src/crypto.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",file="40000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
 const revision=op=>({cursor:"2",file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
+test("version 2 path operations bind the format, sender and validated body",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),operationId=crypto.randomUUID(),payload={version:3,type:"move",from:"a.md",path:"b.md",format:"markdown",content:"synthetic"};
+  const encrypted=await sealV2(key,{vaultId:vault,deviceId:device,fileId:file,operationId,baseRevision:"1",kind:"put",payloadFormat:3},new TextEncoder().encode(JSON.stringify(payload)));
+  const op={operationId,fileId:file,baseRevision:"1",kind:"put",protocolVersion:2,nonce:Buffer.from(encrypted.nonce).toString("base64"),ciphertext:Buffer.from(encrypted.ciphertext).toString("base64")},r={...revision(op),payload_format:3};
+  assert.deepEqual(await openPathOperationV2(key,vault,r),payload);
+  for(const invalid of [{...r,payload_format:4},{...r,device_id:crypto.randomUUID()},{...r,extra:true}])await assert.rejects(openPathOperationV2(key,vault,invalid));
+});
 test("move and delete payloads authenticate file identity and base revision",async()=>{
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
   for(const payload of [{version:3,type:"move",from:"a.md",path:"b.md",format:"markdown",content:"synthetic"},{version:3,type:"delete",path:"a.md"}]){

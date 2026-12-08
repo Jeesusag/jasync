@@ -1,4 +1,4 @@
-import { open,seal } from "./crypto.ts";
+import { open,openV2,seal } from "./crypto.ts";
 import { parseFlatJson } from "./flat-json.ts";
 import { excludedPath } from "./scan.ts";
 import { validatePath } from "./paths.ts";
@@ -6,6 +6,8 @@ import { decodeBase64,encodeBase64 as encode,isCanonicalBase64 } from "./base64.
 import { maxAttachmentBytes } from "./attachment-payload.ts";
 import type { PendingOperation } from "./queue";
 import type { RemoteRevision } from "./transport";
+import { validCompatibleRevision } from "./transport-v2.ts";
+import type { RemoteRevisionV2 } from "./transport-v2";
 
 export type PathOperation =
   | {version:3;type:"move";from:string;path:string;format:"markdown"|"attachment";content:string}
@@ -54,6 +56,17 @@ export async function sealPathOperation(key:CryptoKey,vaultId:string,fileId:stri
 export async function openPathOperation(key:CryptoKey,vaultId:string,revision:RemoteRevision,configDir=".obsidian"):Promise<PathOperation>{
   if(revision.protocol_version!==1 || !base.test(revision.base_revision) || BigInt(revision.base_revision)>9223372036854775807n)throw new Error("Invalid path operation base");
   const plain=await open(key,{vaultId,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind},{version:1,nonce:decode(revision.nonce,12),ciphertext:decode(revision.ciphertext,maxPlain+16)});
+  try{
+    const value:unknown=parseFlatJson(new TextDecoder("utf-8",{fatal:true}).decode(plain));validatePathOperation(value,configDir);
+    if((value.type==="delete"?"delete":"put")!==revision.kind)throw new Error("Path operation kind mismatch");
+    return value;
+  }finally{plain.fill(0);}
+}
+
+/** Version 2 requires the authenticated format label to agree with the body. */
+export async function openPathOperationV2(key:CryptoKey,vaultId:string,revision:RemoteRevisionV2,configDir=".obsidian"):Promise<PathOperation>{
+  if(!validCompatibleRevision(revision) || revision.protocol_version!==2 || revision.payload_format!==3 || !base.test(revision.base_revision) || BigInt(revision.base_revision)>9223372036854775807n)throw new Error("Invalid path operation base");
+  const plain=await openV2(key,{vaultId,deviceId:revision.device_id,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind,payloadFormat:3},{version:2,nonce:decode(revision.nonce,12),ciphertext:decode(revision.ciphertext,maxPlain+16)});
   try{
     const value:unknown=parseFlatJson(new TextDecoder("utf-8",{fatal:true}).decode(plain));validatePathOperation(value,configDir);
     if((value.type==="delete"?"delete":"put")!==revision.kind)throw new Error("Path operation kind mismatch");

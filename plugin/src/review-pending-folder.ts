@@ -4,14 +4,17 @@ import type { FolderRevisionApplier } from "./folder-revision-applier";
 import { assertObservedPathsDisjoint,assertPendingPathsDisjoint } from "./folder-pending-paths.ts";
 import type { ObservedPathJournal } from "./observed-path-journal";
 import type { LockedPathGuard } from "./locked-path-guard";
+import type { CompatibleRevision } from "./transport-v2";
+import type { CompatibleFolderRevision } from "./folder-operation";
 
 /** Complete an explicitly reviewed, already staged empty-folder revision.
  * The caller must serialize all vault activity, including other journal
  * instances. This is experimental and does not negotiate compatibility. */
-export async function applyPendingFolderReview(download:DownloadJournal,outgoing:OperationJournal,applier:FolderRevisionApplier,approvedProof:string,isActive:()=>boolean,pathState:{observed:ObservedPathJournal;locked:LockedPathGuard},pendingPathOptions?:Parameters<typeof assertPendingPathsDisjoint>[0]):Promise<void>{
+export async function applyPendingFolderReview(download:DownloadJournal<CompatibleRevision>,outgoing:OperationJournal,applier:FolderRevisionApplier,approvedProof:string,isActive:()=>boolean,pathState:{observed:ObservedPathJournal;locked:LockedPathGuard},pendingPathOptions?:Parameters<typeof assertPendingPathsDisjoint>[0]):Promise<void>{
   const check=()=>{if(!isActive())throw new Error("Sync session closed");};check();download.claim();
   try{
-    const revision=download.snapshot().inflight;if(!revision)throw new Error("Pending folder revision unavailable");
+    const staged=download.snapshot().inflight;if(!staged || (staged.protocol_version===2 && staged.payload_format!==4))throw new Error("Pending folder revision unavailable");
+    const revision=staged as CompatibleFolderRevision;
     const checkPaths=async()=>{
       const locked=await pathState.locked.snapshot(),observed=await pathState.observed.snapshot();check();
       if(locked.dirty || observed.overflowed)throw new Error("Observed path changes require reconciliation before folder review");

@@ -4,10 +4,13 @@ import { sealFolderOperationV2,openFolderOperationV2 } from "../src/folder-opera
 import { TransportV2 } from "../src/transport-v2.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { Uploader } from "../src/upload.ts";
-import { DownloadJournal,Downloader } from "../src/download.ts";
+import { DownloadJournal } from "../src/download.ts";
 import { EncryptedFolderIndex } from "../src/encrypted-folder-index.ts";
 import { EncryptedCatalog } from "../src/catalog.ts";
 import { FolderRevisionApplier,previewFolderRevision } from "../src/folder-revision-applier.ts";
+import { applyPendingFolderReview } from "../src/review-pending-folder.ts";
+import { ObservedPathJournal } from "../src/observed-path-journal.ts";
+import { LockedPathGuard } from "../src/locked-path-guard.ts";
 
 const { JASYNC_LIVE_VAULT:vault, JASYNC_LIVE_DEVICE:device, JASYNC_LIVE_TOKEN:token, JASYNC_LIVE_URL:url } = process.env;
 const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
@@ -27,6 +30,8 @@ const reopened=await OperationJournal.load(storage);assert.deepEqual(await reope
 assert.deepEqual(await new Uploader(reopened,transport).flush(),{sent:1,remaining:0});
 const revision=await transport.revision("1");
 assert.deepEqual(await transport.changes("0"),[revision]);
+const unrelated=await sealFolderOperationV2(key,vault,device,"ea000000-0000-4000-8000-000000000007","0",{version:4,type:"folder",action:"create",path:"synthetic-other"});
+await reopened.enqueue(unrelated);
 const incoming={data:null,writes:0,failAt:3,async read(){return this.data;},async replace(value){if(++this.writes===this.failAt)throw new Error("synthetic disk failure");this.data=value;}};
 const journalV2=await DownloadJournal.loadV2(incoming);let applied=0;
 const indexKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),catalogKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
@@ -34,14 +39,20 @@ const indexStore={data:null,async read(){return this.data;},async replace(value)
 const catalog=()=>new EncryptedCatalog(catalogStore,catalogKey,vault,device,".obsidian",true),index=()=>new EncryptedFolderIndex(indexStore,indexKey,vault,op.fileId);
 const view={async listEntries(){return [{path:payload.path,kind:"folder"}];}};
 const folderApplier=()=>new FolderRevisionApplier(vault,view,catalog(),async()=>index(),async()=>key,()=>true),proof=(await previewFolderRevision(key,vault,revision)).proof;
-const applier={apply:async item=>{applied++;await folderApplier().applyReviewed(item,proof);}};
-await assert.rejects(new Downloader(journalV2,transport,applier).drain());
+const applier={applyReviewed:async(item,approved)=>{applied++;await folderApplier().applyReviewed(item,approved);}};
+const empty=()=>({data:null,async read(){return this.data;},async replace(value){this.data=value;}});
+const intentKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+const pathState={observed:new ObservedPathJournal(empty(),intentKey,vault,device),locked:new LockedPathGuard(empty())};
+const guard={vaultId:vault,deviceId:device,contentKey:key,keyFor:async()=>key,isActive:()=>true};
+await journalV2.stage(revision);
+await assert.rejects(applyPendingFolderReview(journalV2,reopened,applier,proof,()=>true,pathState,guard));
 assert.equal((await index().get()).revision,"1");assert.deepEqual(await catalog().list(),[]);
 catalogStore.fail=false;let recovered=await DownloadJournal.loadV2(incoming);assert.deepEqual(recovered.snapshot().inflight,revision);
-await assert.rejects(new Downloader(recovered,transport,applier).drain());
+await assert.rejects(applyPendingFolderReview(recovered,reopened,applier,proof,()=>true,pathState,guard));
 assert.equal((await catalog().list())[0].path,payload.path);
 incoming.failAt=0;recovered=await DownloadJournal.loadV2(incoming);
-assert.deepEqual(recovered.snapshot().inflight,revision);assert.equal(await new Downloader(recovered,transport,applier).drain(),1);assert.equal(applied,3);
+assert.deepEqual(recovered.snapshot().inflight,revision);await applyPendingFolderReview(recovered,reopened,applier,proof,()=>true,pathState,guard);assert.equal(recovered.snapshot().cursor,"1");assert.equal(applied,3);
+assert.deepEqual(await reopened.pending(),[unrelated]);
 await assert.rejects(DownloadJournal.load(incoming));
 assert.deepEqual(await transport.history(op.fileId),[revision]);
 assert.deepEqual(await transport.snapshot(),{cut:"1",items:[revision],nextAfter:op.fileId});
