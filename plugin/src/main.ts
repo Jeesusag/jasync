@@ -371,7 +371,7 @@ export default class JasyncPlugin extends Plugin {
   recoveryTransport():Transport {
     const link=this.deviceLink;if(!link)throw new Error("Device not linked");
     const token=this.app.secretStorage.getSecret(link.secretId);if(!token)throw new Error("Device credential unavailable");
-    return new Transport(link.serverUrl,link.vaultId,token,strictRequester,link.serverUrl.startsWith("http://"));
+    return new Transport(link.serverUrl,link.vaultId,token,strictRequester,link.serverUrl.startsWith("http://"),link.deviceId);
   }
 
   async syntheticProbe():Promise<string> {

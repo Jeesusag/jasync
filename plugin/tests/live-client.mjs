@@ -45,7 +45,7 @@ const transport=new Transport(url,vault,token,async request=>{
   const text=await response.text();
   if(request.method==="POST" && lost && response.ok){lost=false;throw new Error("simulated lost acknowledgement");}
   return {status:response.status,text};
-},true);
+},true,writerId);
 await transport.storeRecovery(recovery.envelope);
 const requester=async request=>{
   const response=await fetch(request.url,{method:request.method,headers:request.headers,body:request.body,redirect:"error"});
@@ -56,7 +56,7 @@ class Settings {link=null;async get(){return this.link;}async save(value){this.l
 const secrets=new SecretStore(), settings=new Settings();
 const link=await new LinkCoordinator(secrets,settings,requester).link(url,process.env.JASYNC_LIVE_CODE,true);
 assert.equal(link.vaultId,vault);assert.ok(!JSON.stringify(settings.link).includes(process.env.JASYNC_LIVE_CODE));
-const second=new Transport(url,vault,secrets.getSecret(link.secretId),requester,true);
+const second=new Transport(url,vault,secrets.getSecret(link.secretId),requester,true,link.deviceId);
 const ticket=await second.eventTicket(),socket=new WebSocket(second.eventURL());
 assert.ok(!second.eventURL().includes(ticket));
 let readyResolve,changedResolve;

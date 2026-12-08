@@ -69,9 +69,10 @@ export class Transport {
   private readonly vault: string;
   private readonly token: string;
   private readonly request: Requester;
-  constructor(base: string, vault: string, token: string, request: Requester, allowLoopbackHttp = false) {
-    if (!uuid.test(vault) || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error("Invalid server configuration");
-    this.root = serverRoot(base,allowLoopbackHttp); this.vault = vault; this.token = token; this.request = request;
+  private readonly device: string | undefined;
+  constructor(base: string, vault: string, token: string, request: Requester, allowLoopbackHttp = false, device?:string) {
+    if (!uuid.test(vault) || !/^[A-Za-z0-9_-]{43}$/.test(token) || (device!==undefined && !uuid.test(device))) throw new Error("Invalid server configuration");
+    this.root = serverRoot(base,allowLoopbackHttp); this.vault = vault; this.token = token; this.request = request;this.device=device;
   }
   private async call(method: "GET" | "POST" | "PUT", endpoint: string, body?: string, noContent = false, revisionAck = false): Promise<unknown> {
     const headers: Record<string,string> = {Authorization: `Bearer ${this.token}`, Accept: "application/json"};
@@ -92,7 +93,10 @@ export class Transport {
     try{result=await this.call("POST","operations",body,false,true);}
     catch(error){if(error instanceof TransportError && error.status===409)throw new RevisionConflictError();throw error;}
     if (!result || typeof result !== "object" || !validCursor((result as {cursor?: unknown}).cursor) || (result as {cursor:string}).cursor === "0") throw new Error("Invalid server response");
-    return (result as {cursor:string}).cursor;
+    const cursor=(result as {cursor:string}).cursor;
+    const revision=await this.revision(cursor);
+    if(revision.file_id!==op.fileId || revision.operation_id!==op.operationId || (this.device!==undefined && revision.device_id!==this.device) || revision.base_revision!==op.baseRevision || revision.kind!==op.kind || revision.protocol_version!==op.protocolVersion || revision.nonce!==op.nonce || revision.ciphertext!==op.ciphertext)throw new Error("Confirmed revision does not match queued operation");
+    return cursor;
   }
   /** Fail closed before exchanging revisions with an incompatible server. */
   async requireSyncCapabilities():Promise<void>{

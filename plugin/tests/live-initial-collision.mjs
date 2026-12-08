@@ -22,9 +22,9 @@ const remoteValue=binary?Uint8Array.of(0,128,255):"remote fixture",queuedValue=b
 const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32)));
 const key=await deriveDeviceKey(root,vaultId,remoteDeviceId,"content");
 const requester=async request=>{const response=await fetch(request.url,{method:request.method,headers:request.headers,body:request.body,redirect:"error"});return {status:response.status,text:await response.text()};};
-const remoteServer=new Transport(process.env.JASYNC_LIVE_URL,vaultId,process.env.JASYNC_LIVE_TOKEN,requester,true);
-const server=new Transport(process.env.JASYNC_LIVE_URL,vaultId,process.env.JASYNC_LIVE_TOKEN_2,requester,true);
-const freshServer=new Transport(process.env.JASYNC_LIVE_URL,vaultId,process.env.JASYNC_LIVE_TOKEN_3,requester,true);
+const remoteServer=new Transport(process.env.JASYNC_LIVE_URL,vaultId,process.env.JASYNC_LIVE_TOKEN,requester,true,remoteDeviceId);
+const server=new Transport(process.env.JASYNC_LIVE_URL,vaultId,process.env.JASYNC_LIVE_TOKEN_2,requester,true,deviceId);
+const freshServer=new Transport(process.env.JASYNC_LIVE_URL,vaultId,process.env.JASYNC_LIVE_TOKEN_3,requester,true,freshDeviceId);
 const b64=bytes=>btoa(Array.from(bytes,byte=>String.fromCharCode(byte)).join(""));
 const context={vaultId,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"};
 const sealed=await seal(key,context,binary?encodeAttachment(path,remoteValue):new TextEncoder().encode(JSON.stringify({version:1,path,content:remoteValue})));

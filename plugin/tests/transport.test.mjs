@@ -6,17 +6,19 @@ import { Uploader } from "../src/upload.ts";
 
 const vault="10000000-0000-4000-8000-000000000001", token="A".repeat(43);
 const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
+const device="20000000-0000-4000-8000-000000000001",confirmed={cursor:"1",file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
 test("sends stable encrypted operations and scopes authentication",async()=>{
-  const requests=[]; const t=new Transport("https://example.test",vault,token,async r=>{requests.push(r);return {status:200,text:'{"cursor":"1"}'};});
+  const requests=[]; const t=new Transport("https://example.test",vault,token,async r=>{requests.push(r);return {status:200,text:r.method==="POST"?'{"cursor":"1"}':JSON.stringify(confirmed)};},false,device);
   assert.equal(await t.submit(op),"1"); assert.equal(await t.submit(op),"1");
-  assert.equal(requests[0].body,requests[1].body); assert.equal(requests[0].headers.Authorization,`Bearer ${token}`);
+  assert.equal(requests[0].body,requests[2].body); assert.equal(requests[0].headers.Authorization,`Bearer ${token}`);
   assert.equal(requests[0].url,`https://example.test/v1/vaults/${vault}/operations`);
+  assert.equal(requests[1].url,`https://example.test/v1/vaults/${vault}/revisions/1`);
   assert.ok(!requests[0].url.includes(token));
 });
 test("ambiguous revision acknowledgements never confirm queued operations",async()=>{
   const storage={data:null,async read(){return this.data;},async replace(value){this.data=value;}};
   const journal=await OperationJournal.load(storage);await journal.enqueue(op);
-  let response;const transport=new Transport("https://example.test",vault,token,async()=>response);
+  let response;const transport=new Transport("https://example.test",vault,token,async request=>request.method==="POST"?response:{status:200,text:JSON.stringify(confirmed)},false,device);
   const uploader=new Uploader(journal,transport);
   for(const invalid of [
     {status:202,text:'{"cursor":"1"}'},
@@ -32,6 +34,21 @@ test("ambiguous revision acknowledgements never confirm queued operations",async
   }
   response={status:200,text:' { "cursor" : "1" }\n'};
   assert.equal((await uploader.flush()).sent,1);assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[]);
+});
+test("readback errors or a different confirmed revision preserve the queued ciphertext",async()=>{
+  const storage={data:null,async read(){return this.data;},async replace(value){this.data=value;}};
+  const journal=await OperationJournal.load(storage);await journal.enqueue(op);let readback=confirmed,fail=false,posts=[];
+  const transport=new Transport("https://example.test",vault,token,async request=>{
+    if(request.method==="POST"){posts.push(request.body);return {status:200,text:'{"cursor":"1"}'};}
+    return fail?{status:503,text:"unavailable"}:{status:200,text:JSON.stringify(readback)};
+  },false,device),uploader=new Uploader(journal,transport);
+  for(const changed of [{file_id:crypto.randomUUID()},{operation_id:crypto.randomUUID()},{device_id:crypto.randomUUID()},{nonce:"BBBBBBBBBBBBBBBB"},{ciphertext:"AQAAAAAAAAAAAAAAAAAAAA=="}]){
+    readback={...confirmed,...changed};await assert.rejects(uploader.flush(),/does not match/);
+    assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[op]);
+  }
+  fail=true;await assert.rejects(uploader.flush(),TransportError);assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[op]);
+  fail=false;readback=confirmed;assert.equal((await uploader.flush()).sent,1);
+  assert.equal(new Set(posts).size,1);assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[]);
 });
 test("cancellation requires an exact acknowledgement and preserves ambiguous outcomes",async()=>{
   const requests=[];let response={status:204,text:""};

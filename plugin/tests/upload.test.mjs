@@ -12,6 +12,7 @@ test("lost acknowledgement retries identical bytes after restart",async()=>{
   const storage=new Storage(), journal=await OperationJournal.load(storage); await journal.enqueue(op);
   let lost=true, writes=0; const committed=new Map(); const calls=[];
   const transport=new Transport("https://example.test",vault,token,async req=>{
+    if(req.method==="GET")return {status:200,text:JSON.stringify({cursor:"1",file_id:op.fileId,operation_id:op.operationId,device_id:"20000000-0000-4000-8000-000000000001",base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext})};
     calls.push(req.body); const body=JSON.parse(req.body);
     if(!committed.has(body.operation_id)){committed.set(body.operation_id,req.body);writes++;}
     else assert.equal(committed.get(body.operation_id),req.body);
