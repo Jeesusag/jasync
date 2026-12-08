@@ -247,6 +247,20 @@ func TestRestoredSyntheticRevision(t *testing.T) {
 	if err = tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
+	for _, statement := range []string{`UPDATE revisions SET ciphertext=ciphertext WHERE vault_id=$1`, `DELETE FROM operation_dispositions WHERE vault_id=$1`} {
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, mutationErr := tx.Exec(ctx, statement, v)
+		if err = tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var rejected *pgconn.PgError
+		if !errors.As(mutationErr, &rejected) || rejected.Code != "55000" {
+			t.Fatalf("restored history protection missing: %v", mutationErr)
+		}
+	}
 	var salt, recoveryNonce, wrapped []byte
 	if err = conn.QueryRow(ctx, `SELECT salt,nonce,ciphertext FROM vault_recovery_envelopes WHERE vault_id=$1`, v).Scan(&salt, &recoveryNonce, &wrapped); err != nil {
 		t.Fatal(err)

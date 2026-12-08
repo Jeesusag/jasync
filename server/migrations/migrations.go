@@ -27,12 +27,15 @@ var cancelledOperations string
 //go:embed 005_operation_dispositions.sql
 var operationDispositions string
 
+//go:embed 006_immutable_operation_history.sql
+var immutableOperationHistory string
+
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
 
 func migrationVersions() []string {
-	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions}
+	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory}
 }
 
 // Verify is read-only: a server must not advertise features against an

@@ -138,4 +138,43 @@ func TestCancellationAndDelayedSubmissionAreSerialized(t *testing.T) {
 			t.Fatalf("legacy race: write=%v cancel=%v", writeErr, cancelErr)
 		}
 	}
+	// Mutation checks execute inside rolled-back transactions, including the
+	// unexpected-success path, so the synthetic history is never destroyed.
+	for _, statement := range []string{
+		`UPDATE revisions SET ciphertext=ciphertext WHERE vault_id=$1`,
+		`DELETE FROM revisions WHERE vault_id=$1`,
+		`UPDATE cancelled_operations SET operation_id=operation_id WHERE vault_id=$1`,
+		`DELETE FROM cancelled_operations WHERE vault_id=$1`,
+		`UPDATE operation_dispositions SET disposition=disposition WHERE vault_id=$1`,
+		`DELETE FROM operation_dispositions WHERE vault_id=$1`,
+		`UPDATE operations SET request_hash=request_hash WHERE vault_id=$1`,
+		`DELETE FROM operations WHERE vault_id=$1`,
+	} {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, mutationErr := tx.Exec(ctx, statement, v)
+		if err = tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var rejected *pgconn.PgError
+		if !errors.As(mutationErr, &rejected) || rejected.Code != "55000" {
+			t.Fatalf("history mutation was not rejected: %s: %v", statement, mutationErr)
+		}
+	}
+	for _, table := range []string{"cancelled_operations", "operation_dispositions", "operations"} {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, mutationErr := tx.Exec(ctx, "TRUNCATE "+pgx.Identifier{table}.Sanitize())
+		if err = tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var rejected *pgconn.PgError
+		if !errors.As(mutationErr, &rejected) || rejected.Code != "55000" {
+			t.Fatalf("history truncate was not rejected: %s: %v", table, mutationErr)
+		}
+	}
 }
