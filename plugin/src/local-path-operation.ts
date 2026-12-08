@@ -105,6 +105,15 @@ async function enqueueFolderChange(source:PathOperationSource,catalog:EncryptedC
     ciphertextChars+=operation.ciphertext.length;if(ciphertextChars>40_000_000)throw new Error("Folder move exceeds the encrypted batch size limit");
     operations.push(operation);
   }
+  // A later descendant may have changed an earlier destination while the
+  // encrypted batch was prepared. Re-read each authenticated base and file
+  // before publishing any part of the batch.
+  if(to!==null)for(let i=0;i<entries.length;i++){
+    const entry=entries[i],base=await (await indexFor(entry.fileId)).get();
+    if(!base || base.deleted || base.path!==entry.path || base.revision!==operations[i].baseRevision)throw new Error("Folder move base changed; review required");
+    const format=entry.path.toLowerCase().endsWith(".md")?"markdown":"attachment";
+    if(await source.readContent(to+entry.path.slice(from.length),format)!==base.content)throw new Error("Moved file changed; review required");
+  }
   // Preparing encrypted operations can take time. Do not queue deletion if
   // any descendant, including an untracked one, reappeared during preparation.
   const currentPaths=await source.listPaths(),currentEntries=await catalog.list();

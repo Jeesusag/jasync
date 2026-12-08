@@ -84,6 +84,23 @@ test("folder move queues every validated descendant together and leaves no prefi
   assert.equal(await enqueueFolderMove(s.source,s.catalog,async id=>indices.get(id),journal,s.content,vault,"folder","renamed"),2);
   assert.equal((await (await OperationJournal.load(s.store)).pending()).length,2);
 });
+test("folder move detects later edits and changed bases before enqueueing",async()=>{
+  const s=await setup(),indices=new Map();
+  for(const [path,content] of [["folder/a.md","base"],["folder/b.bin","YmFzZQ=="]]){
+    const entry=await s.catalog.reserve(path),index=new EncryptedIndex(new Storage(),s.indexKey,vault,entry.fileId);
+    await index.put({fileId:entry.fileId,revision:"1",path,content},null);await s.journal.advanceBase(entry.fileId,"1");indices.set(entry.fileId,index);
+  }
+  const contents=new Map([["renamed/a.md","base"],["renamed/b.bin","YmFzZQ=="]]);s.source.paths=[...contents.keys()];
+  let mutate=true;
+  s.source.readContent=async path=>{if(path==="renamed/b.bin" && mutate){mutate=false;contents.set("renamed/a.md","later edit");}return contents.get(path);};
+  const run=()=>enqueueFolderMove(s.source,s.catalog,async id=>indices.get(id),s.journal,s.content,vault,"folder","renamed");
+  await assert.rejects(run(),/Moved file changed/);assert.deepEqual(await (await OperationJournal.load(s.store)).pending(),[]);
+  assert.equal(contents.get("renamed/a.md"),"later edit");
+  contents.set("renamed/a.md","base");mutate=true;
+  const first=(await s.catalog.list()).find(entry=>entry.path==="folder/a.md"),firstIndex=indices.get(first.fileId);
+  s.source.readContent=async path=>{if(path==="renamed/b.bin" && mutate){mutate=false;await firstIndex.put({fileId:first.fileId,revision:"2",path:first.path,content:"base"},"1");}return contents.get(path);};
+  await assert.rejects(run(),/Folder move base changed/);assert.deepEqual(await (await OperationJournal.load(s.store)).pending(),[]);
+});
 test("folder deletion refuses a descendant that reappears during preparation",async()=>{
   const s=await setup(),path="folder/a.md",entry=await s.catalog.reserve(path);
   const index=new EncryptedIndex(new Storage(),s.indexKey,vault,entry.fileId);
