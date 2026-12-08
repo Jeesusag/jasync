@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ObservedPathJournal } from "../src/observed-path-journal.ts";
 import { ObservedPathWorker } from "../src/observed-path-worker.ts";
+import { recordObservedMove,recordObservedDelete,recordObservedFolderChange } from "../src/local-path-operation.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -30,4 +31,19 @@ test("review and unexpected action errors never advance the durable head",async(
   assert.equal(await worker.process(),"review");assert.equal((await worker.snapshot()).events.length,1);
   const broken=s.open(async()=>{throw new Error("cannot verify");});await assert.rejects(broken.process(),/cannot verify/);
   assert.equal((await s.open(async()=>"recorded").snapshot()).events.length,1);
+});
+
+test("session invalidation during catalog inspection preserves every kind of observed event",async()=>{
+  const cases=[{type:"move",from:"old.md",to:"new.md"},{type:"delete",path:"old.md"},
+    {type:"folder-move",from:"old",to:"new"},{type:"folder-delete",path:"old"}];
+  for(const event of cases){
+    const s=await setup(),key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);let active=true;
+    let interrupt=true;
+    const options={vaultId:vault,deviceId:device,configDir:".obsidian",isActive:()=>active,deviceKey:async()=>key,
+      storage:prefix=>({read:async()=>{if(interrupt && prefix.startsWith("cat-"))active=false;return null;},replace:async()=>{throw new Error("unexpected write");}})};
+    const worker=s.open(item=>item.type==="move"?recordObservedMove(options,item.from,item.to):item.type==="delete"?recordObservedDelete(options,item.path):recordObservedFolderChange(options,item));
+    await worker.record(event);await assert.rejects(worker.process(),/Sync session closed/);
+    assert.deepEqual((await worker.snapshot()).events.map(item=>item.event),[event]);
+    active=true;interrupt=false;assert.equal(await worker.process(),"untracked");assert.equal((await worker.snapshot()).events.length,0);
+  }
 });

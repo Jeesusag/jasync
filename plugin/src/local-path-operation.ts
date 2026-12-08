@@ -154,48 +154,48 @@ export async function enqueueExplicitPathChange(options:SyncEngineOptions,change
 
 /** A reliable vault rename event is only a hint until checked against the catalog and base. */
 export async function recordObservedMove(options:SyncEngineOptions,from:string,to:string):Promise<"recorded"|"untracked"|"review"|"deferred">{
-  if(!options.isActive())throw new Error("Sync session closed");
+  const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};check();
   const suffix=options.deviceId.replace(/-/g,"");
-  if(snapshotPending(await options.storage(`snap-${suffix}`).read()))return "review";
-  if((await DownloadJournal.load(options.storage(`in-${suffix}`))).snapshot().inflight)return "review";
+  if(snapshotPending(await options.storage(`snap-${suffix}`).read())){check();return "review";}
+  if((await DownloadJournal.load(options.storage(`in-${suffix}`))).snapshot().inflight){check();return "review";}
   const key=await options.deviceKey(options.deviceId,"catalog");
   const catalog=new Catalog(options.storage(`cat-${suffix}`),key,options.vaultId,options.deviceId,options.configDir);
-  const entry=(await catalog.list()).find(entry=>entry.path===from);if(!entry)return "untracked";
-  if((await (await Journal.load(options.storage(`out-${suffix}`))).pending()).some(op=>op.fileId===entry.fileId))return "deferred";
+  const entry=(await catalog.list()).find(entry=>entry.path===from);if(!entry){check();return "untracked";}
+  if((await (await Journal.load(options.storage(`out-${suffix}`))).pending()).some(op=>op.fileId===entry.fileId)){check();return "deferred";}
   await enqueueExplicitPathChange(options,{type:"move",from,to});return "recorded";
 }
 
 /** A loaded-vault delete event is evidence to validate, not a missing-scan inference. */
 export async function recordObservedDelete(options:SyncEngineOptions,path:string):Promise<"recorded"|"untracked"|"review"|"deferred">{
-  if(!options.isActive())throw new Error("Sync session closed");
+  const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};check();
   const suffix=options.deviceId.replace(/-/g,"");
-  if(snapshotPending(await options.storage(`snap-${suffix}`).read()))return "review";
-  if((await DownloadJournal.load(options.storage(`in-${suffix}`))).snapshot().inflight)return "review";
+  if(snapshotPending(await options.storage(`snap-${suffix}`).read())){check();return "review";}
+  if((await DownloadJournal.load(options.storage(`in-${suffix}`))).snapshot().inflight){check();return "review";}
   const key=await options.deviceKey(options.deviceId,"catalog");
   const catalog=new Catalog(options.storage(`cat-${suffix}`),key,options.vaultId,options.deviceId,options.configDir);
-  const entry=(await catalog.list()).find(entry=>entry.path===path);if(!entry)return "untracked";
-  if((await (await Journal.load(options.storage(`out-${suffix}`))).pending()).some(op=>op.fileId===entry.fileId))return "deferred";
+  const entry=(await catalog.list()).find(entry=>entry.path===path);if(!entry){check();return "untracked";}
+  if((await (await Journal.load(options.storage(`out-${suffix}`))).pending()).some(op=>op.fileId===entry.fileId)){check();return "deferred";}
   const indexKey=await options.deviceKey(options.deviceId,"index");
   const base=await new Index(options.storage(`idx-${suffix}-${entry.fileId.replace(/-/g,"")}`),indexKey,options.vaultId,entry.fileId,options.configDir).get();
-  if(base?.deleted)return "untracked";
+  if(base?.deleted){check();return "untracked";}
   await enqueueExplicitPathChange(options,{type:"delete",path});return "recorded";
 }
 
 /** Folder events may overlap child events; wait for queued children first. */
 export async function recordObservedFolderChange(options:SyncEngineOptions,change:{type:"folder-move";from:string;to:string}|{type:"folder-delete";path:string}):Promise<"recorded"|"untracked"|"review"|"deferred">{
-  if(!options.isActive())throw new Error("Sync session closed");
+  const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};check();
   const suffix=options.deviceId.replace(/-/g,"");
-  if(snapshotPending(await options.storage(`snap-${suffix}`).read()) || (await DownloadJournal.load(options.storage(`in-${suffix}`))).snapshot().inflight)return "review";
+  if(snapshotPending(await options.storage(`snap-${suffix}`).read()) || (await DownloadJournal.load(options.storage(`in-${suffix}`))).snapshot().inflight){check();return "review";}
   const key=await options.deviceKey(options.deviceId,"catalog"),catalog=new Catalog(options.storage(`cat-${suffix}`),key,options.vaultId,options.deviceId,options.configDir);
   const from=change.type==="folder-move"?change.from:change.path;
   let entries=(await catalog.list()).filter(entry=>entry.path.startsWith(from+"/"));
-  if(!entries.length)return "untracked";
+  if(!entries.length){check();return "untracked";}
   const pending=await (await Journal.load(options.storage(`out-${suffix}`))).pending(),pendingIds=new Set(pending.map(op=>op.fileId));
-  if(entries.some(entry=>pendingIds.has(entry.fileId)))return "deferred";
+  if(entries.some(entry=>pendingIds.has(entry.fileId))){check();return "deferred";}
   if(change.type==="folder-delete"){
     const indexKey=await options.deviceKey(options.deviceId,"index"),live=[];
     for(const entry of entries){const base=await new Index(options.storage(`idx-${suffix}-${entry.fileId.replace(/-/g,"")}`),indexKey,options.vaultId,entry.fileId,options.configDir).get();if(!base || base.path!==entry.path)throw new Error("Authenticated base unavailable");if(!base.deleted)live.push(entry);}
-    entries=live;if(!entries.length)return "untracked";
+    entries=live;if(!entries.length){check();return "untracked";}
   }
   await enqueueExplicitPathChange(options,change);return "recorded";
 }
