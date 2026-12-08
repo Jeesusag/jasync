@@ -9,6 +9,10 @@ import { DownloadJournal } from "../src/download.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { applyPendingFolderReview } from "../src/review-pending-folder.ts";
 import { sealPathOperation } from "../src/path-operation.ts";
+import { assertPendingPathsDisjoint } from "../src/folder-pending-paths.ts";
+import { seal } from "../src/crypto.ts";
+import { encodeAttachment } from "../src/attachment-payload.ts";
+import { encodeBase64 } from "../src/base64.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001",folder="40000000-0000-4000-8000-000000000001";
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -102,4 +106,32 @@ test("a queued move with an uncataloged destination blocks folder review",async(
   const move=await sealPathOperation(s.key,vault,file,"1",{version:3,type:"move",from:"old.md",path:"a/new.md",format:"markdown",content:"synthetic"});await outgoing.enqueue(move);s.view.entries=[{path:"a",kind:"folder"}];
   await assert.rejects(applyPendingFolderReview(download,outgoing,s.applier(),proof,()=>true),/Pending local operations require reconciliation/);
   assert.deepEqual(await outgoing.pending(),[move]);assert.equal(download.snapshot().cursor,"1");assert.equal(await s.index().get(),null);assert.deepEqual(await s.catalog().list(),[]);
+  const guard={vaultId:vault,deviceId:device,contentKey:s.key,keyFor:async()=>s.key,isActive:()=>true};
+  await assert.rejects(applyPendingFolderReview(download,outgoing,s.applier(),proof,()=>true,guard),/Pending path conflicts/);
+  assert.deepEqual(await outgoing.pending(),[move]);assert.equal(await s.index().get(),null);
+});
+test("authenticated disjoint pending paths allow reviewed folder without losing queued work",async()=>{
+  const s=await setup(),rev=await s.revision({version:4,type:"folder",action:"create",path:"a"},"0","1"),proof=(await previewFolderRevision(s.key,vault,rev)).proof;
+  const download=await DownloadJournal.load(new Storage()),outgoing=await OperationJournal.load(new Storage());await download.stage(rev);
+  const local=await sealFolderOperation(s.key,vault,"40000000-0000-4000-8000-000000000002","0",{version:4,type:"folder",action:"create",path:"elsewhere"});await outgoing.enqueue(local);s.view.entries=[{path:"a",kind:"folder"}];
+  const guard={vaultId:vault,deviceId:device,contentKey:s.key,keyFor:async()=>s.key,isActive:()=>true};
+  await applyPendingFolderReview(download,outgoing,s.applier(),proof,()=>true,guard);assert.deepEqual(await outgoing.pending(),[local]);assert.equal(download.snapshot().cursor,"1");assert.equal((await s.index().get()).path,"a");
+});
+test("unreadable pending operations block selective folder review",async()=>{
+  const s=await setup(),rev=await s.revision({version:4,type:"folder",action:"create",path:"a"},"0","1"),proof=(await previewFolderRevision(s.key,vault,rev)).proof;
+  const download=await DownloadJournal.load(new Storage()),outgoing=await OperationJournal.load(new Storage());await download.stage(rev);
+  const wrongKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),local=await sealFolderOperation(wrongKey,vault,"40000000-0000-4000-8000-000000000002","0",{version:4,type:"folder",action:"create",path:"elsewhere"});await outgoing.enqueue(local);s.view.entries=[{path:"a",kind:"folder"}];
+  const guard={vaultId:vault,deviceId:device,contentKey:s.key,keyFor:async()=>s.key,isActive:()=>true};
+  await assert.rejects(applyPendingFolderReview(download,outgoing,s.applier(),proof,()=>true,guard),/Pending operation requires review/);assert.equal(download.snapshot().cursor,"0");assert.deepEqual(await outgoing.pending(),[local]);assert.equal(await s.index().get(),null);
+});
+test("selective guard authenticates pending notes and attachments and checks their paths",async()=>{
+  const s=await setup(),rev=await s.revision({version:4,type:"folder",action:"create",path:"a"},"0","1"),other="40000000-0000-4000-8000-000000000002";
+  const options={vaultId:vault,deviceId:device,contentKey:s.key,keyFor:async()=>s.key,isActive:()=>true};
+  for(const [path,attachment] of [["a/note.md",false],["elsewhere/note.md",false],["a/image.png",true],["elsewhere/image.png",true]]){
+    const id=crypto.randomUUID(),context={vaultId:vault,fileId:other,operationId:id,baseRevision:"0",kind:"put"};
+    const plain=attachment?encodeAttachment(path,new Uint8Array([1,2,3])):new TextEncoder().encode(JSON.stringify({version:1,path,content:"synthetic"}));
+    const e=await seal(s.key,context,plain),op={operationId:id,fileId:other,baseRevision:"0",kind:"put",protocolVersion:1,nonce:encodeBase64(e.nonce),ciphertext:encodeBase64(e.ciphertext)};
+    if(path.startsWith("a/"))await assert.rejects(assertPendingPathsDisjoint(options,rev,[op]),/Pending path conflicts/);
+    else await assertPendingPathsDisjoint(options,rev,[op]);
+  }
 });

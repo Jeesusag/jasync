@@ -344,7 +344,9 @@ const receivedStorage=new MemoryStorage();receivedStorage.data=JSON.stringify({v
 const receivedJournal=await DownloadJournal.load(receivedStorage);await receivedJournal.stage(receivedFolder);
 const receivedOutgoing=await OperationJournal.load(new MemoryStorage()),receivedCat=new EncryptedCatalog(new MemoryStorage(),folderCatalogKey,vault,writerId,".obsidian",true),receivedIndex=new EncryptedFolderIndex(new MemoryStorage(),folderIndexKey,vault,mixedFolder.fileId);
 const receivedView={async listEntries(){return [{path:"mixed-empty",kind:"folder"}];}},receivedApplier=new FolderRevisionApplier(vault,receivedView,receivedCat,async()=>receivedIndex,async()=>key,()=>true);
-const receivedProof=(await previewFolderRevision(key,vault,receivedFolder)).proof;await applyPendingFolderReview(receivedJournal,receivedOutgoing,receivedApplier,receivedProof,()=>true);
-assert.equal(receivedJournal.snapshot().cursor,receivedFolder.cursor);assert.equal((await receivedIndex.get()).path,"mixed-empty");
+const independentFolder=await sealFolderOperation(key,vault,crypto.randomUUID(),"0",{version:4,type:"folder",action:"create",path:"independent-empty"});await receivedOutgoing.enqueue(independentFolder);
+const receivedProof=(await previewFolderRevision(key,vault,receivedFolder)).proof,guard={vaultId:vault,deviceId:writerId,contentKey:key,keyFor:async()=>key,isActive:()=>true};
+await applyPendingFolderReview(receivedJournal,receivedOutgoing,receivedApplier,receivedProof,()=>true,guard);
+assert.equal(receivedJournal.snapshot().cursor,receivedFolder.cursor);assert.equal((await receivedIndex.get()).path,"mixed-empty");assert.deepEqual(await receivedOutgoing.pending(),[independentFolder]);
 assert.ok(digestRequests>0,"compact revision verification was not exercised");
 console.log("Synthetic TypeScript client exchange passed.");
