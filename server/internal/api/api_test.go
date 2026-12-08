@@ -92,6 +92,48 @@ func TestQuotaResponseIsDistinctFromTransientRateLimit(t *testing.T) {
 		t.Fatalf("quota response: %d %q", w.Code, w.Body.String())
 	}
 }
+
+func TestWriteRejectsAmbiguousJSONBeforeApplying(t *testing.T) {
+	fake := &fakeBackend{}
+	handler := (API{Backend: fake}).Handler()
+	token := make([]byte, 32)
+	token[0] = 42
+	valid := `{"operation_id":"30000000-0000-4000-8000-000000000001","file_id":"40000000-0000-4000-8000-000000000001","base_revision":"0","kind":"put","protocol_version":1,"nonce":"AAAAAAAAAAAAAAAA","ciphertext":"AAAAAAAAAAAAAAAAAAAAAA=="}`
+	cases := []string{
+		strings.TrimSuffix(valid, "}") + `,"kind":"delete"}`,
+		strings.TrimSuffix(valid, "}") + `,"\u006bind":"delete"}`,
+		strings.Replace(valid, `"base_revision":"0",`, "", 1),
+		strings.Replace(valid, `"base_revision":"0"`, `"base_revision":"00"`, 1),
+		strings.Replace(valid, `"base_revision":"0"`, `"base_revision":0`, 1),
+		strings.TrimSuffix(valid, "}") + `,"unknown":1}`,
+		valid + ` {}`,
+	}
+	for _, body := range cases {
+		fake.op = store.Operation{}
+		r := httptest.NewRequest(http.MethodPost, "/v1/vaults/"+vault+"/operations", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusBadRequest || fake.op.ID != "" {
+			t.Fatalf("ambiguous request applied: status %d", w.Code)
+		}
+	}
+}
+
+func TestWriteStillRejectsOversizedBody(t *testing.T) {
+	fake := &fakeBackend{}
+	handler := (API{Backend: fake}).Handler()
+	token := make([]byte, 32)
+	token[0] = 42
+	body := `{"ciphertext":"` + strings.Repeat("A", maxRequest) + `"}`
+	r := httptest.NewRequest(http.MethodPost, "/v1/vaults/"+vault+"/operations", strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusRequestEntityTooLarge || fake.op.ID != "" {
+		t.Fatalf("oversized request: %d", w.Code)
+	}
+}
 func (f *fakeBackend) Changes(_ context.Context, v, d string, after int64, limit int) ([]store.Revision, error) {
 	if f.revoked || v != vault || d != device {
 		return nil, store.ErrUnauthorized

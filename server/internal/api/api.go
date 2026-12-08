@@ -394,6 +394,68 @@ type writeRequest struct {
 	Ciphertext      []byte `json:"ciphertext"`
 }
 
+// Decode each field once. encoding/json otherwise silently accepts duplicate
+// object names, which can make proxies and the server interpret a write
+// differently. Ciphertext is decoded directly without buffering a second copy.
+func decodeWriteRequest(decoder *json.Decoder) (writeRequest, error) {
+	var req writeRequest
+	invalid := errors.New("invalid write request")
+	start, err := decoder.Token()
+	if err != nil {
+		return req, err
+	}
+	if start != json.Delim('{') {
+		return req, invalid
+	}
+	seen := make(map[string]bool, 7)
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return req, err
+		}
+		name, ok := token.(string)
+		if !ok || seen[name] {
+			return req, invalid
+		}
+		seen[name] = true
+		switch name {
+		case "operation_id":
+			err = decoder.Decode(&req.ID)
+		case "file_id":
+			err = decoder.Decode(&req.FileID)
+		case "kind":
+			err = decoder.Decode(&req.Kind)
+		case "protocol_version":
+			err = decoder.Decode(&req.ProtocolVersion)
+		case "nonce":
+			err = decoder.Decode(&req.Nonce)
+		case "ciphertext":
+			err = decoder.Decode(&req.Ciphertext)
+		case "base_revision":
+			var value string
+			if err = decoder.Decode(&value); err == nil {
+				req.Base, err = strconv.ParseInt(value, 10, 64)
+				if err == nil && (req.Base < 0 || strconv.FormatInt(req.Base, 10) != value) {
+					err = invalid
+				}
+			}
+		default:
+			return req, invalid
+		}
+		if err != nil {
+			return req, err
+		}
+	}
+	end, err := decoder.Token()
+	if err != nil {
+		return req, err
+	}
+	if end != json.Delim('}') || len(seen) != 7 {
+		return req, invalid
+	}
+	return req, nil
+}
+
 func (a API) write(w http.ResponseWriter, r *http.Request) {
 	device, ok := a.device(w, r)
 	if !ok {
@@ -401,9 +463,7 @@ func (a API) write(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequest)
 	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	var req writeRequest
-	err := decoder.Decode(&req)
+	req, err := decodeWriteRequest(decoder)
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
