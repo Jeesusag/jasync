@@ -166,6 +166,10 @@ export class OperationJournal {
 
   pendingCount():Promise<number>{return this.run(async()=>this.state.pending.length);}
 
+  confirmedBase(fileId:string):Promise<string>{
+    return this.run(async()=>{if(!uuid.test(fileId))throw new Error("Invalid file identity");return this.state.confirmed[fileId]??"0";});
+  }
+
   enqueue(input: PendingOperation): Promise<void> {
     return this.enqueueBatch([input]);
   }

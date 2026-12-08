@@ -31,6 +31,7 @@ import { FolderRevisionApplier,previewFolderRevision } from "../src/folder-revis
 import { enqueueReviewedFolderOperation } from "../src/local-folder-operation.ts";
 import { FolderOutgoingCommitter } from "../src/folder-outgoing-committer.ts";
 import { MixedOutgoingCommitter } from "../src/mixed-outgoing-committer.ts";
+import { applyPendingFolderReview } from "../src/review-pending-folder.ts";
 
 const vault=process.env.JASYNC_LIVE_VAULT, token=process.env.JASYNC_LIVE_TOKEN, url=process.env.JASYNC_LIVE_URL;
 const context={vaultId:vault,fileId:"53000000-0000-4000-8000-000000000001",operationId:"54000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
@@ -337,6 +338,13 @@ const reopenedMixedJournal=await OperationJournal.load(localFolderQueueStorage),
 const reopenedMixedCommitter=new MixedOutgoingCommitter(key,vault,new OutgoingIndexer(vault,writerId,key,mixedFileIndexFor,localFolderCatalog),new FolderOutgoingCommitter(reopenedMixedOptions));
 await new Uploader(reopenedMixedJournal,mixedTransport,reopenedMixedCommitter).flush();
 assert.deepEqual(await reopenedMixedJournal.pending(),[]);const mixedFolderState=await (await localFolderIndexFor(mixedFolder.fileId)).get();assert.ok(mixedFolderState);
-assert.equal((await transport.revision(mixedFolderState.revision)).operation_id,mixedFolder.operationId);
+const receivedFolder=await transport.revision(mixedFolderState.revision);assert.equal(receivedFolder.operation_id,mixedFolder.operationId);
+// A separate synthetic state reviews the server's staged folder revision.
+const receivedStorage=new MemoryStorage();receivedStorage.data=JSON.stringify({version:1,cursor:(BigInt(receivedFolder.cursor)-1n).toString(),inflight:null});
+const receivedJournal=await DownloadJournal.load(receivedStorage);await receivedJournal.stage(receivedFolder);
+const receivedOutgoing=await OperationJournal.load(new MemoryStorage()),receivedCat=new EncryptedCatalog(new MemoryStorage(),folderCatalogKey,vault,writerId,".obsidian",true),receivedIndex=new EncryptedFolderIndex(new MemoryStorage(),folderIndexKey,vault,mixedFolder.fileId);
+const receivedView={async listEntries(){return [{path:"mixed-empty",kind:"folder"}];}},receivedApplier=new FolderRevisionApplier(vault,receivedView,receivedCat,async()=>receivedIndex,async()=>key,()=>true);
+const receivedProof=(await previewFolderRevision(key,vault,receivedFolder)).proof;await applyPendingFolderReview(receivedJournal,receivedOutgoing,receivedApplier,receivedProof,()=>true);
+assert.equal(receivedJournal.snapshot().cursor,receivedFolder.cursor);assert.equal((await receivedIndex.get()).path,"mixed-empty");
 assert.ok(digestRequests>0,"compact revision verification was not exercised");
 console.log("Synthetic TypeScript client exchange passed.");
