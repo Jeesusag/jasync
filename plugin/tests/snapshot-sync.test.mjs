@@ -5,7 +5,7 @@ import { syncMarkdown } from "../src/sync-engine.ts";
 import { enqueueExplicitPathChange,recordObservedMove } from "../src/local-path-operation.ts";
 import { DownloadJournal } from "../src/download.ts";
 import { OperationJournal } from "../src/queue.ts";
-import { TransportError } from "../src/transport.ts";
+import { CancellationConflictError,Transport,TransportError } from "../src/transport.ts";
 import { prepareSnapshotReview } from "../src/snapshot-review.ts";
 import { prepareInitialQueuedReview } from "../src/initial-queue-review.ts";
 import { prepareInitialCollisionReview } from "../src/initial-collision-review.ts";
@@ -48,7 +48,7 @@ async function setup(){
         const prior=revisions.find(r=>r.operation_id===op.operationId);if(prior)return prior.cursor;
         const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new TransportError(409);
         const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});return cursor;
-      },cancelOperation:async id=>{if(transport.offline)throw new TransportError(503);if(revisions.some(r=>r.operation_id===id))throw new TransportError(409);cancelled.add(id);}};
+      },cancelOperation:async id=>{if(transport.offline)throw new TransportError(503);if(revisions.some(r=>r.operation_id===id))throw new CancellationConflictError();cancelled.add(id);}};
     const binarySource={list:async()=>vault.allPaths(),readBinary:path=>vault.readBinary(path)};
     const options={vaultId,deviceId,configDir:".obsidian",vault,source:vault,binary:{source:binarySource,vault},storage:prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);},transport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose),isActive:()=>true,approveNew:true};
     return {vault,options,transport,stores};
@@ -278,10 +278,24 @@ test("initial collision recovery retries a lost cancellation response and reject
 test("a cancellation conflict leaves the operation and both copies intact",async()=>{
   const {clients}=await setup(),[a,b]=clients;a.vault.files.set("same.md","remote");await syncMarkdown(a.options);
   b.transport.offline=true;b.vault.files.set("same.md","queued");await assert.rejects(syncMarkdown(b.options),TransportError);b.transport.offline=false;
-  b.vault.files.set("preserved.md","current");b.vault.files.delete("same.md");b.transport.cancelOperation=async()=>{throw new TransportError(409);};b.transport.submit=async()=>{throw new TransportError(409);};
+  b.vault.files.set("preserved.md","current");b.vault.files.delete("same.md");b.transport.cancelOperation=async()=>{throw new CancellationConflictError();};b.transport.submit=async()=>{throw new TransportError(409);};
   await assert.rejects(resolveInitialCollision(b.options,"same.md"),error=>error instanceof TransportError && error.status===409);
   const suffix=devices[1].replaceAll("-",""),journal=await OperationJournal.load(b.options.storage(`out-${suffix}`));
   const intent=await journal.cancellation();assert.equal(intent.confirmed,false);assert.equal((await journal.pending()).length,1);
+  assert.equal(b.vault.files.get(`jasync-initial-queued-${intent.operation.operationId}.md`),"queued");assert.equal(b.vault.files.get("preserved.md"),"current");
+});
+
+test("a capability preflight conflict never resubmits an uncommitted creation",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients;a.vault.files.set("same.md","remote");await syncMarkdown(a.options);
+  b.transport.offline=true;b.vault.files.set("same.md","queued");await assert.rejects(syncMarkdown(b.options),TransportError);b.transport.offline=false;
+  b.vault.files.set("preserved.md","current");b.vault.files.delete("same.md");
+  let submissions=0,requests=0;
+  const incompatible=new Transport("https://example.test",vaultId,"A".repeat(43),async()=>{requests++;return {status:409,text:"conflict"};});
+  b.transport.cancelOperation=id=>incompatible.cancelOperation(id);b.transport.submit=async()=>{submissions++;return "99";};
+  const before=revisions.length;
+  await assert.rejects(resolveInitialCollision(b.options,"same.md"),error=>error instanceof TransportError && error.status===409);
+  const suffix=devices[1].replaceAll("-",""),journal=await OperationJournal.load(b.options.storage(`out-${suffix}`)),intent=await journal.cancellation();
+  assert.equal(requests,1);assert.equal(submissions,0);assert.equal(revisions.length,before);assert.equal(intent.confirmed,false);assert.equal((await journal.pending()).length,1);
   assert.equal(b.vault.files.get(`jasync-initial-queued-${intent.operation.operationId}.md`),"queued");assert.equal(b.vault.files.get("preserved.md"),"current");
 });
 

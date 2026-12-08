@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CancellationQuotaError,QuotaError,Transport, TransportError, redeemPairing } from "../src/transport.ts";
+import { CancellationConflictError,CancellationQuotaError,QuotaError,Transport, TransportError, redeemPairing } from "../src/transport.ts";
 
 const vault="10000000-0000-4000-8000-000000000001", token="A".repeat(43);
 const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
@@ -21,10 +21,14 @@ test("cancellation requires an exact acknowledgement and preserves ambiguous out
   assert.equal(requests[1].body,undefined);assert.deepEqual(requests[1],requests[3]);
   await assert.rejects(t.cancelOperation("../invalid"));assert.equal(requests.length,4);
   response={status:200,text:"{}"};await assert.rejects(t.cancelOperation(op.operationId),/Invalid server response/);
-  response={status:409,text:"conflict"};await assert.rejects(t.cancelOperation(op.operationId),error=>error instanceof TransportError && error.status===409);
+  response={status:409,text:"conflict"};await assert.rejects(t.cancelOperation(op.operationId),CancellationConflictError);
   response={status:429,text:"cancellation quota exceeded\n"};await assert.rejects(t.cancelOperation(op.operationId),CancellationQuotaError);
   response={status:429,text:"too many requests\n"};await assert.rejects(t.cancelOperation(op.operationId),error=>error instanceof TransportError && !(error instanceof QuotaError));
   response={status:503,text:"unavailable"};await assert.rejects(t.cancelOperation(op.operationId),error=>error instanceof TransportError && error.status===503);
+});
+test("capability 409 is distinct from a cancellation conflict",async()=>{
+  const t=new Transport("https://example.test",vault,token,async()=>({status:409,text:"conflict"}));
+  await assert.rejects(t.cancelOperation(op.operationId),error=>error instanceof TransportError && !(error instanceof CancellationConflictError) && error.status===409);
 });
 test("cancellation never sends to servers without the required capability",async()=>{
   for(const response of [{status:404,text:"not found"},{status:200,text:'{"version":1}'},{status:200,text:'{"version":2,"operation_cancellation":1}'},{status:200,text:"invalid"}]){

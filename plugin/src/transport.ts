@@ -46,6 +46,11 @@ export class TransportError extends Error {
   constructor(status: number) { super(`Jasync server returned HTTP ${status}`); this.status = status; }
 }
 
+/** A 409 from the cancellation POST itself, not its capability preflight. */
+export class CancellationConflictError extends TransportError {
+  constructor(){super(409);this.name="CancellationConflictError";}
+}
+
 export class QuotaError extends TransportError {
   constructor(){super(429);this.name="QuotaError";this.message="La cuota de revisiones cifradas está llena; el operador debe revisarla.";}
 }
@@ -92,7 +97,8 @@ export class Transport {
     if(!uuid.test(operationId))throw new Error("Invalid operation ID");
     const capabilities=await this.call("GET","capabilities");
     if(!capabilities || typeof capabilities!=="object" || Array.isArray(capabilities) || (capabilities as Record<string,unknown>).version!==1 || (capabilities as Record<string,unknown>).operation_cancellation!==1)throw new Error("Server does not advertise compatible operation cancellation");
-    await this.call("POST",`operations/${operationId}/cancel`,undefined,true);
+    try{await this.call("POST",`operations/${operationId}/cancel`,undefined,true);}
+    catch(error){if(error instanceof TransportError && error.status===409)throw new CancellationConflictError();throw error;}
   }
   async eventTicket():Promise<string>{
     const result=await this.call("POST","ws-ticket");

@@ -5,7 +5,7 @@ import { collisionKey,validatePath } from "./paths.ts";
 import { prepareInitialCollisionReview } from "./initial-collision-review.ts";
 import { prepareInitialOperationCopy } from "./initial-queue-review.ts";
 import { recoverCancellation } from "./cancellation-recovery.ts";
-import { TransportError } from "./transport.ts";
+import { CancellationConflictError } from "./transport.ts";
 import { OutgoingIndexer } from "./outgoing-indexer.ts";
 import type { SyncEngineOptions } from "./sync-engine";
 
@@ -38,7 +38,7 @@ export async function resolveInitialCollision(options:SyncEngineOptions,path:str
   const index=new EncryptedIndex(options.storage(`idx-${suffix}-${op.fileId.replace(/-/g,"")}`),indexKey,options.vaultId,op.fileId,options.configDir);
   try{await recoverCancellation(journal,options.transport,check);check();}
   catch(error){
-    if(!(error instanceof TransportError) || error.status!==409)throw error;
+    if(!(error instanceof CancellationConflictError))throw error;
     // 409 is ambiguous. An idempotent submit and the fetched revision must
     // identify the exact same authenticated operation before recording it.
     const cursor=await options.transport.submit(op);check();
