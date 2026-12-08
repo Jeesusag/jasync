@@ -27,6 +27,57 @@ type cancelTestBackend struct {
 	operation string
 }
 
+type strictSecurityBackend struct {
+	fakeBackend
+	recoveries, pairings int
+}
+
+func (b *strictSecurityBackend) SetRecovery(context.Context, string, string, store.RecoveryEnvelope) error {
+	b.recoveries++
+	return nil
+}
+func (b *strictSecurityBackend) GetRecovery(context.Context, string, string) (store.RecoveryEnvelope, error) {
+	return store.RecoveryEnvelope{}, nil
+}
+func (b *strictSecurityBackend) RedeemPairing(context.Context, []byte) (store.PairingResult, error) {
+	b.pairings++
+	return store.PairingResult{}, nil
+}
+
+func TestSecurityEndpointsRejectAmbiguousObjects(t *testing.T) {
+	b := &strictSecurityBackend{}
+	handler := (API{Backend: b}).Handler()
+	token := make([]byte, 32)
+	token[0] = 42
+	encode := base64.RawURLEncoding.EncodeToString
+	recovery := `{"version":1,"vault_id":"` + vault + `","kdf":"synthetic","salt":"` + encode(make([]byte, 16)) + `","nonce":"` + encode(make([]byte, 12)) + `","ciphertext":"` + encode(make([]byte, 48)) + `"}`
+	code := encode(make([]byte, 32))
+	request := func(method, path, body string) int {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+encode(token))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	for _, body := range []string{strings.TrimSuffix(recovery, "}") + `,"kdf":"other"}`, strings.TrimSuffix(recovery, "}") + `,"\u006bdf":"other"}`, strings.Replace(recovery, `"version":1,`, "", 1), recovery + ` {}`, strings.TrimSuffix(recovery, "}") + `,"unknown":1}`} {
+		if status := request("PUT", "/v1/vaults/"+vault+"/recovery", body); status != http.StatusBadRequest || b.recoveries != 0 {
+			t.Fatalf("ambiguous recovery accepted: %d", status)
+		}
+	}
+	for _, body := range []string{`{"code":"` + code + `","code":"` + code + `"}`, `{"code":"` + code + `","\u0063ode":"` + code + `"}`, `{}`, `{"code":"` + code + `"} {}`, `{"code":"` + code + `","unknown":1}`} {
+		if status := request("POST", "/v1/pair/redeem", body); status != http.StatusBadRequest || b.pairings != 0 {
+			t.Fatalf("ambiguous pairing accepted: %d", status)
+		}
+	}
+	if status := request("PUT", "/v1/vaults/"+vault+"/recovery", recovery); status != http.StatusNoContent || b.recoveries != 1 {
+		t.Fatalf("valid recovery rejected: %d", status)
+	}
+	handler = (API{Backend: b}).Handler() // Start a fresh pairing rate-limit window.
+	if status := request("POST", "/v1/pair/redeem", `{"code":"`+code+`"}`); status != http.StatusOK || b.pairings != 1 {
+		t.Fatalf("valid pairing rejected: %d", status)
+	}
+}
+
 func (b *cancelTestBackend) CancelOperation(_ context.Context, _, _, operation string) error {
 	b.operation = operation
 	return b.err

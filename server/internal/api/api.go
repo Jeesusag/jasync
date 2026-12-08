@@ -205,6 +205,46 @@ type recoveryBody struct {
 	Ciphertext string `json:"ciphertext"`
 }
 
+// Security-sensitive small objects require exact, unique member names. Decode
+// directly into the supplied fields and reject trailing JSON before acting.
+func decodeExactObject(decoder *json.Decoder, fields map[string]any) error {
+	invalid := errors.New("invalid JSON object")
+	start, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if start != json.Delim('{') {
+		return invalid
+	}
+	seen := make(map[string]bool, len(fields))
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		name, ok := token.(string)
+		field, exists := fields[name]
+		if !ok || !exists || seen[name] {
+			return invalid
+		}
+		seen[name] = true
+		if err = decoder.Decode(field); err != nil {
+			return err
+		}
+	}
+	end, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if end != json.Delim('}') || len(seen) != len(fields) {
+		return invalid
+	}
+	if err = decoder.Decode(&struct{}{}); err != io.EOF {
+		return invalid
+	}
+	return nil
+}
+
 func recoveryError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrUnauthorized):
@@ -252,13 +292,8 @@ func (a API) setRecovery(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 2048)
 	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
 	var body recoveryBody
-	if err := decoder.Decode(&body); err != nil {
-		http.Error(w, "invalid request", http.StatusBadRequest)
-		return
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+	if err := decodeExactObject(decoder, map[string]any{"version": &body.Version, "vault_id": &body.VaultID, "kdf": &body.KDF, "salt": &body.Salt, "nonce": &body.Nonce, "ciphertext": &body.Ciphertext}); err != nil {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
@@ -298,15 +333,10 @@ func (a API) redeem(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
 	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
 	var input struct {
 		Code string `json:"code"`
 	}
-	if err := decoder.Decode(&input); err != nil {
-		http.Error(w, "invalid request", http.StatusBadRequest)
-		return
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+	if err := decodeExactObject(decoder, map[string]any{"code": &input.Code}); err != nil {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
