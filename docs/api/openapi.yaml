@@ -270,6 +270,29 @@ paths:
         '401': {description: Credencial inválida o revocada}
         '429': {description: Límite de autenticación o concurrencia}
         '503': {description: Servicio no disponible}
+  /v1/vaults/{vault}/folder-mode:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    get:
+      description: >-
+        Lee la barrera persistente de la bóveda para carpetas v4, con
+        autenticación y comprobación de las protecciones. Un false es una
+        lectura puntual; esta ruta no activa el formato ni acredita clientes.
+      responses:
+        '200':
+          description: Estado de la barrera, sin caché.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [folder_v4_enabled]
+                properties:
+                  folder_v4_enabled: {type: boolean}
+        '400': {description: Bóveda inválida}
+        '401': {description: Credencial inválida o revocada}
+        '429': {description: Límite de autenticación o concurrencia}
+        '503': {description: Servicio no disponible o protecciones inconsistentes}
   /v1/vaults/{vault}/ws-ticket:
     parameters:
       - $ref: '#/components/parameters/Vault'
@@ -464,7 +487,7 @@ components:
   schemas:
     ServerCapabilities:
       type: object
-      required: [version, revision_protocol, operation_cancellation, snapshot, revision_digest, cancellation_readback, device_capabilities, device_capability_readback]
+      required: [version, revision_protocol, operation_cancellation, snapshot, revision_digest, cancellation_readback, device_capabilities, device_capability_readback, folder_mode_readback]
       properties:
         version: {type: integer, enum: [1]}
         revision_protocol: {type: integer, enum: [1]}
@@ -474,6 +497,7 @@ components:
         cancellation_readback: {type: integer, enum: [0, 1]}
         device_capabilities: {type: integer, enum: [0, 1]}
         device_capability_readback: {type: integer, enum: [0, 1]}
+        folder_mode_readback: {type: integer, enum: [0, 1]}
     OwnDeviceCapability:
       type: object
       additionalProperties: false

@@ -64,6 +64,7 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("PUT /v1/vaults/{vault}/device-capabilities", deviceCapabilities.wrap(a.setDeviceCapability))
 	mux.HandleFunc("GET /v1/vaults/{vault}/device-capabilities", deviceCapabilities.wrap(a.deviceCapabilities))
 	mux.HandleFunc("GET /v1/vaults/{vault}/device-capabilities/self", deviceCapabilities.wrap(a.ownDeviceCapability))
+	mux.HandleFunc("GET /v1/vaults/{vault}/folder-mode", deviceCapabilities.wrap(a.folderMode))
 	mux.HandleFunc("GET /v1/vaults/{vault}/changes", bulk.wrap(a.changes))
 	mux.HandleFunc("GET /v1/vaults/{vault}/snapshot", bulk.wrap(a.snapshot))
 	mux.HandleFunc("GET /v1/vaults/{vault}/recovery", recovery.wrap(a.getRecovery))
@@ -104,6 +105,10 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.Backend.(deviceCapabilityReadback); ok {
 		deviceReadback = 1
 	}
+	folderMode := 0
+	if _, ok := a.Backend.(folderModeBackend); ok {
+		folderMode = 1
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
@@ -115,7 +120,8 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 		CancellationReadback     int `json:"cancellation_readback"`
 		DeviceCapabilities       int `json:"device_capabilities"`
 		DeviceCapabilityReadback int `json:"device_capability_readback"`
-	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: 1, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices, DeviceCapabilityReadback: deviceReadback})
+		FolderModeReadback       int `json:"folder_mode_readback"`
+	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: 1, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices, DeviceCapabilityReadback: deviceReadback, FolderModeReadback: folderMode})
 }
 
 type snapshotBackend interface {

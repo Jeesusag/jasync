@@ -39,6 +39,11 @@ func (b *deviceCapabilityFake) OwnFolderCapability(_ context.Context, v, d strin
 	value := b.supported
 	return &value, nil
 }
+func (b *deviceCapabilityFake) FolderV4Mode(_ context.Context, v, d string) (bool, error) {
+	b.seenVault = v
+	b.seenDevice = d
+	return b.supported, nil
+}
 
 func TestDeviceCapabilityContract(t *testing.T) {
 	b := &deviceCapabilityFake{}
@@ -61,7 +66,7 @@ func TestDeviceCapabilityContract(t *testing.T) {
 	capRequest.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
 	capResponse := httptest.NewRecorder()
 	handler.ServeHTTP(capResponse, capRequest)
-	if capResponse.Code != http.StatusOK || !strings.Contains(capResponse.Body.String(), `"device_capabilities":1`) || !strings.Contains(capResponse.Body.String(), `"device_capability_readback":1`) {
+	if capResponse.Code != http.StatusOK || !strings.Contains(capResponse.Body.String(), `"device_capabilities":1`) || !strings.Contains(capResponse.Body.String(), `"device_capability_readback":1`) || !strings.Contains(capResponse.Body.String(), `"folder_mode_readback":1`) {
 		t.Fatalf("capability advertisement: %d", capResponse.Code)
 	}
 	selfRequest := func(auth bool) *httptest.ResponseRecorder {
@@ -93,6 +98,19 @@ func TestDeviceCapabilityContract(t *testing.T) {
 	}
 	if w := selfRequest(true); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"folder_v4":true}` {
 		t.Fatalf("declared readback: %d", w.Code)
+	}
+	modeRequest := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/folder-mode", nil)
+	modeResponse := httptest.NewRecorder()
+	handler.ServeHTTP(modeResponse, modeRequest)
+	if modeResponse.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated mode: %d", modeResponse.Code)
+	}
+	modeRequest = httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/folder-mode", nil)
+	modeRequest.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+	modeResponse = httptest.NewRecorder()
+	handler.ServeHTTP(modeResponse, modeRequest)
+	if modeResponse.Code != http.StatusOK || modeResponse.Header().Get("Cache-Control") != "no-store" || strings.TrimSpace(modeResponse.Body.String()) != `{"folder_v4_enabled":true}` || b.seenVault != vault || b.seenDevice != device {
+		t.Fatalf("mode readback: %d", modeResponse.Code)
 	}
 	w = request(http.MethodGet, "", true)
 	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), `"folder_v4":null`) {

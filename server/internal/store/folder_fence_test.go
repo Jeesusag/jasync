@@ -35,6 +35,9 @@ func TestFolderCapabilityFence(t *testing.T) {
 	if err = s.Bootstrap(ctx, vault, device, token); err != nil {
 		t.Fatal(err)
 	}
+	if enabled, err := s.FolderV4Mode(ctx, vault, device); err != nil || enabled {
+		t.Fatalf("initial folder mode: %t %v", enabled, err)
+	}
 	if _, err = pool.Exec(ctx, `UPDATE vaults SET folder_v4_enabled=true WHERE id=$1`, vault); err == nil {
 		t.Fatal("unknown device accepted")
 	}
@@ -43,6 +46,9 @@ func TestFolderCapabilityFence(t *testing.T) {
 	}
 	if _, err = pool.Exec(ctx, `UPDATE vaults SET folder_v4_enabled=true WHERE id=$1`, vault); err != nil {
 		t.Fatal(err)
+	}
+	if enabled, err := s.FolderV4Mode(ctx, vault, device); err != nil || !enabled {
+		t.Fatalf("enabled folder mode: %t %v", enabled, err)
 	}
 	if _, err = pool.Exec(ctx, `ALTER TABLE devices DISABLE TRIGGER jasync_folder_device_guard`); err != nil {
 		t.Fatal(err)
@@ -54,6 +60,9 @@ func TestFolderCapabilityFence(t *testing.T) {
 	}()
 	if err = s.SetFolderCapability(ctx, vault, device, false); err == nil {
 		t.Fatal("capability update accepted while guard disabled")
+	}
+	if _, err = s.FolderV4Mode(ctx, vault, device); err == nil {
+		t.Fatal("mode read accepted while guard disabled")
 	}
 	var declared bool
 	if err = pool.QueryRow(ctx, `SELECT folder_v4_supported FROM devices WHERE id=$1`, device).Scan(&declared); err != nil || !declared {
@@ -79,6 +88,9 @@ func TestFolderCapabilityFence(t *testing.T) {
 	}
 	if _, err = pool.Exec(ctx, `UPDATE devices SET revoked_at=NULL WHERE id='e9000000-0000-4000-8000-000000000016'`); err == nil {
 		t.Fatal("unsupported device reactivated")
+	}
+	if _, err = s.FolderV4Mode(ctx, vault, "e9000000-0000-4000-8000-000000000016"); err == nil {
+		t.Fatal("revoked device read mode")
 	}
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if err != nil {

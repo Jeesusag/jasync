@@ -78,4 +78,11 @@ func TestFolderPairingHTTPWithEnabledFence(t *testing.T) {
 	if value, err := s.OwnFolderCapability(ctx, vault, device); err != nil || value == nil || !*value {
 		t.Fatalf("capability: %v", err)
 	}
+	modeRequest := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/folder-mode", nil)
+	modeRequest.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(credential))
+	modeResponse := httptest.NewRecorder()
+	h.ServeHTTP(modeResponse, modeRequest)
+	if modeResponse.Code != http.StatusOK || modeResponse.Body.String() != "{\"folder_v4_enabled\":true}\n" {
+		t.Fatalf("enabled mode HTTP read: %d", modeResponse.Code)
+	}
 }

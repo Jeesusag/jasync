@@ -171,6 +171,10 @@ export class Transport {
       if(result.status!==200 || result.text.length>1024)throw new Error("Invalid device capability readback");
       try{return parseFlatJson(result.text);}catch{throw new Error("Invalid device capability readback");}
     }
+    if(method==="GET" && endpoint==="folder-mode"){
+      if(result.status!==200 || result.text.length>1024)throw new Error("Invalid folder mode response");
+      try{return parseFlatJson(result.text);}catch{throw new Error("Invalid folder mode response");}
+    }
     if(method==="GET" && result.status!==200)throw new Error("Invalid server response");
     // An ambiguous acknowledgement must never clear durable work. The
     // current API returns HTTP 200 and exactly one canonical cursor field.
@@ -225,6 +229,14 @@ export class Transport {
     const devices=await this.call("GET","device-capabilities") as DeviceCapability[];
     if(!devices.some(item=>item.deviceId===this.device))throw new Error("Current device missing from capability inventory");
     return devices;
+  }
+  /** A point-in-time read; future callers must also enforce the vault fence. */
+  async folderV4Mode():Promise<boolean>{
+    const capabilities=await this.call("GET","capabilities");
+    if(!capabilities || typeof capabilities!=="object" || Array.isArray(capabilities) || (capabilities as Record<string,unknown>).version!==1 || (capabilities as Record<string,unknown>).folder_mode_readback!==1)throw new Error("Server does not advertise folder mode readback");
+    const value=await this.call("GET","folder-mode");
+    if(!value || typeof value!=="object" || Array.isArray(value) || Object.keys(value).join(",")!=="folder_v4_enabled" || typeof (value as Record<string,unknown>).folder_v4_enabled!=="boolean")throw new Error("Invalid folder mode response");
+    return (value as {folder_v4_enabled:boolean}).folder_v4_enabled;
   }
   /** A 204 confirms cancellation, including an idempotent retry. A 409 must
    * remain an error: it may mean the operation was already committed. */

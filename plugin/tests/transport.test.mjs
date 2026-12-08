@@ -175,6 +175,14 @@ test("current client declares and reads back unsupported folder format",async()=
     readback=invalid;requests.length=0;await assert.rejects(t.requireSyncCapabilities());assert.equal(requests.length,3);
   }
 });
+test("folder mode readback requires advertisement and rejects ambiguous responses",async()=>{
+  let capability={status:200,text:'{"version":1,"folder_mode_readback":1}'},mode={status:200,text:'{"folder_v4_enabled":false}'},calls=[];
+  const t=new Transport("https://example.test",vault,token,async request=>{calls.push(request);return request.url.endsWith("/capabilities")?capability:mode;},false,device);
+  assert.equal(await t.folderV4Mode(),false);assert.equal(calls.length,2);assert.equal(calls[1].headers.Authorization,`Bearer ${token}`);
+  mode={status:200,text:'{"folder_v4_enabled":true}'};assert.equal(await t.folderV4Mode(),true);
+  for(const invalid of [{status:200,text:'{"folder_v4_enabled":null}'},{status:200,text:'{"folder_v4_enabled":true,"folder_v4_enabled":false}'},{status:200,text:'{"folder_v4_enabled":true,"extra":0}'},{status:201,text:'{"folder_v4_enabled":true}'},{status:404,text:"missing"}]){mode=invalid;await assert.rejects(t.folderV4Mode());}
+  capability={status:200,text:'{"version":1,"folder_mode_readback":0}'};calls=[];await assert.rejects(t.folderV4Mode(),/does not advertise/);assert.equal(calls.length,1);
+});
 test("ambiguous capability responses never start declarations or cancellations",async()=>{
   const calls=[],base='"version":1,"revision_protocol":1,"snapshot":1,"operation_cancellation":1,"cancellation_readback":1';let response;
   const t=new Transport("https://example.test",vault,token,async request=>{calls.push(request);return response;},false,device);

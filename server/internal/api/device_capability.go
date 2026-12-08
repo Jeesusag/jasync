@@ -15,6 +15,31 @@ type deviceCapabilityBackend interface {
 type deviceCapabilityReadback interface {
 	OwnFolderCapability(context.Context, string, string) (*bool, error)
 }
+type folderModeBackend interface {
+	FolderV4Mode(context.Context, string, string) (bool, error)
+}
+
+func (a API) folderMode(w http.ResponseWriter, r *http.Request) {
+	device, ok := a.device(w, r)
+	if !ok {
+		return
+	}
+	backend, ok := a.Backend.(folderModeBackend)
+	if !ok {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	enabled, err := backend.FolderV4Mode(r.Context(), r.PathValue("vault"), device)
+	if err != nil {
+		recoveryError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(struct {
+		FolderV4Enabled bool `json:"folder_v4_enabled"`
+	}{enabled})
+}
 
 func (a API) ownDeviceCapability(w http.ResponseWriter, r *http.Request) {
 	device, ok := a.device(w, r)

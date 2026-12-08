@@ -15,6 +15,30 @@ type DeviceFolderCapability struct {
 	FolderV4 *bool  `json:"folder_v4"`
 }
 
+// FolderV4Mode reads the irreversible vault fence while holding the same
+// locks as capability changes and verifying the integrity guards.
+func (s Store) FolderV4Mode(ctx context.Context, vaultID, deviceID string) (bool, error) {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	if err = migrations.VerifyForWrite(ctx, tx); err != nil {
+		return false, err
+	}
+	if err = lockActiveDevice(ctx, tx, vaultID, deviceID); err != nil {
+		return false, err
+	}
+	var enabled bool
+	if err = tx.QueryRow(ctx, `SELECT folder_v4_enabled FROM vaults WHERE id=$1`, vaultID).Scan(&enabled); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return enabled, nil
+}
+
 // OwnFolderCapability reads the authenticated device's declaration under the
 // same vault lock as revocation. Nil means no declaration was recorded.
 func (s Store) OwnFolderCapability(ctx context.Context, vaultID, deviceID string) (*bool, error) {
