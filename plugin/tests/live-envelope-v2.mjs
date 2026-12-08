@@ -21,6 +21,8 @@ import { OutgoingIndexer } from "../src/outgoing-indexer.ts";
 import { decryptMarkdownRevision } from "../src/apply-revision.ts";
 import { decryptAttachment } from "../src/attachment-payload.ts";
 import { sealPathOperation,openPathOperation } from "../src/path-operation.ts";
+import { inspectFolderSnapshot } from "../src/folder-snapshot-history.ts";
+import { FolderSnapshotApplier } from "../src/folder-snapshot-applier.ts";
 
 const { JASYNC_LIVE_VAULT:vault, JASYNC_LIVE_DEVICE:device, JASYNC_LIVE_TOKEN:token, JASYNC_LIVE_URL:url } = process.env;
 const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
@@ -30,7 +32,7 @@ const empty=()=>({data:null,async read(){return this.data;},async replace(value)
 const sendCatalogKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),sendIndexKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
 const sendCatalogStorage=empty(),sendIndexStores=new Map(),sendCatalog=()=>new EncryptedCatalog(sendCatalogStorage,sendCatalogKey,vault,device,".obsidian",true);
 const sendIndex=async id=>{if(!sendIndexStores.has(id))sendIndexStores.set(id,empty());return new EncryptedFolderIndex(sendIndexStores.get(id),sendIndexKey,vault,id);};
-const sendSource={async listEntries(){return [{path:payload.path,kind:"folder"}];}};
+const sendSource={entries:[{path:payload.path,kind:"folder"}],async listEntries(){return this.entries.map(item=>({...item}));}};
 const journal=await OperationJournal.load(storage),sendOptions=journal=>({vaultId:vault,deviceId:device,source:sendSource,catalog:sendCatalog(),indexFor:sendIndex,journal,contentKey:key,isActive:()=>true});
 const op=await enqueueReviewedFolderOperation(sendOptions(journal),payload,2);
 const files={prepare:async()=>{throw new Error("unexpected file");},commit:async()=>{throw new Error("unexpected file");}};
@@ -97,3 +99,14 @@ const move=await sealPathOperation(key,vault,note.fileId,"2",{version:3,type:"mo
 await fileRecovered.enqueue(move);await new Uploader(fileRecovered,transport,mixedFiles).flush();
 assert.equal((await openPathOperation(key,vault,await transport.revision("4"))).path,"renamed.md");
 assert.equal((await (await fileIndex(note.fileId)).get()).path,"renamed.md");
+sendSource.entries=[{path:"synthetic-renamed",kind:"folder"},{path:"renamed.md",kind:"file"},{path:"synthetic.bin",kind:"file"}];
+await fileRecovered.advanceBase(op.fileId,"1");
+const folderMove=await enqueueReviewedFolderOperation(sendOptions(fileRecovered),{version:4,type:"folder",action:"move",from:payload.path,path:"synthetic-renamed"},2);
+assert.equal(folderMove.fileId,op.fileId);
+const allCommitters=new MixedOutgoingCommitter(key,vault,fileCommitter,new FolderOutgoingCommitter(sendOptions(fileRecovered)),device);
+await new Uploader(fileRecovered,transport,allCommitters).flush();
+const folderLatest=await transport.revision("5"),readHistory=async cursor=>transport.revision(cursor);
+const material=await inspectFolderSnapshot(vault,folderLatest,async()=>key,readHistory,()=>true);assert.equal(material.path,"synthetic-renamed");
+const snapshotIndexStore=empty(),snapshotCatalogStore=empty(),snapshotCatalog=new EncryptedCatalog(snapshotCatalogStore,catalogKey,vault,device,".obsidian",true);
+const snapshotApplier=new FolderSnapshotApplier({vaultId:vault,source:sendSource,catalog:snapshotCatalog,indexFor:async id=>new EncryptedFolderIndex(snapshotIndexStore,indexKey,vault,id),keyFor:async()=>key,readRevision:readHistory,isActive:()=>true});
+await snapshotApplier.applyReviewed(folderLatest,material.proof);assert.equal((await snapshotCatalog.list())[0].path,"synthetic-renamed");

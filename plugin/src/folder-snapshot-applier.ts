@@ -1,7 +1,8 @@
 import { inspectFolderSnapshot } from "./folder-snapshot-history.ts";
 import { verifyResolvedFolderPath } from "./folder-path-check.ts";
 import { collisionKey } from "./paths.ts";
-import type { RemoteRevision } from "./transport";
+import type { CompatibleRevision } from "./transport-v2";
+import type { CompatibleFolderRevision } from "./folder-operation";
 import type { FolderPathSource } from "./folder-path-check";
 import type { EncryptedCatalog } from "./catalog";
 import type { EncryptedFolderIndex,FolderIndexEntry } from "./encrypted-folder-index";
@@ -11,13 +12,13 @@ import type { EncryptedFolderIndex,FolderIndexEntry } from "./encrypted-folder-i
  * index, catalog and snapshot journal have all been committed. */
 export class FolderSnapshotApplier{
   private busy=false;
-  constructor(privateOptions:{vaultId:string;source:FolderPathSource;catalog:EncryptedCatalog;indexFor:(id:string)=>Promise<EncryptedFolderIndex>;keyFor:(id:string)=>Promise<CryptoKey>;readRevision:(cursor:string)=>Promise<RemoteRevision>;isActive:()=>boolean;configDir?:string}){this.options=privateOptions;}
-  private readonly options:{vaultId:string;source:FolderPathSource;catalog:EncryptedCatalog;indexFor:(id:string)=>Promise<EncryptedFolderIndex>;keyFor:(id:string)=>Promise<CryptoKey>;readRevision:(cursor:string)=>Promise<RemoteRevision>;isActive:()=>boolean;configDir?:string};
-  async applyReviewed(input:RemoteRevision,approvedProof:string):Promise<void>{
+  constructor(privateOptions:{vaultId:string;source:FolderPathSource;catalog:EncryptedCatalog;indexFor:(id:string)=>Promise<EncryptedFolderIndex>;keyFor:(id:string)=>Promise<CryptoKey>;readRevision:(cursor:string)=>Promise<CompatibleRevision>;isActive:()=>boolean;configDir?:string}){this.options=privateOptions;}
+  private readonly options:{vaultId:string;source:FolderPathSource;catalog:EncryptedCatalog;indexFor:(id:string)=>Promise<EncryptedFolderIndex>;keyFor:(id:string)=>Promise<CryptoKey>;readRevision:(cursor:string)=>Promise<CompatibleRevision>;isActive:()=>boolean;configDir?:string};
+  async applyReviewed(input:CompatibleFolderRevision,approvedProof:string):Promise<void>{
     if(this.busy)throw new Error("Folder snapshot application already in progress");this.busy=true;
     try{await this.applyOne({...input},approvedProof);}finally{this.busy=false;}
   }
-  private async applyOne(revision:RemoteRevision,approvedProof:string):Promise<void>{
+  private async applyOne(revision:CompatibleFolderRevision,approvedProof:string):Promise<void>{
     const o=this.options,config=o.configDir??".obsidian",check=()=>{if(!o.isActive())throw new Error("Sync session closed");};check();
     const material=await inspectFolderSnapshot(o.vaultId,revision,o.keyFor,o.readRevision,o.isActive,config);check();
     if(material.proof!==approvedProof)throw new Error("Folder snapshot review no longer matches revision");

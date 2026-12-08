@@ -4,7 +4,7 @@ import { FolderSnapshotApplier } from "../src/folder-snapshot-applier.ts";
 import { inspectFolderSnapshot } from "../src/folder-snapshot-history.ts";
 import { EncryptedFolderIndex } from "../src/encrypted-folder-index.ts";
 import { EncryptedCatalog } from "../src/catalog.ts";
-import { sealFolderOperation } from "../src/folder-operation.ts";
+import { sealFolderOperation,sealFolderOperationV2 } from "../src/folder-operation.ts";
 import { importVaultRoot, deriveDeviceKey } from "../src/key-derivation.ts";
 import { bootstrapSnapshot, snapshotInflight, snapshotPending } from "../src/snapshot-bootstrap.ts";
 import { DownloadJournal } from "../src/download.ts";
@@ -22,8 +22,15 @@ async function setup(){
   const add=async(action,base,cursor)=>{const op=await sealFolderOperation(key,vault,folder,base,action),revision={cursor,file_id:folder,operation_id:op.operationId,device_id:device,base_revision:base,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};history.set(cursor,revision);return revision;};
   const proof=async rev=>(await inspectFolderSnapshot(vault,rev,keyFor,read,isActive)).proof;
   const applier=()=>new FolderSnapshotApplier({vaultId:vault,source:view,catalog:catalog(),indexFor:async()=>index(),keyFor,readRevision:read,isActive});
-  return {view,index,catalog,catStorage,idxStorage,add,proof,applier};
+  return {key,view,index,catalog,catStorage,idxStorage,add,proof,applier};
 }
+test("v2 folder snapshot safely replays after catalog failure",async()=>{
+  const s=await setup(),op=await sealFolderOperationV2(s.key,vault,device,folder,"0",{version:4,type:"folder",action:"create",path:"a"});
+  const rev={cursor:"1",file_id:folder,operation_id:op.operationId,device_id:device,base_revision:"0",kind:op.kind,protocol_version:2,payload_format:4,nonce:op.nonce,ciphertext:op.ciphertext},proof=await s.proof(rev);
+  s.view.entries=[{path:"a",kind:"folder"}];s.catStorage.fail=true;await assert.rejects(s.applier().applyReviewed(rev,proof),/disk full/);s.catStorage.fail=false;
+  assert.equal((await s.index().get()).revision,"1");assert.deepEqual(await s.catalog().list(),[]);
+  await s.applier().applyReviewed(rev,proof);assert.equal((await s.catalog().list())[0].path,"a");
+});
 test("reviewed folder snapshot reconstructs history and replays without changing files",async()=>{
   const s=await setup();await s.add({version:4,type:"folder",action:"create",path:"a"},"0","1");
   await s.add({version:4,type:"folder",action:"move",from:"a",path:"b"},"1","3");
