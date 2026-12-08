@@ -8,11 +8,14 @@ export class TFolder {constructor(path,children=[]){this.path=path;this.children
 globalThis.__jasyncTestFile=TFile;
 globalThis.__jasyncTestFolder=TFolder;
 export class Plugin {
-  constructor(app){this.app=app;}
-  addStatusBarItem(){return {setText(){}};} addSettingTab(){} addCommand(){}
+  constructor(app){this.app=app;this.commands=new Map();}
+  addStatusBarItem(){return {setText(){}};} addSettingTab(){} addCommand(command){this.commands.set(command.id,command);}
   registerEvent(){} registerDomEvent(){} registerInterval(){} async loadData(){return null;}
 }
-export class App {} export class Modal {} export class Notice {constructor(message){globalThis.__jasyncLastNotice=message;}} export class Setting {}
+export class App {} export class Modal {
+  constructor(){this.lines=[];this.titleEl={setText:value=>{this.title=value;}};this.contentEl={createEl:(_tag,options)=>{this.lines.push(options.text);}};}
+  open(){globalThis.__jasyncLastModal={title:this.title,lines:this.lines};} close(){}
+} export class Notice {constructor(message){globalThis.__jasyncLastNotice=message;}} export class Setting {}
 export class PluginSettingTab {constructor(app,plugin){this.app=app;this.plugin=plugin;}}
 `;
 const bundled=await build({entryPoints:[new URL("../src/main.ts",import.meta.url).pathname],bundle:true,write:false,platform:"node",format:"cjs",plugins:[{name:"mock-obsidian",setup(builder){
@@ -41,6 +44,25 @@ test("status reports unsupported empty folders without counting excluded or none
     const Folder=globalThis.__jasyncTestFolder,File=globalThis.__jasyncTestFile;
     s.plugin.app.vault.getAllLoadedFiles=()=>[new Folder("/"),new Folder(""),new Folder("empty"),new Folder("parent",[new Folder("parent/empty")]),new Folder("parent/empty"),new Folder(".obsidian/private"),new File("note.md")];
     await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/2 carpeta\(s\) vacía\(s\) no se sincronizan/);
+  }finally{s.restore();}
+});
+
+test("device capability report distinguishes declarations and does not enable folders",async()=>{
+  const s=await setup();try{
+    const device=s.plugin.deviceLink.deviceId,other="30000000-0000-4000-8000-000000000001",third="40000000-0000-4000-8000-000000000001";
+    s.plugin.recoveryTransport=()=>({deviceCapabilityInventory:async()=>[{deviceId:device,folderV4:false},{deviceId:other,folderV4:true},{deviceId:third,folderV4:null}]});
+    assert.ok(s.plugin.commands.has("show-device-capabilities-experimental"));
+    await s.plugin.showDeviceCapabilities();const modal=globalThis.__jasyncLastModal;
+    assert.equal(modal.title,"Compatibilidad de carpetas");assert.match(modal.lines[0],/no las activa/);
+    assert.match(modal.lines[1],/este dispositivo.*aún no admite/);assert.match(modal.lines[2],/declaró soporte/);assert.match(modal.lines[3],/sin declaración/);
+  }finally{s.restore();}
+});
+
+test("device capability report is not shown after the linked device changes",async()=>{
+  const s=await setup();try{
+    let release;const result=new Promise(resolve=>{release=resolve;});s.plugin.recoveryTransport=()=>({deviceCapabilityInventory:()=>result});
+    globalThis.__jasyncLastModal=null;const pending=s.plugin.showDeviceCapabilities();s.plugin.deviceLink={...s.plugin.deviceLink,deviceId:"30000000-0000-4000-8000-000000000001"};release([]);
+    await assert.rejects(pending,/Device changed/);assert.equal(globalThis.__jasyncLastModal,null);
   }finally{s.restore();}
 });
 

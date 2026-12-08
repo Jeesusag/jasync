@@ -116,6 +116,9 @@ export default class JasyncPlugin extends Plugin {
     this.addCommand({id:"show-sync-status",name:"Mostrar estado de sincronización",callback:()=>{
       void this.showSyncStatus().catch(()=>new Notice("Jasync: no se pudo leer el estado local; no se han descartado cambios.",10000));
     }});
+    this.addCommand({id:"show-device-capabilities-experimental",name:"Consultar dispositivos y compatibilidad de carpetas",callback:()=>{
+      void this.showDeviceCapabilities().catch(()=>new Notice("Jasync: no se pudo consultar el inventario. Revisa la conexión y la versión del servidor.",12000));
+    }});
     this.addCommand({id:"retry-observed-path-experimental",name:"Reintentar cambio de ruta observado",callback:()=>{
       if(this.observedFault){new Notice("Jasync: el diario de rutas requiere recuperación; conserva los archivos y revisa el almacenamiento.",12000);return;}
       if(this.lockedReviewRequired){new Notice("Jasync: primero revisa los cambios de ruta ocurridos mientras la clave estaba bloqueada.",12000);return;}
@@ -453,6 +456,20 @@ export default class JasyncPlugin extends Plugin {
     const when=this.lastSyncAt?this.lastSyncAt.toLocaleString():"sin confirmación en esta sesión";
     const attachmentStatus=this.attachmentsEnabled?`${unsupported} adjunto(s) detectado(s); los reemplazos remotos requieren revisión.`:`${unsupported} archivo(s) no Markdown no se sincronizan.`;
     new Notice(`Jasync: ${pending.length} operación(es) en cola; puede haber cambios aún no explorados. ${attachmentStatus} ${emptyFolders} carpeta(s) vacía(s) no se sincronizan. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."}`,12000);
+  }
+
+  private async showDeviceCapabilities():Promise<void>{
+    const link=this.deviceLink?{...this.deviceLink}:null;if(!link || !this.alive)throw new Error("Device unavailable");
+    const devices=await this.recoveryTransport().deviceCapabilityInventory();
+    const current=this.deviceLink;
+    if(!this.alive || !current || current.vaultId!==link.vaultId || current.deviceId!==link.deviceId || current.serverUrl!==link.serverUrl || current.secretId!==link.secretId)throw new Error("Device changed during request");
+    const modal=new Modal(this.app);modal.titleEl.setText("Compatibilidad de carpetas");
+    modal.contentEl.createEl("p",{text:"Declaraciones de los dispositivos activos al consultar. Pueden cambiar y no demuestran qué versión está instalada. Las carpetas aún no se sincronizan; esta consulta no las activa."});
+    for(const item of devices){
+      const state=item.folderV4===null?"sin declaración":item.folderV4?"declaró soporte":"declaró que aún no admite carpetas";
+      modal.contentEl.createEl("p",{text:`${item.deviceId}${item.deviceId===link.deviceId?" (este dispositivo)":""}: ${state}.`});
+    }
+    modal.open();
   }
 
   async setAutoSync(enabled:boolean):Promise<void>{
