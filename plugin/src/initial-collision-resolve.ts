@@ -5,11 +5,13 @@ import { collisionKey,validatePath } from "./paths.ts";
 import { prepareInitialCollisionReview } from "./initial-collision-review.ts";
 import { prepareInitialOperationCopy } from "./initial-queue-review.ts";
 import { recoverCancellation } from "./cancellation-recovery.ts";
+import { TransportError } from "./transport.ts";
+import { OutgoingIndexer } from "./outgoing-indexer.ts";
 import type { SyncEngineOptions } from "./sync-engine";
 
 /** Caller serializes this with sync and all other local mutations. Never moves
  * or deletes a vault file: the user must preserve and free the original path. */
-export async function resolveInitialCollision(options:SyncEngineOptions,path:string):Promise<string>{
+export async function resolveInitialCollision(options:SyncEngineOptions,path:string):Promise<{copy:string;outcome:"cancelled"|"committed"}>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   const requireFree=()=>{
     const target=collisionKey(path,options.configDir);
@@ -34,11 +36,24 @@ export async function resolveInitialCollision(options:SyncEngineOptions,path:str
   const copy=await prepareInitialOperationCopy(options,op,path);check();requireFree();
   const indexKey=await options.deviceKey(options.deviceId,"index");
   const index=new EncryptedIndex(options.storage(`idx-${suffix}-${op.fileId.replace(/-/g,"")}`),indexKey,options.vaultId,op.fileId,options.configDir);
+  try{await recoverCancellation(journal,options.transport,check);check();}
+  catch(error){
+    if(!(error instanceof TransportError) || error.status!==409)throw error;
+    // 409 is ambiguous. An idempotent submit and the fetched revision must
+    // identify the exact same authenticated operation before recording it.
+    const cursor=await options.transport.submit(op);check();
+    const revision=await options.transport.revision(cursor);check();
+    if(revision.cursor!==cursor || revision.file_id!==op.fileId || revision.operation_id!==op.operationId || revision.device_id!==options.deviceId || revision.base_revision!==op.baseRevision || revision.kind!==op.kind || revision.protocol_version!==op.protocolVersion || revision.nonce!==op.nonce || revision.ciphertext!==op.ciphertext)throw new Error("Committed operation differs from queued bytes");
+    const contentKey=await options.deviceKey(options.deviceId,"content");
+    const indexFor=async(id:string)=>new EncryptedIndex(options.storage(`idx-${suffix}-${id.replace(/-/g,"")}`),indexKey,options.vaultId,id,options.configDir);
+    await new OutgoingIndexer(options.vaultId,options.deviceId,contentKey,indexFor,catalog,options.configDir).commit(op,cursor);check();
+    await journal.confirmCommittedCancellation(op.operationId,op.fileId,cursor);check();
+    return {copy,outcome:"committed"};
+  }
   if(await index.get())throw new Error("Local authenticated base already exists; cancellation requires review");
-  await recoverCancellation(journal,options.transport,check);check();
   // Keep the intent and queued ciphertext until the catalog mutation succeeds.
   requireFree();await catalog.releaseCancelledCreation(op.fileId,path);check();requireFree();
   await prepareInitialOperationCopy(options,op,path);check();
   await journal.finishCancellation(op.operationId,op.fileId);check();
-  return copy;
+  return {copy,outcome:"cancelled"};
 }

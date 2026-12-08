@@ -139,6 +139,15 @@ export class OperationJournal {
     });
   }
 
+  /** Caller must authenticate the exact committed revision and persist its base. */
+  confirmCommittedCancellation(operationId:string,fileId:string,revision:string):Promise<void>{
+    return this.run(async()=>{
+      const intent=this.state.cancelling,op=this.state.pending.find(item=>item.operationId===operationId);
+      if(!intent || intent.confirmed || intent.operationId!==operationId || !op || op.fileId!==fileId || !validCursor(revision) || revision==="0" || BigInt(revision)<=BigInt(op.baseRevision))throw new Error("Committed cancellation recovery unavailable");
+      await this.persist({...this.state,cancelling:null,pending:this.state.pending.filter(item=>item.operationId!==operationId),confirmed:{...this.state.confirmed,[fileId]:revision}});
+    });
+  }
+
   pendingForUpload():Promise<PendingOperation[]>{
     return this.run(async()=>{
       if(this.state.cancelling!==null)throw new Error("Cancellation recovery required before upload");
