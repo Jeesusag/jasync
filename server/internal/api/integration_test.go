@@ -256,6 +256,20 @@ func TestRestoredSyntheticRevision(t *testing.T) {
 	if err = conn.QueryRow(ctx, `SELECT disposition FROM operation_dispositions WHERE vault_id=$1 AND operation_id=$2`, v, cancelled).Scan(&disposition); err != nil || disposition != "cancelled" {
 		t.Fatalf("cancellation fence missing: %s %v", disposition, err)
 	}
+	restored := store.Store{DB: conn}
+	owner := "22000000-0000-4000-8000-000000000001"
+	if err = restored.VerifyCancellation(ctx, v, owner, cancelled); err != nil {
+		t.Fatalf("restored cancellation readback: %v", err)
+	}
+	if err = restored.VerifyCancellation(ctx, v, "22000000-0000-4000-8000-000000000002", cancelled); !errors.Is(err, store.ErrUnauthorized) {
+		t.Fatalf("revoked device accepted after restore: %v", err)
+	}
+	if err = restored.VerifyCancellation(ctx, v, owner, op); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("restored revision accepted as cancellation: %v", err)
+	}
+	if err = restored.VerifyCancellation(ctx, v, owner, "44000000-0000-4000-8000-000000000098"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing cancellation accepted: %v", err)
+	}
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
