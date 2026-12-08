@@ -1,5 +1,4 @@
-import { open } from "./crypto.ts";
-import { decodeBase64 } from "./base64.ts";
+import { pendingOperationVersion } from "./pending-operation-version.ts";
 import type { PendingOperation } from "./queue";
 import type { UploadCommitter } from "./upload";
 
@@ -11,17 +10,7 @@ export class MixedOutgoingCommitter implements UploadCommitter {
   constructor(key:CryptoKey,vaultId:string,files:UploadCommitter,folders:UploadCommitter){this.key=key;this.vaultId=vaultId;this.files=files;this.folders=folders;}
 
   private async delegate(operation:PendingOperation):Promise<UploadCommitter>{
-    if(operation.protocolVersion!==1)throw new Error("Unsupported encrypted operation");
-    const nonce=decodeBase64(operation.nonce,12),ciphertext=decodeBase64(operation.ciphertext,25*1024*1024+16);
-    const plain=await open(this.key,{vaultId:this.vaultId,fileId:operation.fileId,operationId:operation.operationId,baseRevision:operation.baseRevision,kind:operation.kind},{version:1,nonce,ciphertext});
-    try{
-      const value:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain));
-      if(!value || typeof value!=="object" || Array.isArray(value))throw new Error("Unsupported encrypted operation");
-      const version=(value as Record<string,unknown>).version;
-      if(version===4)return this.folders;
-      if(version===1 || version===2 || version===3)return this.files;
-      throw new Error("Unsupported encrypted operation");
-    }finally{plain.fill(0);}
+    return await pendingOperationVersion(this.key,this.vaultId,operation)===4?this.folders:this.files;
   }
   async prepare(input:PendingOperation):Promise<void>{
     const op={...input},delegate=await this.delegate(op);

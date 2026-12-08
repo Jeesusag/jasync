@@ -116,5 +116,7 @@ test("mixed uploader rejects unauthenticated and unknown versions before submiss
   const {seal}=await import("../src/crypto.ts"),{encodeBase64}=await import("../src/base64.ts");
   const envelope=await seal(s.keys.content,{vaultId:vault,fileId:op.fileId,operationId:op.operationId,baseRevision:op.baseRevision,kind:op.kind},new TextEncoder().encode('{"version":99}'));
   await assert.rejects(mixed.prepare({...op,nonce:encodeBase64(envelope.nonce),ciphertext:encodeBase64(envelope.ciphertext)}),/Unsupported encrypted operation/);
+  const ambiguous=await seal(s.keys.content,{vaultId:vault,fileId:op.fileId,operationId:op.operationId,baseRevision:op.baseRevision,kind:op.kind},new TextEncoder().encode('{"version":1,"ver\\u0073ion":4}'));
+  await assert.rejects(mixed.prepare({...op,nonce:encodeBase64(ambiguous.nonce),ciphertext:encodeBase64(ambiguous.ciphertext)}),/Duplicate/);
   assert.deepEqual(await s.journal.pending(),[op]);assert.equal(await (await s.indexFor(op.fileId)).get(),null);
 });
