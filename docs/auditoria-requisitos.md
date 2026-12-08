@@ -35,7 +35,7 @@ Revisión de trabajo del 5 de diciembre de 2026 basada en `Jasync_Requerimientos
 | AC-15 | Parcial: restauración Markdown, recuperación de archivos borrados y de clave sintéticas; falta reinstalación real y verificación en dispositivos. |
 | AC-16 | Pendiente: rotación y distribución de claves. |
 | AC-17 | Parcial: Compose aislado, reinicio de base y persistencia sintética en macOS; faltan actualización desde checkout limpio y verificación en servidor. |
-| AC-18 | Parcial: respaldo y restauración sintéticos, incluido el acceso con rol limitado a dos bases restauradas; verificar cambio de servicio y operación real. |
+| AC-18 | Parcial: respaldo y restauración sintéticos con esquema 007, declaraciones de dispositivo y acceso con rol limitado a dos bases restauradas; verificar cambio de servicio y operación real. |
 | AC-19 | Parcial: validación de rutas y colisiones; faltan enlaces simbólicos y pruebas reales entre plataformas. |
 | AC-20 | Parcial: workflow prepara artefacto experimental con checksums; faltan ejecución remota del workflow y auditoría de secretos/dependencias. |
 | AC-21 | Pendiente: iOS/iPadOS físico, instalación y ciclo de vida. |

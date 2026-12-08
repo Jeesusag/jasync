@@ -4,6 +4,8 @@ Estado: diseño pendiente de implementación y auditoría. No autoriza activar c
 
 Avance parcial: la migración 007 y una API autenticada registran y consultan declaraciones de soporte de carpeta por dispositivo activo, con estado desconocido por defecto. Se serializan con la vinculación y revocación bajo el bloqueo de bóveda. El complemento actual declara que no admite carpetas completas cuando el servidor anuncia esta capacidad y dispone de un lector estricto del inventario, aún no conectado a una transición. El inventario es informativo: no comprueba ejecutables, no establece una barrera de downgrade y no activa el formato.
 
+Un ensayo con dos restauraciones sintéticas conservó declaraciones `false`, desconocida y `true` de un dispositivo revocado, y verificó el inventario con un rol restringido. La recuperación operativa y los cambios de servicio en la infraestructura elegida no se han validado.
+
 ## Problema
 
 El endpoint actual anuncia las capacidades del proceso de API, no las de los dispositivos de la bóveda. Las revisiones usan el mismo protocolo exterior 1 y el servidor no puede saber si un ciphertext contiene una carpeta. Un cliente antiguo puede recibirlo sin entenderlo; la consulta previa al servidor tampoco excluye versiones antiguas detrás de un proxy. Los dispositivos desconectados y las invitaciones sin canjear siguen siendo relevantes.

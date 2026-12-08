@@ -128,6 +128,13 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 		handler.ServeHTTP(w, r)
 		return w
 	}
+	capabilityPath := "/v1/vaults/" + v + "/device-capabilities"
+	if w := request(http.MethodPut, capabilityPath, tokens[0], []byte(`{"folder_v4":false}`)); w.Code != http.StatusNoContent {
+		t.Fatalf("first device declaration: %d", w.Code)
+	}
+	if w := request(http.MethodPut, capabilityPath, tokens[1], []byte(`{"folder_v4":true}`)); w.Code != http.StatusNoContent {
+		t.Fatalf("second device declaration: %d", w.Code)
+	}
 	recoveryPath := "/v1/vaults/" + v + "/recovery"
 	if w := request(http.MethodGet, recoveryPath, tokens[0], nil); w.Code != http.StatusNotFound {
 		t.Fatalf("missing recovery: %d", w.Code)
@@ -258,6 +265,25 @@ func TestRestoredSyntheticRevision(t *testing.T) {
 	}
 	restored := store.Store{DB: conn}
 	owner := "22000000-0000-4000-8000-000000000001"
+	capabilities, err := restored.FolderCapabilities(ctx, v, owner)
+	if err != nil || len(capabilities) != 2 {
+		t.Fatalf("restored capability inventory: count=%d error=%v", len(capabilities), err)
+	}
+	var ownerFalse, otherUnknown bool
+	for _, item := range capabilities {
+		if item.DeviceID == owner {
+			ownerFalse = item.FolderV4 != nil && !*item.FolderV4
+		} else {
+			otherUnknown = item.FolderV4 == nil
+		}
+	}
+	if !ownerFalse || !otherUnknown {
+		t.Fatal("restored declarations differ from synthetic source")
+	}
+	var revokedTrue bool
+	if err = conn.QueryRow(ctx, `SELECT revoked_at IS NOT NULL AND folder_v4_supported IS TRUE FROM devices WHERE vault_id=$1 AND id=$2`, v, "22000000-0000-4000-8000-000000000002").Scan(&revokedTrue); err != nil || !revokedTrue {
+		t.Fatalf("restored revoked declaration: %v", err)
+	}
 	if err = restored.VerifyCancellation(ctx, v, owner, cancelled); err != nil {
 		t.Fatalf("restored cancellation readback: %v", err)
 	}
