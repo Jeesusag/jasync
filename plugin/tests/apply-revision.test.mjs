@@ -38,6 +38,13 @@ test("ambiguous authenticated Markdown preserves the download cursor",async()=>{
   const e=await seal(key,context,new TextEncoder().encode('{"version":1,"path":"first.md","path":"second.md","content":"synthetic"}'));
   const revision={cursor:"1",file_id:context.fileId,operation_id:context.operationId,device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:b64(e.nonce),ciphertext:b64(e.ciphertext)};
   const vault=new Vault(),journal=await DownloadJournal.load(new Storage()),applier=new MarkdownRevisionApplier(vault,{get:async()=>null},async()=>key,context.vaultId);
-  await assert.rejects(new Downloader(journal,{changes:async()=>[revision]},applier).drain(),/Noncanonical/);
+  await assert.rejects(new Downloader(journal,{changes:async()=>[revision]},applier).drain(),/Duplicate/);
   assert.equal(vault.files.size,0);assert.equal(journal.snapshot().cursor,"0");assert.deepEqual(journal.snapshot().inflight,revision);
+});
+test("valid historical Markdown JSON can use whitespace, alternate escapes and field order",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const e=await seal(key,context,new TextEncoder().encode(' { "content" : "synthetic", "pa\\u0074h" : "note.md", "version" : 1 } '));
+  const revision={cursor:"1",file_id:context.fileId,operation_id:context.operationId,device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:b64(e.nonce),ciphertext:b64(e.ciphertext)};
+  const vault=new Vault(),journal=await DownloadJournal.load(new Storage()),applier=new MarkdownRevisionApplier(vault,{get:async()=>null},async()=>key,context.vaultId);
+  await new Downloader(journal,{changes:async cursor=>cursor==="0"?[revision]:[]},applier).drain();assert.equal(vault.files.get("note.md"),"synthetic");assert.equal(journal.snapshot().cursor,"1");
 });

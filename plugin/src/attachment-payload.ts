@@ -3,6 +3,7 @@ import { validatePath } from "./paths.ts";
 import { open } from "./crypto.ts";
 import type { RemoteRevision } from "./transport";
 import { decodeBase64,encodeBase64 } from "./base64.ts";
+import { parseFlatJson } from "./flat-json.ts";
 
 // The API limits the complete encrypted plaintext to 25 MiB. Base64 expands
 // binary input, and JSON and the path also consume space. This conservative
@@ -29,7 +30,7 @@ export function encodeAttachment(path: string, bytes: Uint8Array, configDir = ".
 export function decodeAttachment(plain: Uint8Array, configDir = ".obsidian"): {path: string; bytes: Uint8Array<ArrayBuffer>} {
   if (plain.byteLength > maxPlaintextBytes) throw new Error("Encoded attachment exceeds size limit");
   let value: unknown;
-  try { const text=new TextDecoder("utf-8", {fatal: true}).decode(plain);value=JSON.parse(text);if(JSON.stringify(value)!==text)throw new Error("Noncanonical attachment payload"); }
+  try { value=parseFlatJson(new TextDecoder("utf-8", {fatal: true}).decode(plain)); }
   catch { throw new Error("Invalid attachment payload"); }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid attachment payload");
   const payload = value as Record<string, unknown>;
