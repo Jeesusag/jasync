@@ -51,6 +51,37 @@ test("readback errors or a different confirmed revision preserve the queued ciph
   fail=false;readback=confirmed;assert.equal((await uploader.flush()).sent,1);
   assert.equal(new Set(posts).size,1);assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[]);
 });
+test("ambiguous revision readback never clears a queued operation",async()=>{
+  const storage={data:null,async read(){return this.data;},async replace(value){this.data=value;}};
+  const journal=await OperationJournal.load(storage);await journal.enqueue(op);
+  const response=JSON.stringify(confirmed).replace('"device_id":',`"device_id":"${crypto.randomUUID()}","device_\\u0069d":`);
+  const transport=new Transport("https://example.test",vault,token,async request=>request.method==="POST"?{status:200,text:'{"cursor":"1"}'}:{status:200,text:response},false,device);
+  await assert.rejects(new Uploader(journal,transport).flush(),/Invalid server response/);
+  assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[op]);
+});
+test("revision, history, changes and snapshot reject ambiguous or unexpected response fields",async()=>{
+  let status=200,text="",calls=0;
+  const t=new Transport("https://example.test",vault,token,async()=>{calls++;return {status,text};},false,device);
+  const duplicate=JSON.stringify(confirmed).replace('"cursor":"1"','"cursor":"2","cur\\u0073or":"1"');
+  for(const [body,run] of [
+    [duplicate,()=>t.revision("1")],
+    [`[${duplicate}]`,()=>t.changes("0")],
+    [`[${duplicate}]`,()=>t.history(op.fileId)],
+    [`{"cut":"1","items":[${duplicate}],"next_after":"${op.fileId}"}`,()=>t.snapshot()],
+    [`{"cut":"0","cut":"1","items":[${JSON.stringify(confirmed)}],"next_after":"${op.fileId}"}`,()=>t.snapshot()],
+    [JSON.stringify({...confirmed,unexpected:true}),()=>t.revision("1")],
+  ]){text=body;await assert.rejects(run(),/Invalid server response/);}
+  text=JSON.stringify(confirmed);status=201;await assert.rejects(t.revision("1"),/Invalid server response/);
+  status=200;assert.deepEqual(await t.revision("1"),confirmed);assert.ok(calls>0);
+});
+test("pairing rejects ambiguous credentials and unexpected success statuses",async()=>{
+  const good=JSON.stringify({vault_id:vault,device_id:device,token});
+  for(const response of [
+    {status:200,text:good.replace('"token":','"token":"'+token+'","to\\u006ben":')},
+    {status:200,text:JSON.stringify({vault_id:vault,device_id:device,token,extra:true})},
+    {status:201,text:good},
+  ])await assert.rejects(redeemPairing("https://example.test",token,async()=>response),/Invalid server response/);
+});
 test("compact readback checks all framed fields and falls back safely on an older server",async()=>{
   const fields=[vault,device,op.operationId,op.fileId,op.kind].map(value=>Buffer.from(value));
   const integer=value=>{const data=Buffer.alloc(8);data.writeBigUInt64BE(BigInt(value));return data;};

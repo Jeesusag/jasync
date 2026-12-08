@@ -3,6 +3,7 @@ import type { RecoveryEnvelope } from "./recovery";
 import { decodeBase64,encodeBase64,isCanonicalBase64 } from "./base64.ts";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { parseFlatJson } from "./flat-json.ts";
+import { parseUniqueJson } from "./unique-json.ts";
 
 type Request = {url: string; method: "GET" | "POST" | "PUT"; headers: Record<string,string>; body?: string; throw: false};
 type Response = {status: number; text: string};
@@ -59,7 +60,8 @@ function parseDeviceInventory(text:string):DeviceCapability[]{
 export function validRemoteRevision(item: unknown):item is RemoteRevision {
   if(!item || typeof item!=="object" || Array.isArray(item))return false;
   const r=item as Record<string,unknown>;
-  return validCursor(r.cursor) && r.cursor!=="0" && validCursor(r.base_revision) && BigInt(r.base_revision)<BigInt(r.cursor) &&
+  return Object.keys(r).sort().join(",")==="base_revision,ciphertext,cursor,device_id,file_id,kind,nonce,operation_id,protocol_version" &&
+    validCursor(r.cursor) && r.cursor!=="0" && validCursor(r.base_revision) && BigInt(r.base_revision)<BigInt(r.cursor) &&
     [r.file_id,r.operation_id,r.device_id].every(x=>typeof x==="string" && uuid.test(x)) &&
     (r.kind==="put" || r.kind==="delete") && r.protocol_version===1 &&
     typeof r.nonce==="string" && /^[A-Za-z0-9+/]{16}$/.test(r.nonce) &&
@@ -79,8 +81,9 @@ export async function redeemPairing(base: string, code: string, request: Request
   if (!/^[A-Za-z0-9_-]{43}$/.test(code)) throw new Error("Invalid pairing code");
   const response = await request({url:`${root}/v1/pair/redeem`,method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({code}),throw:false});
   if (response.status < 200 || response.status >= 300) throw new TransportError(response.status);
-  let value: unknown; try { value = JSON.parse(response.text); } catch { throw new Error("Invalid server response"); }
-  if (!value || typeof value !== "object") throw new Error("Invalid server response");
+  if(response.status!==200 || response.text.length>4096)throw new Error("Invalid server response");
+  let value: unknown; try { value = parseFlatJson(response.text); } catch { throw new Error("Invalid server response"); }
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join(",")!=="device_id,token,vault_id") throw new Error("Invalid server response");
   const result = value as Record<string,unknown>;
   if (typeof result.vault_id !== "string" || !uuid.test(result.vault_id) || typeof result.device_id !== "string" || !uuid.test(result.device_id) || typeof result.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(result.token)) throw new Error("Invalid server response");
   return {vaultId:result.vault_id,deviceId:result.device_id,token:result.token};
@@ -140,11 +143,12 @@ export class Transport {
       if(result.status!==200 || result.text.length>1024)throw new Error("Invalid device capability readback");
       try{return parseFlatJson(result.text);}catch{throw new Error("Invalid device capability readback");}
     }
+    if(method==="GET" && result.status!==200)throw new Error("Invalid server response");
     // An ambiguous acknowledgement must never clear durable work. The
     // current API returns HTTP 200 and exactly one canonical cursor field.
     if(revisionAck && (result.status!==200 || !/^\s*\{\s*"cursor"\s*:\s*"(?:0|[1-9][0-9]{0,18})"\s*\}\s*$/.test(result.text)))throw new Error("Invalid server response");
     if(digestAck && (result.status!==200 || !/^\s*\{\s*"cursor"\s*:\s*"(?:0|[1-9][0-9]{0,18})"\s*,\s*"digest"\s*:\s*"[A-Za-z0-9+/]{43}="\s*\}\s*$/.test(result.text)))throw new Error("Invalid server response");
-    try { return JSON.parse(result.text); } catch { throw new Error("Invalid server response"); }
+    try { return parseUniqueJson(result.text); } catch { throw new Error("Invalid server response"); }
   }
   async submit(op: PendingOperation): Promise<string> {
     const body = JSON.stringify({operation_id:op.operationId,file_id:op.fileId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
