@@ -61,6 +61,17 @@ export class EncryptedCatalog {
     const entries=await this.read();if(this.check(entries,fileId,path))return;
     if(entries.length>=10000)throw new Error("Catalog entry limit reached");await this.write([...entries,{fileId,path}]);
   });}
+  /** Only after the caller proves server cancellation and preserves the queued
+   * contents. Replays tolerate an already released entry, not changed identity. */
+  releaseCancelledCreation(fileId:string,path:string):Promise<void>{return this.run(async()=>{
+    if(!uuid.test(fileId))throw new Error("Invalid file ID");validatePath(path,this.configDir);
+    const entries=await this.read(),current=entries.find(entry=>entry.fileId===fileId);
+    const target=collisionKey(path,this.configDir);
+    if(entries.some(entry=>entry.fileId!==fileId && collisionKey(entry.path,this.configDir)===target))throw new Error("Catalog path collision");
+    if(!current)return;
+    if(current.path!==path)throw new Error("Catalog path changed");
+    await this.write(entries.filter(entry=>entry.fileId!==fileId));
+  });}
   /** Check a move without mutating state; a replay may already be at the target. */
   checkRelocation(fileId:string,from:string,to:string):Promise<void>{return this.run(async()=>{
     if(!uuid.test(fileId))throw new Error("Invalid file ID");

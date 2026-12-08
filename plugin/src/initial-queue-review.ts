@@ -4,6 +4,7 @@ import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { decryptAttachment } from "./attachment-payload.ts";
 import { collisionKey,validatePath } from "./paths.ts";
 import type { SyncEngineOptions } from "./sync-engine";
+import type { PendingOperation } from "./queue";
 
 /** Export the exact authenticated creation queued on first use. This neither
  * cancels the operation nor changes the original file, which may have newer edits. */
@@ -17,6 +18,14 @@ export async function prepareInitialQueuedReview(options:SyncEngineOptions,path:
   const journal=await OperationJournal.load(options.storage(`out-${suffix}`));
   const op=(await journal.pending()).find(item=>item.fileId===entry.fileId);
   if(!op || op.baseRevision!=="0" || op.kind!=="put")throw new Error("Queued initial creation unavailable");
+  return prepareInitialOperationCopy(options,op,path);
+}
+
+/** Reconstructible after the catalog entry has been released during recovery. */
+export async function prepareInitialOperationCopy(options:SyncEngineOptions,op:PendingOperation,path:string):Promise<string>{
+  const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
+  check();validatePath(path,options.configDir);
+  if(op.baseRevision!=="0" || op.kind!=="put")throw new Error("Queued initial creation unavailable");
   const revision={cursor:"1",file_id:op.fileId,operation_id:op.operationId,device_id:options.deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
   const key=await options.deviceKey(options.deviceId,"content"),markdown=path.toLowerCase().endsWith(".md");
   const payload=markdown?await decryptMarkdownRevision(key,options.vaultId,revision):await decryptAttachment(key,options.vaultId,revision,options.configDir);

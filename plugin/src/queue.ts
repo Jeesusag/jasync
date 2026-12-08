@@ -130,6 +130,15 @@ export class OperationJournal {
     });
   }
 
+  /** The caller must first verify the preserved copy and release the catalog. */
+  finishCancellation(operationId:string,fileId:string):Promise<void>{
+    return this.run(async()=>{
+      const intent=this.state.cancelling,op=this.state.pending.find(item=>item.operationId===operationId);
+      if(!intent?.confirmed || intent.operationId!==operationId || !op || op.fileId!==fileId)throw new Error("Confirmed cancellation unavailable");
+      await this.persist({...this.state,cancelling:null,pending:this.state.pending.filter(item=>item.operationId!==operationId)});
+    });
+  }
+
   pendingForUpload():Promise<PendingOperation[]>{
     return this.run(async()=>{
       if(this.state.cancelling!==null)throw new Error("Cancellation recovery required before upload");

@@ -9,6 +9,7 @@ import { TransportError } from "../src/transport.ts";
 import { prepareSnapshotReview } from "../src/snapshot-review.ts";
 import { prepareInitialQueuedReview } from "../src/initial-queue-review.ts";
 import { prepareInitialCollisionReview } from "../src/initial-collision-review.ts";
+import { resolveInitialCollision } from "../src/initial-collision-resolve.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000002"];
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -23,7 +24,7 @@ class Vault{
   async processBinary(path,fn){this.files.set(path,fn(await this.readBinary(path)).slice());}
 }
 async function setup(){
-  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),revisions=[];
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),revisions=[],cancelled=new Set();
   const clients=devices.map(deviceId=>{
     const vault=new Vault(),stores=new Map();
     const transport={offline:false,snapshotHook:null,
@@ -40,10 +41,11 @@ async function setup(){
       },
       submit:async op=>{
         if(transport.offline)throw new TransportError(503);
+        if(cancelled.has(op.operationId))throw new TransportError(409);
         const prior=revisions.find(r=>r.operation_id===op.operationId);if(prior)return prior.cursor;
         const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new TransportError(409);
         const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});return cursor;
-      }};
+      },cancelOperation:async id=>{if(transport.offline)throw new TransportError(503);if(revisions.some(r=>r.operation_id===id))throw new TransportError(409);cancelled.add(id);}};
     const binarySource={list:async()=>vault.allPaths(),readBinary:path=>vault.readBinary(path)};
     const options={vaultId,deviceId,configDir:".obsidian",vault,source:vault,binary:{source:binarySource,vault},storage:prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);},transport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose),isActive:()=>true,approveNew:true};
     return {vault,options,transport,stores};
@@ -178,6 +180,66 @@ test("initial collision review refuses tampered server bytes before creating cop
   revisions[0]={...revisions[0],ciphertext:revisions[0].ciphertext.slice(0,-4)+"AAAA"};
   await assert.rejects(prepareInitialCollisionReview(b.options,"same.md"));
   assert.deepEqual(b.vault.allPaths(),["same.md"]);assert.equal(b.vault.files.get("same.md"),"local");
+});
+
+test("initial collision resolves only after preserving current file and canceling its queued creation",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients;a.vault.files.set("same.md","remote");await syncMarkdown(a.options);
+  b.transport.offline=true;b.vault.files.set("same.md","queued");await assert.rejects(syncMarkdown(b.options),TransportError);b.transport.offline=false;
+  b.vault.files.set("same.md","later edit");
+  await assert.rejects(resolveInitialCollision(b.options,"same.md"),/deja libre/);
+  b.vault.files.set("preserved.md",b.vault.files.get("same.md"));b.vault.files.delete("same.md");
+  const suffix=devices[1].replaceAll("-",""),out=b.options.storage(`out-${suffix}`),op=(await (await OperationJournal.load(out)).pending())[0];
+  const copy=await resolveInitialCollision(b.options,"same.md");
+  assert.equal(b.vault.files.get(copy),"queued");assert.equal(b.vault.files.get("preserved.md"),"later edit");
+  assert.equal((await (await OperationJournal.load(out)).pending()).length,0);await assert.rejects(b.transport.submit(op),TransportError);
+  await syncMarkdown(b.options);assert.equal(b.vault.files.get("same.md"),"remote");assert.equal(b.vault.files.get("preserved.md"),"later edit");
+  assert.ok(revisions.length>=2);
+});
+
+test("initial collision resumes after catalog and journal writes fail without losing queued data",async()=>{
+  const {clients}=await setup(),[a,b]=clients;a.vault.files.set("same.md","remote");await syncMarkdown(a.options);
+  b.transport.offline=true;b.vault.files.set("same.md","queued");await assert.rejects(syncMarkdown(b.options),TransportError);b.transport.offline=false;
+  b.vault.files.set("preserved.md","later");b.vault.files.delete("same.md");
+  const suffix=devices[1].replaceAll("-",""),cat=b.options.storage(`cat-${suffix}`),out=b.options.storage(`out-${suffix}`);
+  cat.fail=true;await assert.rejects(resolveInitialCollision(b.options,"same.md"),/disk full/);cat.fail=false;
+  assert.equal((await (await OperationJournal.load(out)).cancellation()).confirmed,true);
+  out.fail=true;await assert.rejects(resolveInitialCollision(b.options,"same.md"),/disk full/);out.fail=false;
+  assert.equal((await (await OperationJournal.load(out)).pending()).length,1);
+  const copy=await resolveInitialCollision(b.options,"same.md");assert.equal(b.vault.files.get(copy),"queued");
+  assert.equal(b.vault.files.get("preserved.md"),"later");assert.equal((await (await OperationJournal.load(out)).pending()).length,0);
+  await syncMarkdown(b.options);assert.equal(b.vault.files.get("same.md"),"remote");
+});
+
+test("initial collision recovery retries a lost cancellation response and rejects a changed copy",async()=>{
+  const {clients}=await setup(),[a,b]=clients;a.vault.files.set("same.md","remote");await syncMarkdown(a.options);
+  b.transport.offline=true;b.vault.files.set("same.md","queued");await assert.rejects(syncMarkdown(b.options),TransportError);b.transport.offline=false;
+  b.vault.files.set("preserved.md","current");b.vault.files.delete("same.md");
+  const cancel=b.transport.cancelOperation;let calls=0;b.transport.cancelOperation=async id=>{await cancel(id);if(++calls===1)throw new Error("lost response");};
+  await assert.rejects(resolveInitialCollision(b.options,"same.md"),/lost response/);
+  const suffix=devices[1].replaceAll("-",""),out=b.options.storage(`out-${suffix}`),journal=await OperationJournal.load(out),intent=await journal.cancellation();
+  assert.equal(intent.confirmed,false);const copy=`jasync-initial-queued-${intent.operation.operationId}.md`;
+  b.vault.files.set(copy,"modified");await assert.rejects(resolveInitialCollision(b.options,"same.md"),/verification failed/);
+  assert.equal(calls,1);assert.equal((await (await OperationJournal.load(out)).pending()).length,1);
+  b.vault.files.set(copy,"queued");await resolveInitialCollision(b.options,"same.md");assert.equal(calls,2);
+  assert.equal(b.vault.files.get("preserved.md"),"current");await syncMarkdown(b.options);assert.equal(b.vault.files.get("same.md"),"remote");
+});
+
+test("a cancellation conflict leaves the operation and both copies intact",async()=>{
+  const {clients}=await setup(),[a,b]=clients;a.vault.files.set("same.md","remote");await syncMarkdown(a.options);
+  b.transport.offline=true;b.vault.files.set("same.md","queued");await assert.rejects(syncMarkdown(b.options),TransportError);b.transport.offline=false;
+  b.vault.files.set("preserved.md","current");b.vault.files.delete("same.md");b.transport.cancelOperation=async()=>{throw new TransportError(409);};
+  await assert.rejects(resolveInitialCollision(b.options,"same.md"),error=>error instanceof TransportError && error.status===409);
+  const suffix=devices[1].replaceAll("-",""),journal=await OperationJournal.load(b.options.storage(`out-${suffix}`));
+  const intent=await journal.cancellation();assert.equal(intent.confirmed,false);assert.equal((await journal.pending()).length,1);
+  assert.equal(b.vault.files.get(`jasync-initial-queued-${intent.operation.operationId}.md`),"queued");assert.equal(b.vault.files.get("preserved.md"),"current");
+});
+
+test("initial binary collision preserves both byte sequences through cancellation and download",async()=>{
+  const {clients}=await setup(),[a,b]=clients;a.vault.files.set("same.bin",Uint8Array.of(0,255));await syncMarkdown(a.options);
+  b.transport.offline=true;b.vault.files.set("same.bin",Uint8Array.of(7,8));await assert.rejects(syncMarkdown(b.options),TransportError);b.transport.offline=false;
+  b.vault.files.set("preserved.bin",Uint8Array.of(9));b.vault.files.delete("same.bin");
+  const copy=await resolveInitialCollision(b.options,"same.bin");assert.deepEqual(b.vault.files.get(copy),Uint8Array.of(7,8));
+  await syncMarkdown(b.options);assert.deepEqual(b.vault.files.get("same.bin"),Uint8Array.of(0,255));assert.deepEqual(b.vault.files.get("preserved.bin"),Uint8Array.of(9));
 });
 
 test("sync recovers a cancellation before touching snapshot, files or queued operations",async()=>{

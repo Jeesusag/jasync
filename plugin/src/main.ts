@@ -26,6 +26,7 @@ import { LiveNotifications } from "./live-notifications";
 import { prepareSnapshotReview } from "./snapshot-review";
 import { prepareInitialQueuedReview } from "./initial-queue-review";
 import { prepareInitialCollisionReview } from "./initial-collision-review";
+import { resolveInitialCollision } from "./initial-collision-resolve";
 
 const deviceID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function validLink(value:unknown):value is DeviceLink {
@@ -160,7 +161,7 @@ export default class JasyncPlugin extends Plugin {
     }});
     this.addCommand({id:"review-initial-collision-experimental",name:"Preparar versiones de colisión inicial",callback:()=>{
       const modal=new Modal(this.app);modal.titleEl.setText("Revisar colisión inicial");
-      modal.contentEl.createEl("p",{text:"Prepara copias autenticadas de la creación en cola y de la revisión del servidor. El archivo actual puede contener ediciones posteriores; la operación no se cancela y la colisión sigue pendiente."});
+      modal.contentEl.createEl("p",{text:"Primero prepara y revisa las copias. Conserva el archivo actual en otra ruta y deja libre la ruta original; puede contener ediciones posteriores. Después confirma la resolución: se cancelará la creación en cola y se conservará su copia. Vuelve a sincronizar para recibir la versión remota. Si se interrumpe, repite la confirmación con la misma ruta."});
       let path="";new Setting(modal.contentEl).setName("Ruta local original").addText(input=>input.onChange(value=>{path=value.trim();}));
       const result=modal.contentEl.createEl("p");
       new Setting(modal.contentEl).addButton(button=>button.setButtonText("Preparar copias").onClick(()=>{
@@ -168,6 +169,12 @@ export default class JasyncPlugin extends Plugin {
         this.syncRunning=true;button.setDisabled(true);
         void prepareInitialCollisionReview(this.syncOptions(),path).then(review=>{result.setText(`Creación en cola: ${review.queuedCopy}. ${review.deleted?"Base anterior de la ruta borrada":"Revisión remota"}: ${review.remoteCopy}, ruta ${review.remotePath}. Conserva también el archivo actual; no se ha resuelto la colisión.`);})
           .catch((error:unknown)=>{result.setText(`No se completó la revisión. ${error instanceof Error?error.message:"Error desconocido"}`);})
+          .finally(()=>{this.syncRunning=false;button.setDisabled(false);});
+      })).addButton(button=>button.setButtonText("Confirmar resolución").onClick(()=>{
+        if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+        this.syncRunning=true;button.setDisabled(true);
+        void resolveInitialCollision(this.syncOptions(),path).then(copy=>{result.setText(`Creación cancelada; copia conservada en ${copy}. Vuelve a sincronizar para recuperar la versión remota.`);})
+          .catch((error:unknown)=>{result.setText(`No se completó la resolución; conserva los archivos y repite con la misma ruta. ${error instanceof Error?error.message:"Error desconocido"}`);})
           .finally(()=>{this.syncRunning=false;button.setDisabled(false);});
       })).addButton(button=>button.setButtonText("Cerrar").onClick(()=>modal.close()));modal.open();
     }});
