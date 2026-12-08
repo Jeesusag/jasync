@@ -8,6 +8,10 @@ import { OperationJournal } from "../src/queue.ts";
 import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { FolderOutgoingCommitter } from "../src/folder-outgoing-committer.ts";
 import { Uploader } from "../src/upload.ts";
+import { MixedOutgoingCommitter } from "../src/mixed-outgoing-committer.ts";
+import { OutgoingIndexer } from "../src/outgoing-indexer.ts";
+import { EncryptedIndex } from "../src/encrypted-index.ts";
+import { enqueueLocalMarkdown } from "../src/local-upload.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -96,4 +100,21 @@ test("folder committer rejects changed or cancelled queued operations",async()=>
   await s.journal.beginCancellation(op.operationId);
   await assert.rejects(committer.prepare(op),/Cancellation recovery/);await assert.rejects(committer.commit(op,"1"),/Cancellation recovery/);
   assert.equal(await (await s.indexFor(op.fileId)).get(),null);assert.deepEqual(await s.journal.pending(),[op]);
+});
+test("mixed uploader authenticates and routes a note and an empty folder",async()=>{
+  const s=await setup(),fileStores=new Map(),fileIndex=async id=>{if(!fileStores.has(id))fileStores.set(id,new Storage());return new EncryptedIndex(fileStores.get(id),s.keys.index,vault,id);};
+  const note=await enqueueLocalMarkdown({list:async()=>["note.md"],readText:async()=>"synthetic"},s.catalog(),fileIndex,s.journal,s.keys.content,vault,"note.md",true);
+  s.source.entries=[folder("a"),{path:"note.md",kind:"file"}];const dir=await enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"a"});
+  const mixed=new MixedOutgoingCommitter(s.keys.content,vault,new OutgoingIndexer(vault,device,s.keys.content,fileIndex,s.catalog()),new FolderOutgoingCommitter(s.options()));
+  let cursor=0;await new Uploader(s.journal,{submit:async()=>String(++cursor)},mixed).flush();
+  assert.equal((await (await fileIndex(note.fileId)).get()).content,"synthetic");assert.equal((await (await s.indexFor(dir.fileId)).get()).revision,"2");assert.deepEqual(await s.journal.pending(),[]);
+});
+test("mixed uploader rejects unauthenticated and unknown versions before submission",async()=>{
+  const s=await setup();s.source.entries=[folder("a")];const op=await enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"a"});
+  const delegate={prepare:async()=>{},commit:async()=>{}},mixed=new MixedOutgoingCommitter(s.keys.content,vault,delegate,delegate);
+  await assert.rejects(mixed.prepare({...op,fileId:"30000000-0000-4000-8000-000000000001"}));
+  const {seal}=await import("../src/crypto.ts"),{encodeBase64}=await import("../src/base64.ts");
+  const envelope=await seal(s.keys.content,{vaultId:vault,fileId:op.fileId,operationId:op.operationId,baseRevision:op.baseRevision,kind:op.kind},new TextEncoder().encode('{"version":99}'));
+  await assert.rejects(mixed.prepare({...op,nonce:encodeBase64(envelope.nonce),ciphertext:encodeBase64(envelope.ciphertext)}),/Unsupported encrypted operation/);
+  assert.deepEqual(await s.journal.pending(),[op]);assert.equal(await (await s.indexFor(op.fileId)).get(),null);
 });
