@@ -1,3 +1,4 @@
+import { requireLegacyOperation } from "./queue.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { decryptAttachment } from "./attachment-payload.ts";
 import { openPathOperation } from "./path-operation.ts";
@@ -13,6 +14,7 @@ export class OutgoingIndexer {
   private readonly indexFor:(id:string)=>Promise<EncryptedIndex>;private readonly catalog:EncryptedCatalog;private readonly configDir:string;
   constructor(vaultId:string,deviceId:string,key:CryptoKey,indexFor:(id:string)=>Promise<EncryptedIndex>,catalog:EncryptedCatalog,configDir=".obsidian"){this.vaultId=vaultId;this.deviceId=deviceId;this.key=key;this.indexFor=indexFor;this.catalog=catalog;this.configDir=configDir;}
   private async payload(operation:PendingOperation,revision:string):Promise<{type:"put";path:string;content:string}|PathOperation>{
+    requireLegacyOperation(operation);
     const remote={cursor:revision,file_id:operation.fileId,operation_id:operation.operationId,device_id:this.deviceId,base_revision:operation.baseRevision,kind:operation.kind,protocol_version:operation.protocolVersion,nonce:operation.nonce,ciphertext:operation.ciphertext};
     try{return {type:"put",...await decryptMarkdownRevision(this.key,this.vaultId,remote)};}
     catch(markdownError){

@@ -1,3 +1,4 @@
+import { requireLegacyOperation } from "./queue.ts";
 import { decodeMarkdownPayload } from "./apply-revision.ts";
 import { decodeAttachment } from "./attachment-payload.ts";
 import { openPathOperation } from "./path-operation.ts";
@@ -40,7 +41,7 @@ export async function assertPendingPathsDisjoint(options:Options,input:RemoteRev
   const revision={...input},pending=inputs.map(item=>({...item})),config=options.configDir??".obsidian",check=()=>{if(!options.isActive())throw new Error("Sync session closed");};check();
   const roots=await reviewedRoots(options,revision);check();
   for(const op of pending){
-    check();const candidate=(BigInt(op.baseRevision)+1n).toString();
+    check();requireLegacyOperation(op);const candidate=(BigInt(op.baseRevision)+1n).toString();
     const local:RemoteRevision={cursor:candidate,file_id:op.fileId,operation_id:op.operationId,device_id:options.deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
     let paths:string[];
     try{

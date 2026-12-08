@@ -4,7 +4,7 @@ import { excludedPath } from "./scan.ts";
 import { decodeBase64,encodeBase64 } from "./base64.ts";
 import { validRemoteRevision } from "./transport.ts";
 import type { RemoteRevision } from "./transport";
-import type { PendingOperation } from "./queue";
+import type { PendingOperation,PendingOperationV2 } from "./queue";
 
 /** Experimental format only. It is not enabled by the synchronization engine. */
 export type FolderOperation =
@@ -12,7 +12,7 @@ export type FolderOperation =
   | {version:4;type:"folder";action:"move";path:string;from:string};
 
 /** Prepared for the version 2 transport; never submit through the v1 queue. */
-export type FolderOperationV2 = Omit<PendingOperation,"protocolVersion"> & {protocolVersion:2;payloadFormat:4};
+export type FolderOperationV2 = PendingOperationV2 & {payloadFormat:4};
 export type FolderRevisionV2 = Omit<RemoteRevision,"protocol_version"> & {protocol_version:2;payload_format:4};
 
 const encoder=new TextEncoder(),maxPlain=65536,cursor=/^(0|[1-9][0-9]{0,18})$/;

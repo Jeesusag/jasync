@@ -12,15 +12,22 @@ export interface AtomicStorage {
   replace(contents: string): Promise<void>;
 }
 
-export type PendingOperation = {
+type PendingOperationFields = {
   operationId: string;
   fileId: string;
   baseRevision: string;
   kind: "put" | "delete";
-  protocolVersion: 1;
   nonce: string;
   ciphertext: string;
 };
+export type LegacyPendingOperation = PendingOperationFields & {protocolVersion:1;payloadFormat?:never};
+export type PendingOperationV2 = PendingOperationFields & {protocolVersion:2;payloadFormat:1|2|3|4};
+export type PendingOperation = LegacyPendingOperation | PendingOperationV2;
+
+/** Old consumers must stop before interpreting a version 2 operation. */
+export function requireLegacyOperation(op:PendingOperation):asserts op is LegacyPendingOperation {
+  if(op.protocolVersion!==1)throw new Error("Version 2 operation requires an updated synchronization engine");
+}
 
 type Cancellation = { operationId:string; confirmed:boolean };
 type State = { version: 2; pending: PendingOperation[]; confirmed: Record<string, string>; cancelling: Cancellation | null };
@@ -36,10 +43,12 @@ async function validOperation(value: unknown): Promise<boolean> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const op = value as Record<string, unknown>;
   const fields = ["operationId", "fileId", "baseRevision", "kind", "protocolVersion", "nonce", "ciphertext"];
-  return Object.keys(op).length === fields.length && fields.every(field => Object.prototype.hasOwnProperty.call(op, field)) &&
+  const format=op.protocolVersion===1 ? Object.keys(op).length===fields.length && !Object.prototype.hasOwnProperty.call(op,"payloadFormat") :
+    op.protocolVersion===2 && Object.keys(op).length===fields.length+1 && Object.prototype.hasOwnProperty.call(op,"payloadFormat") && [1,2,3,4].includes(op.payloadFormat as number);
+  return format && fields.every(field => Object.prototype.hasOwnProperty.call(op, field)) &&
     typeof op.operationId === "string" && uuid.test(op.operationId) &&
     typeof op.fileId === "string" && uuid.test(op.fileId) && validCursor(op.baseRevision) &&
-    (op.kind === "put" || op.kind === "delete") && op.protocolVersion === 1 &&
+    (op.kind === "put" || op.kind === "delete") &&
     typeof op.nonce === "string" && /^[A-Za-z0-9+/]{16}$/.test(op.nonce) &&
     typeof op.ciphertext === "string" && op.ciphertext.length >= 24 && op.ciphertext.length <= 35_000_100 &&
     await isCanonicalBase64Async(op.ciphertext);
@@ -187,7 +196,7 @@ export class OperationJournal {
         if (!await validOperation(op)) throw new Error("Invalid encrypted operation");
         const existing = byId.get(op.operationId);
         if (existing) {
-          if (existing.fileId === op.fileId && existing.baseRevision === op.baseRevision && existing.kind === op.kind && existing.protocolVersion === op.protocolVersion && existing.nonce === op.nonce && existing.ciphertext === op.ciphertext) continue;
+          if (existing.fileId === op.fileId && existing.baseRevision === op.baseRevision && existing.kind === op.kind && existing.protocolVersion === op.protocolVersion && existing.payloadFormat === op.payloadFormat && existing.nonce === op.nonce && existing.ciphertext === op.ciphertext) continue;
           throw new Error("Operation ID reused");
         }
         if (files.has(op.fileId)) throw new Error("File already has a pending operation");

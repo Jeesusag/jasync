@@ -1,3 +1,4 @@
+import { requireLegacyOperation } from "./queue.ts";
 import { DownloadJournal } from "./download.ts";
 import { OperationJournal } from "./queue.ts";
 import { EncryptedApplyIntent } from "./apply-intent.ts";
@@ -16,6 +17,7 @@ async function preserveQueuedConflict(options:SyncEngineOptions,revision:RemoteR
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   if(pending.baseRevision==="0" || BigInt(revision.cursor)<=BigInt(pending.baseRevision) || revision.operation_id===pending.operationId)throw new Error("Queued conflict cannot be resolved safely");
   const ownKey=await options.deviceKey(options.deviceId,"content"),remoteKey=await options.deviceKey(revision.device_id,"content");
+  requireLegacyOperation(pending);
   const queued=await decryptMarkdownRevision(ownKey,options.vaultId,{cursor:(BigInt(pending.baseRevision)+1n).toString(),file_id:pending.fileId,operation_id:pending.operationId,device_id:options.deviceId,base_revision:pending.baseRevision,kind:pending.kind,protocol_version:pending.protocolVersion,nonce:pending.nonce,ciphertext:pending.ciphertext});
   const remote=await decryptMarkdownRevision(remoteKey,options.vaultId,revision);
   if(queued.path!==remote.path)throw new Error("Move conflicts require manual review");

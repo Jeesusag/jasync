@@ -1,3 +1,4 @@
+import { requireLegacyOperation } from "./queue.ts";
 import type { PendingOperation } from "./queue";
 import type { RecoveryEnvelope } from "./recovery";
 import { decodeBase64,encodeBase64,isCanonicalBase64 } from "./base64.ts";
@@ -183,6 +184,7 @@ export class Transport {
     try { return parseUniqueJson(result.text); } catch { throw new Error("Invalid server response"); }
   }
   async submit(op: PendingOperation): Promise<string> {
+    requireLegacyOperation(op);
     const body = JSON.stringify({operation_id:op.operationId,file_id:op.fileId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
     let result:unknown;
     try{result=await this.call("POST","operations",body,false,true);}

@@ -8,6 +8,16 @@ const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-00
 const vault="10000000-0000-4000-8000-000000000001", token="A".repeat(43);
 class Storage { data=null; fail=false; async read(){return this.data;} async replace(s){if(this.fail)throw new Error("storage failed");this.data=s;} }
 
+test("legacy transport leaves version 2 operation durable without sending it",async()=>{
+  const storage=new Storage(),journal=await OperationJournal.load(storage),next={...op,protocolVersion:2,payloadFormat:4};
+  await journal.enqueue(next);
+  let requests=0;
+  const transport=new Transport("https://example.test",vault,token,async()=>{requests++;throw new Error("unexpected request");});
+  await assert.rejects(new Uploader(journal,transport).flush(),/updated synchronization engine/);
+  assert.equal(requests,0);
+  assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[next]);
+});
+
 test("lost acknowledgement retries identical bytes after restart",async()=>{
   const storage=new Storage(), journal=await OperationJournal.load(storage); await journal.enqueue(op);
   let lost=true, writes=0; const committed=new Map(); const calls=[];

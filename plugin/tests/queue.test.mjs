@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { OperationJournal } from "../src/queue.ts";
+import { sealFolderOperationV2 } from "../src/folder-operation.ts";
 
 const op = {operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
 class MemoryStorage {
@@ -9,6 +10,30 @@ class MemoryStorage {
   async read() { return this.data; }
   async replace(value) { if (this.fail) throw new Error("disk full"); this.data = value; }
 }
+
+test("version 2 metadata survives restart and is part of retry identity",async()=>{
+  const storage=new MemoryStorage(),q=await OperationJournal.load(storage);
+  const next={...op,protocolVersion:2,payloadFormat:4};
+  await q.enqueue(next);
+  const reopened=await OperationJournal.load(storage);
+  assert.deepEqual(await reopened.pending(),[next]);
+  await reopened.enqueue({...next});
+  await assert.rejects(reopened.enqueue({...next,payloadFormat:3}),/reused/);
+  const original=storage.data;
+  for(const invalid of [{...next,payloadFormat:0},{...next,payloadFormat:5},{...next,payloadFormat:null},{...op,payloadFormat:4}]){
+    const bad=new MemoryStorage();bad.data=JSON.stringify({version:2,pending:[invalid],confirmed:{},cancelling:null});
+    await assert.rejects(OperationJournal.load(bad));
+  }
+  assert.equal(storage.data,original);
+});
+
+test("an encrypted folder operation remains unchanged after a failed journal write",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const next=await sealFolderOperationV2(key,"10000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000001",op.fileId,"0",{version:4,type:"folder",action:"create",path:"synthetic"});
+  const storage=new MemoryStorage(),q=await OperationJournal.load(storage);await q.enqueue(next);
+  storage.fail=true;await assert.rejects(q.confirm(next.operationId,"1"),/disk full/);
+  storage.fail=false;assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[next]);
+});
 
 test("journal persists encrypted retry bytes and confirmation across restart", async () => {
   const storage = new MemoryStorage(); const q = await OperationJournal.load(storage);

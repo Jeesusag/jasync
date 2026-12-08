@@ -1,3 +1,4 @@
+import { requireLegacyOperation } from "./queue.ts";
 import { OperationJournal } from "./queue.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { decryptAttachment } from "./attachment-payload.ts";
@@ -81,6 +82,7 @@ export async function preparePreservedOperation(options:SyncEngineOptions,operat
   const journal=await OperationJournal.load(options.storage(prefix(sourceDeviceId,operationId))),items=await journal.pending();check();
   if(items.length!==1 || items[0].operationId!==operationId)throw new Error("Preserved operation unavailable");
   const op=items[0],cursor=(BigInt(op.baseRevision)+1n).toString();
+  requireLegacyOperation(op);
   const revision={cursor,file_id:op.fileId,operation_id:op.operationId,device_id:sourceDeviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
   const key=await options.deviceKey(sourceDeviceId,"content");check();
   let content:string|undefined,bytes:Uint8Array<ArrayBuffer>|undefined,path:string;

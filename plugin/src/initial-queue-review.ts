@@ -1,3 +1,4 @@
+import { requireLegacyOperation } from "./queue.ts";
 import { OperationJournal } from "./queue.ts";
 import { EncryptedCatalog } from "./catalog.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
@@ -26,6 +27,7 @@ export async function prepareInitialOperationCopy(options:SyncEngineOptions,op:P
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   check();validatePath(path,options.configDir);
   if(op.baseRevision!=="0" || op.kind!=="put")throw new Error("Queued initial creation unavailable");
+  requireLegacyOperation(op);
   const revision={cursor:"1",file_id:op.fileId,operation_id:op.operationId,device_id:options.deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
   const key=await options.deviceKey(options.deviceId,"content"),markdown=path.toLowerCase().endsWith(".md");
   const payload=markdown?await decryptMarkdownRevision(key,options.vaultId,revision):await decryptAttachment(key,options.vaultId,revision,options.configDir);

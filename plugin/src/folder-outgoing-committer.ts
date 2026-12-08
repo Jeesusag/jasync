@@ -1,3 +1,4 @@
+import { requireLegacyOperation } from "./queue.ts";
 import { openFolderOperation } from "./folder-operation.ts";
 import { folderRevisionProof } from "./folder-index-transition.ts";
 import { FolderRevisionApplier,previewFolderRevision } from "./folder-revision-applier.ts";
@@ -15,6 +16,7 @@ export class FolderOutgoingCommitter{
   constructor(privateOptions:Dependencies){this.options=privateOptions;}
   private readonly options:Dependencies;
   private revision(op:PendingOperation,cursor:string):RemoteRevision{
+    requireLegacyOperation(op);
     return {cursor,file_id:op.fileId,operation_id:op.operationId,device_id:this.options.deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
   }
   private async requireQueued(op:PendingOperation):Promise<void>{

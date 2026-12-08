@@ -1,3 +1,4 @@
+import { requireLegacyOperation } from "./queue.ts";
 import { DownloadJournal } from "./download.ts";
 import { OperationJournal } from "./queue.ts";
 import { openPathOperation } from "./path-operation.ts";
@@ -23,6 +24,7 @@ async function preserveQueued(options:SyncEngineOptions,revision:RemoteRevision,
   const index=new EncryptedIndex(options.storage(`idx-${suffix}-${pending.fileId.replace(/-/g,"")}`),indexKey,options.vaultId,pending.fileId,options.configDir),base=await index.get();
   const remotePath=remote.type==="move"?remote.from:remote.path;
   if(!base || base.revision!==pending.baseRevision || base.path!==remotePath || (remote.type==="restore"?!base.deleted:!!base.deleted) || (remote.type==="move" && remote.content!==base.content))throw new Error("Authenticated local base unavailable");
+  requireLegacyOperation(pending);
   const own={cursor:(BigInt(pending.baseRevision)+1n).toString(),file_id:pending.fileId,operation_id:pending.operationId,device_id:options.deviceId,base_revision:pending.baseRevision,kind:pending.kind,protocol_version:pending.protocolVersion,nonce:pending.nonce,ciphertext:pending.ciphertext};
   const key=await options.deviceKey(options.deviceId,"content");
   let saved:{path:string;format:"markdown"|"attachment";content:string;kind:string};

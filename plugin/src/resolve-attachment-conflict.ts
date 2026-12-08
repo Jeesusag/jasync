@@ -1,3 +1,4 @@
+import { requireLegacyOperation } from "./queue.ts";
 import { DownloadJournal } from "./download.ts";
 import { OperationJournal } from "./queue.ts";
 import { EncryptedApplyIntent } from "./apply-intent.ts";
@@ -56,6 +57,7 @@ export async function prepareQueuedAttachmentForReview(options:SyncEngineOptions
   const revision=download.snapshot().inflight;if(!revision)throw new Error("No pending remote revision");
   const journal=await OperationJournal.load(options.storage(`out-${suffix}`)),pending=(await journal.pending()).find(op=>op.fileId===revision.file_id);
   if(!pending || pending.baseRevision==="0" || revision.base_revision!==pending.baseRevision || BigInt(revision.cursor)<=BigInt(pending.baseRevision) || revision.operation_id===pending.operationId)throw new Error("Queued conflict cannot be resolved safely");
+  requireLegacyOperation(pending);
   const queued=await decryptAttachment(await options.deviceKey(options.deviceId,"content"),options.vaultId,{cursor:(BigInt(pending.baseRevision)+1n).toString(),file_id:pending.fileId,operation_id:pending.operationId,device_id:options.deviceId,base_revision:pending.baseRevision,kind:pending.kind,protocol_version:pending.protocolVersion,nonce:pending.nonce,ciphertext:pending.ciphertext},options.configDir);
   const remote=await decryptAttachment(await options.deviceKey(revision.device_id,"content"),options.vaultId,revision,options.configDir);
   if(queued.path!==remote.path)throw new Error("Move conflicts require manual review");
@@ -92,6 +94,7 @@ async function preserveQueuedAttachment(options:SyncEngineOptions,revision:Remot
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   const binary=options.binary;if(!binary)throw new Error("Atomic binary adapter unavailable");
   if(pending.baseRevision==="0" || revision.base_revision!==pending.baseRevision || BigInt(revision.cursor)<=BigInt(pending.baseRevision) || revision.operation_id===pending.operationId)throw new Error("Queued conflict cannot be resolved safely");
+  requireLegacyOperation(pending);
   const queued=await decryptAttachment(await options.deviceKey(options.deviceId,"content"),options.vaultId,{cursor:(BigInt(pending.baseRevision)+1n).toString(),file_id:pending.fileId,operation_id:pending.operationId,device_id:options.deviceId,base_revision:pending.baseRevision,kind:pending.kind,protocol_version:pending.protocolVersion,nonce:pending.nonce,ciphertext:pending.ciphertext},options.configDir);
   const remote=await decryptAttachment(await options.deviceKey(revision.device_id,"content"),options.vaultId,revision,options.configDir);
   if(queued.path!==remote.path)throw new Error("Move conflicts require manual review");

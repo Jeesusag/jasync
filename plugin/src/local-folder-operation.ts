@@ -1,3 +1,4 @@
+import { requireLegacyOperation } from "./queue.ts";
 import { sealFolderOperation,openFolderOperation } from "./folder-operation.ts";
 import { verifyResolvedFolderPath } from "./folder-path-check.ts";
 import { collisionKey } from "./paths.ts";
@@ -48,6 +49,7 @@ export async function recoverPendingFolderCreation(options:Dependencies,input:Pe
   const pending=(await options.journal.pending()).find(item=>item.operationId===op.operationId),cancellation=await options.journal.cancellation();check();
   if(cancellation)throw new Error("Cancellation recovery required");
   if(!pending || Object.keys(op).length!==Object.keys(pending).length || Object.entries(pending).some(([key,value])=>(op as unknown as Record<string,unknown>)[key]!==value) || op.baseRevision!=="0" || op.kind!=="put")throw new Error("Queued folder creation unavailable");
+  requireLegacyOperation(op);
   const revision={cursor:"1",file_id:op.fileId,operation_id:op.operationId,device_id:options.deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
   const decoded=await openFolderOperation(options.contentKey,options.vaultId,revision,options.configDir??".obsidian");check();
   if(decoded.action!=="create")throw new Error("Queued operation is not a folder creation");
