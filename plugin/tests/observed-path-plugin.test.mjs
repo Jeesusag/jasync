@@ -25,14 +25,14 @@ async function setup(){
   const oldWindow=globalThis.window,oldDocument=globalThis.document;
   const timers=[];globalThis.window={setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){},setInterval:()=>1};
   globalThis.document={visibilityState:"visible"};
-  const files=new Map(),handlers=new Map();let fail=false;
-  const adapter={exists:async path=>files.has(path),read:async path=>{if(!files.has(path))throw new Error("missing");return files.get(path);},write:async(path,value)=>{if(fail)throw new Error("disk full");files.set(path,value);}};
+  const files=new Map(),handlers=new Map();let fail=false,writeGate=null;
+  const adapter={exists:async path=>files.has(path),read:async path=>{if(!files.has(path))throw new Error("missing");return files.get(path);},write:async(path,value)=>{if(writeGate)await writeGate;if(fail)throw new Error("disk full");files.set(path,value);}};
   const app={vault:{adapter,configDir:".obsidian",on:(name,fn)=>{handlers.set(name,fn);return {};},getFiles:()=>[]},workspace:{onLayoutReady:fn=>fn()},secretStorage:{getSecret:()=>"A".repeat(43)}};
   const plugin=new Plugin(app);await plugin.onload();
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
   const session={isUnlocked:true,deviceKey:async()=>key,lock(){this.isUnlocked=false;}};plugin.keySession=session;
   plugin.deviceLink={serverUrl:"https://example.test",vaultId:"10000000-0000-4000-8000-000000000001",deviceId:"20000000-0000-4000-8000-000000000001",secretId:"jasync-20000000000040008000000000000001"};
-  return {plugin,session,handlers,files,runTimer:()=>{const fn=timers.shift();if(!fn)throw new Error("missing timer");fn();},failWrites:value=>{fail=value;},restore:()=>{globalThis.window=oldWindow;globalThis.document=oldDocument;}};
+  return {plugin,session,handlers,files,runTimer:()=>{const fn=timers.shift();if(!fn)throw new Error("missing timer");fn();},failWrites:value=>{fail=value;},holdWrites:()=>{let release;writeGate=new Promise(resolve=>{release=resolve;});return ()=>{writeGate=null;release();};},restore:()=>{globalThis.window=oldWindow;globalThis.document=oldDocument;}};
 }
 
 test("Obsidian rename capture persists encrypted event and reloads it after locking",async()=>{
@@ -61,7 +61,18 @@ test("failed capture stays visible and blocks synchronization and locking",async
     s.failWrites(true);s.handlers.get("delete")(new globalThis.__jasyncTestFile("lost.md"));
     await assert.rejects(s.plugin.observedWrites,/disk full/);assert.equal(s.plugin.observedFault,true);
     assert.equal(s.plugin.observedMoves[0].path,"lost.md");assert.throws(()=>s.plugin.lockKeySession(),/pendientes/);
-    await assert.rejects(s.plugin.syncTestVault(),/disk full|requiere recuperación/);
+    await assert.rejects(s.plugin.syncTestVault(),/Ya hay una prueba en curso/);
+  }finally{s.restore();}
+});
+
+test("unwritten observed paths are protected and manual mutation waits for capture",async()=>{
+  const s=await setup();try{
+    const release=s.holdWrites();s.handlers.get("rename")(new globalThis.__jasyncTestFile("after.md"),"before.md");
+    assert.equal(s.plugin.isSyncRunning,true);
+    assert.deepEqual(s.plugin.syncOptions().deferredPaths,[{from:"before.md",to:"after.md",folder:false}]);
+    await assert.rejects(s.plugin.resolveTestConflict(),/Ya hay una prueba en curso/);
+    release();await s.plugin.observedWrites;
+    assert.equal(s.plugin.isSyncRunning,false);assert.equal((await s.plugin.observedWorker.snapshot()).events.length,1);
   }finally{s.restore();}
 });
 

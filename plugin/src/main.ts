@@ -173,7 +173,7 @@ export default class JasyncPlugin extends Plugin {
       })).addButton(button=>button.setButtonText("Cancelar").onClick(()=>modal.close()));modal.open();
     }});
     this.addCommand({id:"review-initial-experimental",name:"Revisar colisión de descarga inicial",callback:()=>{
-      if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+      if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
       this.syncRunning=true;
       void prepareSnapshotReview(this.syncOptions()).then(result=>{
         const modal=new Modal(this.app);modal.titleEl.setText("Revisar descarga inicial");
@@ -186,7 +186,7 @@ export default class JasyncPlugin extends Plugin {
       modal.contentEl.createEl("p",{text:"Prepara una copia autenticada de la versión guardada sin conexión. El archivo actual puede contener cambios posteriores y no se modificará. La operación seguirá en cola y la colisión todavía requerirá resolución."});
       let path="";new Setting(modal.contentEl).setName("Ruta original").addText(input=>input.onChange(value=>{path=value.trim();}));
       new Setting(modal.contentEl).addButton(button=>button.setButtonText("Preparar copia").onClick(()=>{
-        if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+        if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
         this.syncRunning=true;button.setDisabled(true);
         void prepareInitialQueuedReview(this.syncOptions(),path).then(copy=>{modal.close();new Notice(`Jasync: copia de la operación en ${copy}. La cola y el archivo actual se conservaron.`,15000);})
           .catch((error:unknown)=>new Notice(`Jasync: no se preparó la copia. ${error instanceof Error?error.message:"Error desconocido"}`,12000))
@@ -199,13 +199,13 @@ export default class JasyncPlugin extends Plugin {
       let path="";new Setting(modal.contentEl).setName("Ruta local original").addText(input=>input.onChange(value=>{path=value.trim();}));
       const result=modal.contentEl.createEl("p");
       new Setting(modal.contentEl).addButton(button=>button.setButtonText("Preparar copias").onClick(()=>{
-        if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+        if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
         this.syncRunning=true;button.setDisabled(true);
         void prepareInitialCollisionReview(this.syncOptions(),path).then(review=>{result.setText(`Creación en cola: ${review.queuedCopy}. ${review.deleted?"Base anterior de la ruta borrada":"Revisión remota"}: ${review.remoteCopy}, ruta ${review.remotePath}. Conserva también el archivo actual; no se ha resuelto la colisión.`);})
           .catch((error:unknown)=>{result.setText(`No se completó la revisión. ${error instanceof Error?error.message:"Error desconocido"}`);})
           .finally(()=>{this.syncRunning=false;button.setDisabled(false);});
       })).addButton(button=>button.setButtonText("Confirmar resolución").onClick(()=>{
-        if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+        if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
         this.syncRunning=true;button.setDisabled(true);
         void resolveInitialCollision(this.syncOptions(),path).then(({copy,outcome})=>{result.setText(outcome==="cancelled"?`Creación cancelada; copia conservada en ${copy}. Vuelve a sincronizar para recuperar la versión remota.`:`La creación ya estaba confirmada. Conserva ${copy} sin editar y usa «Registrar movimiento o borrado de prueba»: indica ${path} como ruta original y ${copy} como ruta nueva. Después sincroniza para recibir la otra versión. Conserva también cualquier edición posterior en otra ruta.`);})
           .catch((error:unknown)=>{result.setText(`No se completó la resolución; conserva los archivos y repite con la misma ruta. ${error instanceof Error?error.message:"Error desconocido"}`);})
@@ -214,7 +214,7 @@ export default class JasyncPlugin extends Plugin {
     }});
     this.addCommand({id:"review-attachment-experimental",name:"Preparar adjunto remoto para revisión",callback:()=>{
       if(!this.attachmentsEnabled){new Notice("Jasync: activa primero los adjuntos experimentales.");return;}
-      if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+      if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
       this.syncRunning=true;
       void (async()=>{
         const options=this.syncOptions(),suffix=options.deviceId.replace(/-/g,"");
@@ -236,7 +236,7 @@ export default class JasyncPlugin extends Plugin {
       new Setting(modal.contentEl).setName("Ruta original").addText(text=>text.onChange(value=>{oldPath=value.trim();}));
       new Setting(modal.contentEl).setName("Ruta nueva para movimiento").addText(text=>text.onChange(value=>{newPath=value.trim();}));
       const record=(change:ExplicitPathChange|{type:"folder-move";from:string;to:string}|{type:"folder-delete";path:string})=>{
-        if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+        if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
         this.syncRunning=true;modal.close();
         void enqueueExplicitPathChange(this.syncOptions(),change).then(()=>new Notice("Jasync: cambio cifrado en cola. Ejecuta la sincronización de prueba.",10000))
           .catch((error:unknown)=>new Notice(`Jasync: no se registró el cambio. ${error instanceof Error?error.message:"Error desconocido"}`,12000)).finally(()=>{this.syncRunning=false;});
@@ -248,7 +248,7 @@ export default class JasyncPlugin extends Plugin {
         .addButton(button=>button.setButtonText("Cancelar").onClick(()=>modal.close()));modal.open();
     }});
     this.addCommand({id:"review-path-change-experimental",name:"Revisar movimiento o borrado remoto",callback:()=>{
-      if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+      if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
       this.syncRunning=true;
       void preparePathReview(this.syncOptions()).then(result=>{
         const modal=new Modal(this.app);modal.titleEl.setText("Revisar cambio remoto");
@@ -264,7 +264,7 @@ export default class JasyncPlugin extends Plugin {
       new Setting(modal.contentEl).setName("Ruta original").addText(text=>text.onChange(value=>{path=value.trim();}));
       new Setting(modal.contentEl).setName("Cursor histórico").addText(text=>text.onChange(value=>{cursor=value.trim();}));
       const run=(enqueue:boolean)=>{
-        if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+        if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
         this.syncRunning=true;
         void (enqueue?enqueueDeletedRestore(this.syncOptions(),path,cursor).then(()=>"Restauración en cola; vuelve a sincronizar."):prepareDeletedRestore(this.syncOptions(),path,cursor).then(copy=>`Copia preparada en ${copy}; consérvala y duplica su contenido en la ruta original.`))
           .then(message=>new Notice(`Jasync: ${message}`,12000)).catch((error:unknown)=>new Notice(`Jasync: no se completó la restauración. ${error instanceof Error?error.message:"Error desconocido"}`,12000)).finally(()=>{this.syncRunning=false;});
@@ -284,7 +284,7 @@ export default class JasyncPlugin extends Plugin {
       }));
       new Setting(modal.contentEl).setName("Número de revisión").addText(input=>input.onChange(value=>{cursor=value.trim();}));
       new Setting(modal.contentEl).addButton(button=>button.setButtonText("Preparar copia").onClick(()=>{
-        if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink || !this.attachmentsEnabled){new Notice("Jasync: la bóveda, los adjuntos o la clave no están listos.");return;}
+        if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink || !this.attachmentsEnabled){new Notice("Jasync: la bóveda, los adjuntos o la clave no están listos.");return;}
         this.syncRunning=true;button.setDisabled(true);
         void prepareHistoricalAttachment(this.syncOptions(),path,cursor).then(copy=>{result.setText(`Copia preparada en ${copy}. El archivo actual no se modificó.`);}).catch((error:unknown)=>{result.setText(`No se preparó la copia. ${error instanceof Error?error.message:"Error desconocido"}`);}).finally(()=>{this.syncRunning=false;button.setDisabled(false);});
       })).addButton(button=>button.setButtonText("Cerrar").onClick(()=>modal.close()));modal.open();
@@ -374,7 +374,7 @@ export default class JasyncPlugin extends Plugin {
   }
 
   async syntheticProbe():Promise<string> {
-    if(this.probeRunning || this.syncRunning)throw new Error("Synthetic test already running");
+    if(this.probeRunning || this.isSyncRunning)throw new Error("Synthetic test already running");
     if(!this.deviceLink)throw new Error("Device not linked");
     this.probeRunning=true;
     try {return await runSyntheticProbe(this.app.vault,this.deviceLink,this.keySession,this.recoveryTransport());}
@@ -382,7 +382,7 @@ export default class JasyncPlugin extends Plugin {
   }
 
   async syncTestVault():Promise<void>{
-    if(this.syncRunning || this.probeRunning)throw new Error("Ya hay una prueba en curso");
+    if(this.isSyncRunning || this.probeRunning)throw new Error("Ya hay una prueba en curso");
     if(!this.layoutReady || !this.alive)throw new Error("La bóveda aún no está lista");
     if(!this.keySession.isUnlocked || !this.deviceLink)throw new Error("Vincula el dispositivo y desbloquea la clave primero");
     this.syncRunning=true;this.statusMessage="Sincronizando";this.renderStatus();
@@ -401,23 +401,25 @@ export default class JasyncPlugin extends Plugin {
     const vault=new ObsidianMarkdownVault(this.app.vault),directory=`${this.app.vault.configDir}/plugins/jasync`;
     const source={list:()=>vault.listBinary(),readBinary:(path:string)=>vault.readBinary(path)};
     const binary=this.attachmentsEnabled?{source,vault:new GuardedBinaryVault(source,vault),reviewOnly:true}:undefined;
-    const deferredPaths=this.observedMoves.filter(move=>move.deferred || this.observedBlocked).map(move=>"from" in move?{from:move.from,to:move.to,folder:move.type==="folder-move"}:{from:move.path,folder:move.type==="folder-delete"});
+    // A newly captured event can still be waiting for its asynchronous journal
+    // write. Protect every observed path, not only events already deferred.
+    const deferredPaths=this.observedMoves.map(move=>"from" in move?{from:move.from,to:move.to,folder:move.type==="folder-move"}:{from:move.path,folder:move.type==="folder-delete"});
     return {vaultId:link.vaultId,deviceId:link.deviceId,configDir:this.app.vault.configDir,source:vault,vault,binary,deferredPaths,storage:prefix=>new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix),transport:this.recoveryTransport(),deviceKey:(id,purpose)=>this.keySession.deviceKey(id,purpose),isActive:()=>this.alive && this.keySession.isUnlocked && observedGeneration===this.observedGeneration,approveNew:true};
   }
 
   async resolveTestConflict():Promise<string>{
-    if(this.syncRunning || this.probeRunning)throw new Error("Ya hay una prueba en curso");
+    if(this.isSyncRunning || this.probeRunning)throw new Error("Ya hay una prueba en curso");
     if(!this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink)throw new Error("La bóveda o la clave no están listas");
     this.syncRunning=true;try{return await preserveLocalConflict(this.syncOptions());}finally{this.syncRunning=false;}
   }
 
   async testHistory(path:string):Promise<string[]>{
-    if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink)throw new Error("Sync session unavailable");
+    if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink)throw new Error("Sync session unavailable");
     this.syncRunning=true;try{return await listNoteHistory(this.syncOptions(),path);}finally{this.syncRunning=false;}
   }
 
   async restoreTestNote(path:string,revision:string):Promise<string>{
-    if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink)throw new Error("Sync session unavailable");
+    if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink)throw new Error("Sync session unavailable");
     this.syncRunning=true;try{return await restoreLocalMarkdown(this.syncOptions(),path,revision);}finally{this.syncRunning=false;}
   }
 
@@ -468,7 +470,7 @@ export default class JasyncPlugin extends Plugin {
   }
 
   async setAttachmentsEnabled(enabled:boolean):Promise<void>{
-    if(!this.deviceLink || this.syncRunning || this.probeRunning)throw new Error("Sync session unavailable");
+    if(!this.deviceLink || this.isSyncRunning || this.probeRunning)throw new Error("Sync session unavailable");
     await this.saveData({version:1,deviceLink:this.deviceLink,autoSync:this.autoSync,attachmentsEnabled:enabled});
     this.attachmentsEnabled=enabled;this.autoPaused=false;if(enabled)this.scheduleAutoSync();
   }
@@ -529,7 +531,7 @@ export default class JasyncPlugin extends Plugin {
     this.moveTimer=window.setTimeout(()=>{
       this.moveTimer=null;
       if(!this.alive || this.observedBlocked || !this.observedMoves.length)return;
-      if(this.syncRunning || this.probeRunning){this.scheduleObservedMoves();return;}
+      if(this.isSyncRunning || this.probeRunning){this.scheduleObservedMoves();return;}
       if(!this.layoutReady || !this.deviceLink || !this.keySession.isUnlocked)return;
       this.syncRunning=true;
       let deferred=false;
@@ -558,7 +560,7 @@ export default class JasyncPlugin extends Plugin {
     this.autoTimer=window.setTimeout(()=>{
       this.autoTimer=null;
       if(!this.alive || !this.autoSync || this.autoPaused || !this.keySession.isUnlocked)return;
-      if(this.syncRunning || this.probeRunning){this.scheduleAutoSync();return;}
+      if(this.isSyncRunning || this.probeRunning){this.scheduleAutoSync();return;}
       void this.syncTestVault().catch((error:unknown)=>{
         if(retryableSyncError(error)){this.scheduleAutoSync(15000);return;}
         this.autoPaused=true;this.stopNotifications();this.renderStatus();new Notice("Jasync: sincronización automática pausada. Revisa el conflicto o el error y ejecuta una sincronización manual.",12000);
