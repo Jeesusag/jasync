@@ -58,6 +58,28 @@ test("storage rejects a blind write and remains usable after reading",async()=>{
   await assert.rejects(storage.replace("value"),/read before writing/);assert.equal(adapter.files.size,0);
   assert.equal(await storage.read(),null);await storage.replace("value");assert.equal(await storage.read(),"value");
 });
+test("ambiguous completed write poisons the instance and reopening discovers the committed payload",async()=>{
+  const adapter=new Adapter(),storage=new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
+  await storage.read();await storage.replace("old");
+  const write=adapter.write.bind(adapter);
+  adapter.write=async(path,value)=>{await write(path,value);throw new Error("lost acknowledgement");};
+  await assert.rejects(storage.replace("new"),/lost acknowledgement/);
+  await assert.rejects(storage.read(),/must be reopened/);
+  await assert.rejects(storage.replace("old"),/must be reopened/);
+  adapter.write=write;
+  const reopened=new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
+  assert.equal(await reopened.read(),"new");
+});
+test("waiting readers observe complete slots after the writer releases the lock",async()=>{
+  const adapter=new Adapter(),first=new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync"),second=new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
+  await first.read();let release,entered;const waiting=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{entered=resolve;});
+  const write=adapter.write.bind(adapter);let writes=0;
+  adapter.write=async(path,value)=>{await write(path,value);if(++writes===1){entered();await waiting;}};
+  const writing=first.replace("value");await started;let readFinished=false;
+  const reading=second.read().then(value=>{readFinished=true;return value;});
+  await new Promise(resolve=>setImmediate(resolve));assert.equal(readFinished,false);
+  release();await writing;assert.equal(await reading,"value");
+});
 test("journal survives adapter reconstruction and stores no plaintext paths", async () => {
   const adapter = new Adapter(); const storage = () => new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
   const queue = await OperationJournal.load(storage()); await queue.enqueue(op);
