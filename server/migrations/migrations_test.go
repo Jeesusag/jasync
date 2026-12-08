@@ -115,6 +115,31 @@ func TestMigrationsPostgres(t *testing.T) {
 	if err = Verify(ctx, conn); err != nil {
 		t.Fatalf("restored protections rejected: %v", err)
 	}
+	var definition string
+	if err = conn.QueryRow(ctx, `SELECT pg_get_functiondef('jasync_reserve_revision_operation()'::regprocedure)`).Scan(&definition); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `CREATE OR REPLACE FUNCTION jasync_reserve_revision_operation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$`); err != nil {
+		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err == nil {
+		t.Fatal("modified trigger body was accepted")
+	}
+	if _, err = conn.Exec(ctx, definition); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `ALTER FUNCTION jasync_reserve_revision_operation() SECURITY DEFINER`); err != nil {
+		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err == nil {
+		t.Fatal("security-definer trigger was accepted")
+	}
+	if _, err = conn.Exec(ctx, definition); err != nil {
+		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err != nil {
+		t.Fatalf("restored function rejected: %v", err)
+	}
 	var count int
 	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 6 {
 		t.Fatalf("ledger count %d: %v", count, err)

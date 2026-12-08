@@ -38,6 +38,22 @@ func migrationVersions() []string {
 	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory}
 }
 
+// The migration text is the source of truth for these functions. PostgreSQL
+// stores the literal PL/pgSQL body in pg_proc.prosrc, including whitespace.
+func expectedFunctionBody(sql, name string) (string, error) {
+	sql = strings.ReplaceAll(sql, "\r\n", "\n")
+	marker := "CREATE FUNCTION " + name + "() RETURNS trigger LANGUAGE plpgsql AS $$"
+	if strings.Count(sql, marker) != 1 {
+		return "", errors.New("invalid embedded function definition")
+	}
+	start := strings.Index(sql, marker) + len(marker)
+	end := strings.Index(sql[start:], "$$;")
+	if end < 0 {
+		return "", errors.New("invalid embedded function definition")
+	}
+	return sql[start : start+end], nil
+}
+
 // Verify is read-only: a server must not advertise features against an
 // absent, older, modified or newer migration history. It never applies DDL.
 func Verify(ctx context.Context, db DB) error {
@@ -103,8 +119,8 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		return errors.New("database migration history is not current")
 	}
 	// Check the critical trigger wiring, firing modes and uniqueness guard in
-	// the active schema. This detects common accidental DDL changes, not a
-	// malicious administrator replacing function bodies or modifying data.
+	// the active schema. Privileged concurrent DDL or data changes still require
+	// operational controls and an independent security audit.
 	var triggerCount int
 	err = tx.QueryRow(ctx, `
 		WITH expected(table_name, trigger_name, function_name, trigger_type) AS (VALUES
@@ -151,6 +167,55 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	}
 	if !primaryKey {
 		return errors.New("database operation uniqueness guard is missing")
+	}
+	definitions := map[string]string{
+		"jasync_account_ciphertext":          ciphertextQuota,
+		"jasync_reserve_revision_operation":  operationDispositions,
+		"jasync_reserve_cancelled_operation": operationDispositions,
+		"jasync_reject_history_mutation":     immutableOperationHistory,
+	}
+	expected := make(map[string]string, len(definitions))
+	names := make([]string, 0, len(definitions))
+	for name, sql := range definitions {
+		body, err := expectedFunctionBody(sql, name)
+		if err != nil {
+			return err
+		}
+		expected[name] = body
+		names = append(names, name)
+	}
+	functionRows, err := tx.Query(ctx, `SELECT p.proname,p.prosrc FROM pg_catalog.pg_proc p
+		JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+		JOIN pg_catalog.pg_language l ON l.oid=p.prolang
+		WHERE n.nspname=current_schema() AND p.proname=ANY($1)
+		AND p.pronargs=0 AND p.prorettype='pg_catalog.trigger'::regtype
+		AND p.prokind='f' AND l.lanname='plpgsql' AND p.provolatile='v'
+		AND NOT p.prosecdef AND NOT p.proisstrict AND NOT p.proleakproof
+		AND p.proconfig IS NULL AND p.probin IS NULL`, names)
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]bool, len(expected))
+	for functionRows.Next() {
+		var name, body string
+		if err = functionRows.Scan(&name, &body); err != nil {
+			functionRows.Close()
+			return err
+		}
+		want, ok := expected[name]
+		if !ok || seen[name] || body != want {
+			functionRows.Close()
+			return errors.New("database integrity function differs from migration")
+		}
+		seen[name] = true
+	}
+	if err = functionRows.Err(); err != nil {
+		functionRows.Close()
+		return err
+	}
+	functionRows.Close()
+	if len(seen) != len(expected) {
+		return errors.New("database integrity function is missing or misconfigured")
 	}
 	return nil
 }

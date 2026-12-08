@@ -57,6 +57,23 @@ func TestCancellationAndDelayedSubmissionAreSerialized(t *testing.T) {
 	if _, err = pool.Exec(ctx, `ALTER TABLE revisions ENABLE TRIGGER jasync_reserve_revision_operation`); err != nil {
 		t.Fatal(err)
 	}
+	var definition string
+	if err = pool.QueryRow(ctx, `SELECT pg_get_functiondef('jasync_reserve_revision_operation()'::regprocedure)`).Scan(&definition); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Exec(context.Background(), definition)
+	if _, err = pool.Exec(ctx, `CREATE OR REPLACE FUNCTION jasync_reserve_revision_operation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Apply(ctx, op); err == nil {
+		t.Fatal("write accepted with altered integrity function")
+	}
+	if err = s.CancelOperation(ctx, v, d, op.ID); err == nil {
+		t.Fatal("cancellation accepted with altered integrity function")
+	}
+	if _, err = pool.Exec(ctx, definition); err != nil {
+		t.Fatal(err)
+	}
 
 	// Hold a verified write transaction open and ensure trigger DDL cannot
 	// change the protection between verification and commit.
