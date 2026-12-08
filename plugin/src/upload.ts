@@ -8,6 +8,7 @@ export interface UploadJournal {
 export interface Submitter { submit(operation: PendingOperation): Promise<string> }
 export interface UploadCommitter { prepare?(operation:PendingOperation):Promise<void>; commit(operation:PendingOperation,revision:string):Promise<void> }
 export type UploadResult = {sent: number; remaining: number};
+const activeJournals=new WeakSet<UploadJournal>();
 
 /**
  * Experimental upload loop. Never clears an operation before a durable ACK.
@@ -30,18 +31,22 @@ export class Uploader {
   }
 
   private async run(limit: number): Promise<UploadResult> {
-    let sent = 0;
-    while (sent < limit) {
-      const operation = await this.journal.nextForUpload();
-      if (!operation) return {sent, remaining: 0};
-      // Fail closed on network errors, HTTP 409, malformed ACK, or disk errors.
-      // On a lost ACK the journal retains exactly the same operation bytes.
-      if(this.committer?.prepare)await this.committer.prepare(operation);
-      const revision = await this.transport.submit(operation);
-      if(this.committer)await this.committer.commit(operation,revision);
-      await this.journal.confirm(operation.operationId, revision);
-      sent++;
-    }
-    return {sent, remaining: await this.journal.pendingCount()};
+    if(activeJournals.has(this.journal))throw new Error("Upload journal already in use");
+    activeJournals.add(this.journal);
+    try{
+      let sent = 0;
+      while (sent < limit) {
+        const operation = await this.journal.nextForUpload();
+        if (!operation) return {sent, remaining: 0};
+        // Fail closed on network errors, HTTP 409, malformed ACK, or disk errors.
+        // On a lost ACK the journal retains exactly the same operation bytes.
+        if(this.committer?.prepare)await this.committer.prepare(operation);
+        const revision = await this.transport.submit(operation);
+        if(this.committer)await this.committer.commit(operation,revision);
+        await this.journal.confirm(operation.operationId, revision);
+        sent++;
+      }
+      return {sent, remaining: await this.journal.pendingCount()};
+    }finally{activeJournals.delete(this.journal);}
   }
 }

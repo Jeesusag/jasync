@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ObsidianJournalStorage } from "../src/obsidian-storage.ts";
 import { OperationJournal } from "../src/queue.ts";
+import { DownloadJournal,Downloader } from "../src/download.ts";
+import { Uploader } from "../src/upload.ts";
 
 const op = {operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
 class Adapter {
@@ -79,6 +81,26 @@ test("waiting readers observe complete slots after the writer releases the lock"
   const reading=second.read().then(value=>{readFinished=true;return value;});
   await new Promise(resolve=>setImmediate(resolve));assert.equal(readFinished,false);
   release();await writing;assert.equal(await reading,"value");
+});
+test("queue reopening after ambiguous local confirmation keeps the committed base",async()=>{
+  const adapter=new Adapter(),storage=()=>new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
+  const journal=await OperationJournal.load(storage());await journal.enqueue(op);
+  const write=adapter.write.bind(adapter);adapter.write=async(path,value)=>{await write(path,value);throw new Error("lost local acknowledgement");};
+  let sent=0,committed=0;
+  await assert.rejects(new Uploader(journal,{submit:async()=>{sent++;return "1";}},{commit:async()=>{committed++;}}).flush(),/lost local acknowledgement/);
+  adapter.write=write;const reopened=await OperationJournal.load(storage());
+  assert.deepEqual(await reopened.pending(),[]);assert.equal(await reopened.confirmedBase(op.fileId),"1");assert.equal(sent,1);assert.equal(committed,1);
+});
+test("download reopening after ambiguous cursor commit does not reapply the change",async()=>{
+  const adapter=new Adapter(),storage=()=>new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
+  const journal=await DownloadJournal.load(storage()),revision={cursor:"1",file_id:op.fileId,operation_id:op.operationId,device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:op.nonce,ciphertext:op.ciphertext};
+  const write=adapter.write.bind(adapter);let writes=0,applied=0;
+  adapter.write=async(path,value)=>{await write(path,value);if(++writes===3)throw new Error("lost local acknowledgement");};
+  const source={changes:async cursor=>cursor==="0"?[revision]:[]},applier={apply:async()=>{applied++;}};
+  await assert.rejects(new Downloader(journal,source,applier).drain(),/lost local acknowledgement/);
+  adapter.write=write;const reopened=await DownloadJournal.load(storage());
+  assert.equal(reopened.snapshot().cursor,"1");assert.equal(reopened.snapshot().inflight,null);
+  assert.equal(await new Downloader(reopened,source,applier).drain(),0);assert.equal(applied,1);
 });
 test("journal survives adapter reconstruction and stores no plaintext paths", async () => {
   const adapter = new Adapter(); const storage = () => new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");

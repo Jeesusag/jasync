@@ -42,6 +42,15 @@ test("concurrent flush calls do not submit twice",async()=>{
   const first=uploader.flush(), second=uploader.flush(); release();
   assert.deepEqual(await first,{sent:1,remaining:0}); assert.deepEqual(await second,{sent:1,remaining:0}); assert.equal(count,1);
 });
+test("separate uploaders cannot submit from the same journal concurrently",async()=>{
+  const storage=new Storage(),journal=await OperationJournal.load(storage);await journal.enqueue(op);
+  let started,release;const entered=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  let count=0;const transport={submit:async()=>{count++;started();await gate;throw new Error("lost acknowledgement");}};
+  const sending=new Uploader(journal,transport).flush();await entered;
+  await assert.rejects(new Uploader(journal,transport).flush(),/already in use/);assert.equal(count,1);
+  release();await assert.rejects(sending,/lost acknowledgement/);assert.deepEqual(await journal.pending(),[op]);
+  assert.deepEqual(await new Uploader(journal,{submit:async()=>"1"}).flush(),{sent:1,remaining:0});
+});
 
 test("an interrupted cancellation fences uploads after restart",async()=>{
   const storage=new Storage(),journal=await OperationJournal.load(storage);await journal.enqueue(op);
