@@ -215,6 +215,9 @@ func TestRestoredSyntheticRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
+	if err = migrations.Verify(ctx, conn); err != nil {
+		t.Fatalf("restored schema verification: %v", err)
+	}
 	v := "11000000-0000-4000-8000-000000000001"
 	f := "33000000-0000-4000-8000-000000000001"
 	op := "44000000-0000-4000-8000-000000000001"

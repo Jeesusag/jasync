@@ -59,6 +59,62 @@ func TestMigrationsPostgres(t *testing.T) {
 	if err = Verify(ctx, conn); err != nil {
 		t.Fatalf("current schema rejected: %v", err)
 	}
+	for _, mode := range []string{"DISABLE", "ENABLE REPLICA"} {
+		if _, err = conn.Exec(ctx, "ALTER TABLE revisions "+mode+" TRIGGER jasync_reserve_revision_operation"); err != nil {
+			t.Fatal(err)
+		}
+		if err = Verify(ctx, conn); err == nil {
+			t.Fatalf("%s trigger was accepted", mode)
+		}
+		if _, err = conn.Exec(ctx, `ALTER TABLE revisions ENABLE TRIGGER jasync_reserve_revision_operation`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = conn.Exec(ctx, `DROP TRIGGER jasync_immutable_operations ON operations`); err != nil {
+		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err == nil {
+		t.Fatal("missing history trigger was accepted")
+	}
+	if _, err = conn.Exec(ctx, `CREATE TRIGGER jasync_immutable_operations BEFORE UPDATE OR DELETE ON operations FOR EACH ROW EXECUTE FUNCTION jasync_reject_history_mutation()`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `DROP TRIGGER jasync_reserve_revision_operation ON revisions`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `CREATE TRIGGER jasync_reserve_revision_operation AFTER INSERT ON revisions FOR EACH ROW EXECUTE FUNCTION jasync_reserve_revision_operation()`); err != nil {
+		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err == nil {
+		t.Fatal("incorrect trigger timing was accepted")
+	}
+	if _, err = conn.Exec(ctx, `DROP TRIGGER jasync_reserve_revision_operation ON revisions`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `CREATE TRIGGER jasync_reserve_revision_operation BEFORE INSERT ON revisions FOR EACH ROW EXECUTE FUNCTION jasync_reject_history_mutation()`); err != nil {
+		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err == nil {
+		t.Fatal("incorrect trigger function was accepted")
+	}
+	if _, err = conn.Exec(ctx, `DROP TRIGGER jasync_reserve_revision_operation ON revisions`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `CREATE TRIGGER jasync_reserve_revision_operation BEFORE INSERT ON revisions FOR EACH ROW EXECUTE FUNCTION jasync_reserve_revision_operation()`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `ALTER TABLE operation_dispositions DROP CONSTRAINT operation_dispositions_pkey`); err != nil {
+		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err == nil {
+		t.Fatal("missing disposition primary key was accepted")
+	}
+	if _, err = conn.Exec(ctx, `ALTER TABLE operation_dispositions ADD PRIMARY KEY (vault_id,operation_id)`); err != nil {
+		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err != nil {
+		t.Fatalf("restored protections rejected: %v", err)
+	}
 	var count int
 	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 6 {
 		t.Fatalf("ledger count %d: %v", count, err)
