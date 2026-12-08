@@ -1,6 +1,6 @@
 import { encodeAttachment } from "./attachment-payload.ts";
 import { collisionKey, validatePath } from "./paths.ts";
-import { seal } from "./crypto.ts";
+import { sealPendingEnvelope } from "./pending-envelope.ts";
 import type { EncryptedCatalog } from "./catalog";
 import type { EncryptedIndex } from "./encrypted-index";
 import type { OperationJournal, PendingOperation } from "./queue";
@@ -12,7 +12,7 @@ export interface AttachmentSource {
 }
 
 /** Persist an attachment revision before updating the catalog. */
-export async function enqueueAttachment(source:AttachmentSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian"):Promise<PendingOperation|null>{
+export async function enqueueAttachment(source:AttachmentSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian",v2?:{deviceId:string}):Promise<PendingOperation|null>{
   validatePath(path,configDir);
   const target=collisionKey(path,configDir),paths=await source.list();let matches=0;
   for(const existing of paths){
@@ -36,8 +36,7 @@ export async function enqueueAttachment(source:AttachmentSource,catalog:Encrypte
   let operation:PendingOperation;
   try{
     const baseRevision=base?.revision??"0";
-    const envelope=await seal(key,{vaultId,fileId,operationId,baseRevision,kind:"put"},plain);
-    operation={operationId,fileId,baseRevision,kind:"put",protocolVersion:1,nonce:b64(envelope.nonce),ciphertext:b64(envelope.ciphertext)};
+    operation=await sealPendingEnvelope(key,{vaultId,fileId,operationId,baseRevision,kind:"put"},plain,v2?{deviceId:v2.deviceId,payloadFormat:2}:undefined);
   }finally{plain.fill(0);}
   await journal.enqueue(operation);
   await catalog.adopt(fileId,path);

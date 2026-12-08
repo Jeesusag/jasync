@@ -1,13 +1,13 @@
-import { open,openV2,seal } from "./crypto.ts";
+import { open,openV2 } from "./crypto.ts";
+import { sealPendingEnvelope } from "./pending-envelope.ts";
 import { parseFlatJson } from "./flat-json.ts";
 import { excludedPath } from "./scan.ts";
 import { validatePath } from "./paths.ts";
-import { decodeBase64,encodeBase64 as encode,isCanonicalBase64 } from "./base64.ts";
+import { decodeBase64,isCanonicalBase64 } from "./base64.ts";
 import { maxAttachmentBytes } from "./attachment-payload.ts";
 import type { PendingOperation } from "./queue";
-import type { RemoteRevision } from "./transport";
 import { validCompatibleRevision } from "./transport-v2.ts";
-import type { RemoteRevisionV2 } from "./transport-v2";
+import type { CompatibleRevision,RemoteRevisionV2 } from "./transport-v2";
 
 export type PathOperation =
   | {version:3;type:"move";from:string;path:string;format:"markdown"|"attachment";content:string}
@@ -42,18 +42,18 @@ function validatePathOperation(value:unknown,configDir:string):asserts value is 
 }
 
 /** Only call for an explicit move or delete; absence in a scan is not proof. */
-export async function sealPathOperation(key:CryptoKey,vaultId:string,fileId:string,baseRevision:string,operation:PathOperation,configDir=".obsidian"):Promise<PendingOperation>{
+export async function sealPathOperation(key:CryptoKey,vaultId:string,fileId:string,baseRevision:string,operation:PathOperation,configDir=".obsidian",v2?:{deviceId:string}):Promise<PendingOperation>{
   if(!base.test(baseRevision) || BigInt(baseRevision)>9223372036854775807n)throw new Error("Invalid path operation base");
   validatePathOperation(operation,configDir);
   const plain=encoder.encode(JSON.stringify(operation));if(plain.byteLength>maxPlain){plain.fill(0);throw new Error("Path operation too large");}
   const operationId=crypto.randomUUID(),kind=operation.type==="delete"?"delete":"put";
   try{
-    const envelope=await seal(key,{vaultId,fileId,operationId,baseRevision,kind},plain);
-    return {operationId,fileId,baseRevision,kind,protocolVersion:1,nonce:encode(envelope.nonce),ciphertext:encode(envelope.ciphertext)};
+    return await sealPendingEnvelope(key,{vaultId,fileId,operationId,baseRevision,kind},plain,v2?{deviceId:v2.deviceId,payloadFormat:3}:undefined);
   }finally{plain.fill(0);}
 }
 
-export async function openPathOperation(key:CryptoKey,vaultId:string,revision:RemoteRevision,configDir=".obsidian"):Promise<PathOperation>{
+export async function openPathOperation(key:CryptoKey,vaultId:string,revision:CompatibleRevision,configDir=".obsidian"):Promise<PathOperation>{
+  if(revision.protocol_version===2)return openPathOperationV2(key,vaultId,revision,configDir);
   if(revision.protocol_version!==1 || !base.test(revision.base_revision) || BigInt(revision.base_revision)>9223372036854775807n)throw new Error("Invalid path operation base");
   const plain=await open(key,{vaultId,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind},{version:1,nonce:decode(revision.nonce,12),ciphertext:decode(revision.ciphertext,maxPlain+16)});
   try{

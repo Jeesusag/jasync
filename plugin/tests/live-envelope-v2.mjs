@@ -14,6 +14,13 @@ import { LockedPathGuard } from "../src/locked-path-guard.ts";
 import { enqueueReviewedFolderOperation } from "../src/local-folder-operation.ts";
 import { FolderOutgoingCommitter } from "../src/folder-outgoing-committer.ts";
 import { MixedOutgoingCommitter } from "../src/mixed-outgoing-committer.ts";
+import { enqueueLocalMarkdown } from "../src/local-upload.ts";
+import { enqueueAttachment } from "../src/local-attachment.ts";
+import { EncryptedIndex } from "../src/encrypted-index.ts";
+import { OutgoingIndexer } from "../src/outgoing-indexer.ts";
+import { decryptMarkdownRevision } from "../src/apply-revision.ts";
+import { decryptAttachment } from "../src/attachment-payload.ts";
+import { sealPathOperation,openPathOperation } from "../src/path-operation.ts";
 
 const { JASYNC_LIVE_VAULT:vault, JASYNC_LIVE_DEVICE:device, JASYNC_LIVE_TOKEN:token, JASYNC_LIVE_URL:url } = process.env;
 const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
@@ -74,3 +81,19 @@ assert.equal(revision.protocol_version,2);
 assert.deepEqual(await openFolderOperationV2(key,vault,revision),payload);
 await assert.rejects(openFolderOperationV2(key,vault,{...revision,payload_format:3}));
 await assert.rejects(openFolderOperationV2(key,vault,{...revision,device_id:"ea000000-0000-4000-8000-000000000005"}));
+
+// Exercise the real v2 writers and indexer through the same server.
+const fileStores=new Map(),fileIndex=async id=>{if(!fileStores.has(id))fileStores.set(id,empty());return new EncryptedIndex(fileStores.get(id),sendIndexKey,vault,id);};
+const filesDisk=empty(),filesQueue=await OperationJournal.load(filesDisk),fileCatalog=sendCatalog();
+const note=await enqueueLocalMarkdown({list:async()=>["synthetic.md"],readText:async()=>"synthetic note"},fileCatalog,fileIndex,filesQueue,key,vault,"synthetic.md",true,".obsidian",{deviceId:device});
+const attachment=await enqueueAttachment({list:async()=>["synthetic.bin"],readBinary:async()=>Uint8Array.of(1,2,3)},fileCatalog,fileIndex,filesQueue,key,vault,"synthetic.bin",true,".obsidian",{deviceId:device});
+const fileCommitter=new OutgoingIndexer(vault,device,key,fileIndex,fileCatalog),mixedFiles=new MixedOutgoingCommitter(key,vault,fileCommitter,files,device);
+lost=true;await assert.rejects(new Uploader(filesQueue,transport,mixedFiles).flush());
+const fileRecovered=await OperationJournal.load(filesDisk);assert.deepEqual(await fileRecovered.pending(),[note,attachment]);
+assert.deepEqual(await new Uploader(fileRecovered,transport,mixedFiles).flush(),{sent:2,remaining:0});
+assert.deepEqual(await decryptMarkdownRevision(key,vault,await transport.revision("2")),{path:"synthetic.md",content:"synthetic note"});
+assert.deepEqual((await decryptAttachment(key,vault,await transport.revision("3"))).bytes,Uint8Array.of(1,2,3));
+const move=await sealPathOperation(key,vault,note.fileId,"2",{version:3,type:"move",from:"synthetic.md",path:"renamed.md",format:"markdown",content:"synthetic note"},".obsidian",{deviceId:device});
+await fileRecovered.enqueue(move);await new Uploader(fileRecovered,transport,mixedFiles).flush();
+assert.equal((await openPathOperation(key,vault,await transport.revision("4"))).path,"renamed.md");
+assert.equal((await (await fileIndex(note.fileId)).get()).path,"renamed.md");

@@ -6,7 +6,7 @@ import { excludedPath } from "./scan.ts";
 import type { MarkdownVault } from "./apply-markdown.ts";
 import type { EncryptedIndex } from "./encrypted-index.ts";
 import type { ApplyIntent,EncryptedApplyIntent } from "./apply-intent.ts";
-import type { RemoteRevision } from "./transport";
+import type { CompatibleRevision } from "./transport-v2";
 import type { EncryptedCatalog } from "./catalog";
 
 /** Markdown-only, write-ahead application. One instance must own a vault. */
@@ -17,11 +17,11 @@ export class IndexedMarkdownApplier {
   constructor(vault:MarkdownVault,vaultId:string,keyFor:(id:string)=>Promise<CryptoKey>,indexFor:(id:string)=>Promise<EncryptedIndex>,intentFor:(id:string)=>Promise<EncryptedApplyIntent>,configDir=".obsidian",catalog:EncryptedCatalog|null=null){
     this.vault=vault;this.vaultId=vaultId;this.keyFor=keyFor;this.indexFor=indexFor;this.intentFor=intentFor;this.configDir=configDir;this.catalog=catalog;
   }
-  async apply(revision:RemoteRevision):Promise<void>{
+  async apply(revision:CompatibleRevision):Promise<void>{
     if(this.busy)throw new Error("Vault application already in progress");this.busy=true;
     try{await this.applyOne(revision);}finally{this.busy=false;}
   }
-  private async applyOne(revision:RemoteRevision):Promise<void>{
+  private async applyOne(revision:CompatibleRevision):Promise<void>{
     const payload=await decryptMarkdownRevision(await this.keyFor(revision.device_id),this.vaultId,revision);
     validatePath(payload.path,this.configDir);if(excludedPath(payload.path,this.configDir) || !payload.path.toLowerCase().endsWith(".md"))throw new Error("Path is excluded or unsupported");
     validateIndexEntry({fileId:revision.file_id,revision:revision.cursor,path:payload.path,content:payload.content},revision.file_id,this.configDir);

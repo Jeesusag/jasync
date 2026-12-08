@@ -1,10 +1,9 @@
-import { seal } from "./crypto.ts";
+import { sealPendingEnvelope } from "./pending-envelope.ts";
 import { collisionKey,validatePath } from "./paths.ts";
 import { excludedPath } from "./scan.ts";
 import type { EncryptedCatalog } from "./catalog";
 import type { EncryptedIndex } from "./encrypted-index";
 import type { OperationJournal,PendingOperation } from "./queue";
-import { encodeBase64 as b64 } from "./base64.ts";
 
 export interface LocalSource { list():Promise<string[]>; readText(path:string):Promise<string> }
 
@@ -13,7 +12,7 @@ export interface LocalSource { list():Promise<string[]>; readText(path:string):P
  * The operation is persisted before the path-to-ID mapping; a crash in between
  * can reconstruct the mapping by decrypting the still-pending operation.
  */
-export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian"):Promise<PendingOperation|null>{
+export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian",v2?:{deviceId:string}):Promise<PendingOperation|null>{
   validatePath(path,configDir);
   if(excludedPath(path,configDir)||!path.toLowerCase().endsWith(".md"))throw new Error("Path is excluded or unsupported");
   const paths=await source.list(),target=collisionKey(path,configDir);let matches=0;
@@ -36,8 +35,7 @@ export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedC
   if(plain.byteLength>25*1024*1024){plain.fill(0);throw new Error("Encoded file exceeds size limit");}
   let op:PendingOperation;
   try{
-    const e=await seal(key,{vaultId,fileId,operationId,baseRevision:base,kind:"put"},plain);
-    op={operationId,fileId,baseRevision:base,kind:"put",protocolVersion:1,nonce:b64(e.nonce),ciphertext:b64(e.ciphertext)};
+    op=await sealPendingEnvelope(key,{vaultId,fileId,operationId,baseRevision:base,kind:"put"},plain,v2?{deviceId:v2.deviceId,payloadFormat:1}:undefined);
   }finally{plain.fill(0);}
   await journal.enqueue(op);
   await catalog.adopt(fileId,path);

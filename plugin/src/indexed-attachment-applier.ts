@@ -7,7 +7,7 @@ import { maxAttachmentBytes } from "./attachment-payload.ts";
 import type { EncryptedIndex } from "./encrypted-index";
 import type { EncryptedApplyIntent } from "./apply-intent";
 import type { EncryptedCatalog } from "./catalog";
-import type { RemoteRevision } from "./transport";
+import type { CompatibleRevision } from "./transport-v2";
 
 /** A binary replacement must compare and write as one indivisible operation. */
 export interface BinaryVault {
@@ -24,11 +24,11 @@ export class IndexedAttachmentApplier {
   constructor(vault:BinaryVault,vaultId:string,keyFor:(id:string)=>Promise<CryptoKey>,indexFor:(id:string)=>Promise<EncryptedIndex>,intentFor:(id:string)=>Promise<EncryptedApplyIntent>,catalog:EncryptedCatalog,configDir=".obsidian"){
     this.vault=vault;this.vaultId=vaultId;this.keyFor=keyFor;this.indexFor=indexFor;this.intentFor=intentFor;this.catalog=catalog;this.configDir=configDir;
   }
-  async apply(revision:RemoteRevision):Promise<void>{
+  async apply(revision:CompatibleRevision):Promise<void>{
     if(this.busy)throw new Error("Vault application already in progress");this.busy=true;
     try{await this.applyOne(revision);}finally{this.busy=false;}
   }
-  private async applyOne(revision:RemoteRevision):Promise<void>{
+  private async applyOne(revision:CompatibleRevision):Promise<void>{
     const payload=await decryptAttachment(await this.keyFor(revision.device_id),this.vaultId,revision,this.configDir);
     const desired=b64(payload.bytes),index=await this.indexFor(revision.file_id),intents=await this.intentFor(revision.file_id);
     validateIndexEntry({fileId:revision.file_id,revision:revision.cursor,path:payload.path,content:desired},revision.file_id,this.configDir);

@@ -1,7 +1,8 @@
 import { excludedPath } from "./scan.ts";
 import { validatePath } from "./paths.ts";
-import { open } from "./crypto.ts";
-import type { RemoteRevision } from "./transport";
+import { open,openV2 } from "./crypto.ts";
+import { validCompatibleRevision } from "./transport-v2.ts";
+import type { CompatibleRevision } from "./transport-v2";
 import { decodeBase64,encodeBase64 } from "./base64.ts";
 import { parseFlatJson } from "./flat-json.ts";
 
@@ -42,10 +43,11 @@ export function decodeAttachment(plain: Uint8Array, configDir = ".obsidian"): {p
 }
 
 /** Authenticate the entire revision and its context before exposing any bytes. */
-export async function decryptAttachment(key: CryptoKey, vaultId: string, revision: RemoteRevision, configDir = ".obsidian"): Promise<{path: string; bytes: Uint8Array<ArrayBuffer>}> {
-  if (revision.kind !== "put" || revision.protocol_version !== 1) throw new Error("Unsupported attachment revision");
+export async function decryptAttachment(key: CryptoKey, vaultId: string, revision: CompatibleRevision, configDir = ".obsidian"): Promise<{path: string; bytes: Uint8Array<ArrayBuffer>}> {
+  if (revision.kind !== "put" || (revision.protocol_version!==1 && revision.protocol_version!==2) || (revision.protocol_version===2 && (!validCompatibleRevision(revision) || revision.payload_format!==2))) throw new Error("Unsupported attachment revision");
   let nonce:Uint8Array<ArrayBuffer>,ciphertext:Uint8Array<ArrayBuffer>;
   try{nonce=decodeBase64(revision.nonce,12);ciphertext=decodeBase64(revision.ciphertext,maxPlaintextBytes+16);}catch{throw new Error("Invalid encrypted payload");}
-  const plain = await open(key, {vaultId, fileId: revision.file_id, operationId: revision.operation_id, baseRevision: revision.base_revision, kind: revision.kind}, {version: 1, nonce, ciphertext});
+  const context={vaultId,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind};
+  const plain=revision.protocol_version===2?await openV2(key,{...context,deviceId:revision.device_id,payloadFormat:2},{version:2,nonce,ciphertext}):await open(key,context,{version:1,nonce,ciphertext});
   try { return decodeAttachment(plain, configDir); } finally { plain.fill(0); }
 }

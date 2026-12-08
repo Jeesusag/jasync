@@ -1,7 +1,9 @@
-import { open } from "./crypto.ts";
+import { open,openV2 } from "./crypto.ts";
 import { applyMarkdown, LocalConflict } from "./apply-markdown.ts";
 import type { MarkdownVault } from "./apply-markdown.ts";
 import type { RemoteRevision } from "./transport";
+import { validCompatibleRevision } from "./transport-v2.ts";
+import type { CompatibleRevision } from "./transport-v2";
 import { decodeBase64 } from "./base64.ts";
 import { parseFlatJson } from "./flat-json.ts";
 
@@ -25,9 +27,12 @@ export function decodeMarkdownPayload(plain:Uint8Array):MarkdownPayload{
   return {path:data.path,content:data.content};
 }
 
-export async function decryptMarkdownRevision(key:CryptoKey,vaultId:string,revision:RemoteRevision):Promise<MarkdownPayload> {
+export async function decryptMarkdownRevision(key:CryptoKey,vaultId:string,revision:CompatibleRevision):Promise<MarkdownPayload> {
   if(revision.kind!=="put")throw new Error("Remote deletion requires explicit handling");
-  const plain=await open(key,{vaultId,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind},{version:1,nonce:decode(revision.nonce),ciphertext:decode(revision.ciphertext)});
+  if(revision.protocol_version!==1 && revision.protocol_version!==2)throw new Error("Unsupported markdown revision");
+  const context={vaultId,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind};
+  if(revision.protocol_version===2 && (!validCompatibleRevision(revision) || revision.payload_format!==1))throw new Error("Unsupported markdown revision");
+  const plain=revision.protocol_version===2?await openV2(key,{...context,deviceId:revision.device_id,payloadFormat:1},{version:2,nonce:decode(revision.nonce),ciphertext:decode(revision.ciphertext)}):await open(key,context,{version:1,nonce:decode(revision.nonce),ciphertext:decode(revision.ciphertext)});
   try{return decodeMarkdownPayload(plain);}finally{plain.fill(0);}
 }
 

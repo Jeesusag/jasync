@@ -1,0 +1,98 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
+import { EncryptedIndex } from "../src/encrypted-index.ts";
+import { EncryptedCatalog } from "../src/catalog.ts";
+import { OperationJournal } from "../src/queue.ts";
+import { enqueueLocalMarkdown } from "../src/local-upload.ts";
+import { enqueueAttachment } from "../src/local-attachment.ts";
+import { decryptMarkdownRevision } from "../src/apply-revision.ts";
+import { decryptAttachment } from "../src/attachment-payload.ts";
+import { sealPathOperation,openPathOperation } from "../src/path-operation.ts";
+import { OutgoingIndexer } from "../src/outgoing-indexer.ts";
+import { MixedOutgoingCommitter } from "../src/mixed-outgoing-committer.ts";
+import { CoordinatedApplier } from "../src/coordinated-applier.ts";
+import { Uploader } from "../src/upload.ts";
+import { sealV2 } from "../src/crypto.ts";
+import { sealPendingEnvelope } from "../src/pending-envelope.ts";
+import { EncryptedApplyIntent } from "../src/apply-intent.ts";
+import { IndexedMarkdownApplier } from "../src/indexed-applier.ts";
+import { IndexedAttachmentApplier } from "../src/indexed-attachment-applier.ts";
+
+const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
+class Storage{data=null;async read(){return this.data;}async replace(value){this.data=value;}}
+async function setup(){
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),keys={};
+  for(const purpose of ["content","index","catalog"])keys[purpose]=await deriveDeviceKey(root,vault,device,purpose);
+  const stores=new Map(),indexFor=async id=>{if(!stores.has(id))stores.set(id,new Storage());return new EncryptedIndex(stores.get(id),keys.index,vault,id);};
+  const catalog=new EncryptedCatalog(new Storage(),keys.catalog,vault,device),journal=await OperationJournal.load(new Storage());
+  return {keys,indexFor,catalog,journal};
+}
+const revision=(op,cursor)=>({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,payload_format:op.payloadFormat,nonce:op.nonce,ciphertext:op.ciphertext});
+
+test("v2 notes and attachments authenticate and commit their own formats",async()=>{
+  const s=await setup(),note=await enqueueLocalMarkdown({list:async()=>["note.md"],readText:async()=>"synthetic note"},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"note.md",true,".obsidian",{deviceId:device});
+  const attachment=await enqueueAttachment({list:async()=>["fixture.bin"],readBinary:async()=>Uint8Array.of(0,1,255)},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"fixture.bin",true,".obsidian",{deviceId:device});
+  assert.equal(note.payloadFormat,1);assert.equal(attachment.payloadFormat,2);
+  const n=revision(note,"1"),a=revision(attachment,"2");
+  assert.deepEqual(await decryptMarkdownRevision(s.keys.content,vault,n),{path:"note.md",content:"synthetic note"});
+  assert.deepEqual((await decryptAttachment(s.keys.content,vault,a)).bytes,Uint8Array.of(0,1,255));
+  await assert.rejects(decryptAttachment(s.keys.content,vault,n));await assert.rejects(decryptMarkdownRevision(s.keys.content,vault,a));
+  await assert.rejects(decryptMarkdownRevision(s.keys.content,vault,{...n,device_id:crypto.randomUUID()}));
+  await assert.rejects(decryptAttachment(s.keys.content,vault,{...a,payload_format:1}));
+  const files=new OutgoingIndexer(vault,device,s.keys.content,s.indexFor,s.catalog),folders={prepare:async()=>{throw new Error("wrong delegate");},commit:async()=>{throw new Error("wrong delegate");}};
+  const mixed=new MixedOutgoingCommitter(s.keys.content,vault,files,folders,device);let cursor=0;
+  await new Uploader(s.journal,{submit:async()=>String(++cursor)},mixed).flush();
+  assert.equal((await (await s.indexFor(note.fileId)).get()).content,"synthetic note");
+  assert.equal((await (await s.indexFor(attachment.fileId)).get()).content,"AAH/");
+});
+
+test("v2 path operations keep sender and format bound to validated content",async()=>{
+  const s=await setup(),fileId=crypto.randomUUID(),payload={version:3,type:"move",from:"a.md",path:"b.md",format:"markdown",content:"synthetic"};
+  const op=await sealPathOperation(s.keys.content,vault,fileId,"1",payload,".obsidian",{deviceId:device}),r=revision(op,"2");
+  assert.equal(op.payloadFormat,3);assert.deepEqual(await openPathOperation(s.keys.content,vault,r),payload);
+  await assert.rejects(openPathOperation(s.keys.content,vault,{...r,payload_format:4}));
+  const invalid=await sealV2(s.keys.content,{vaultId:vault,deviceId:device,fileId,operationId:op.operationId,baseRevision:"1",kind:"put",payloadFormat:3},new TextEncoder().encode('{"version":4,"type":"folder","action":"create","path":"a"}'));
+  await assert.rejects(openPathOperation(s.keys.content,vault,{...r,nonce:Buffer.from(invalid.nonce).toString("base64"),ciphertext:Buffer.from(invalid.ciphertext).toString("base64")}));
+});
+
+test("v2 note and attachment application replay safely after an index failure",async()=>{
+  const s=await setup(),note=await enqueueLocalMarkdown({list:async()=>["note.md"],readText:async()=>"synthetic note"},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"note.md",true,".obsidian",{deviceId:device});
+  const attachment=await enqueueAttachment({list:async()=>["fixture.bin"],readBinary:async()=>Uint8Array.of(1,2,255)},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"fixture.bin",true,".obsidian",{deviceId:device});
+  const files=new Map(),receiver={allPaths:()=>[...files.keys()],async createText(path,value){if(files.has(path))throw new Error("exists");files.set(path,value);},async processText(path,fn){files.set(path,fn(files.get(path)));},async createBinary(path,value){if(files.has(path))throw new Error("exists");files.set(path,value.slice());},async processBinary(path,fn){files.set(path,fn(files.get(path).slice()));}};
+  const stores=new Map(),intents=new Map(),indexKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),intentKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),catalogKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const indexStore=id=>{if(!stores.has(id)){const storage=new Storage();storage.fail=true;const replace=storage.replace.bind(storage);storage.replace=async value=>{if(storage.fail)throw new Error("disk full");await replace(value);};stores.set(id,storage);}return stores.get(id);};
+  const indexFor=async id=>new EncryptedIndex(indexStore(id),indexKey,vault,id),intentFor=async id=>{if(!intents.has(id))intents.set(id,new Storage());return new EncryptedApplyIntent(intents.get(id),intentKey,vault,id);};
+  const catalog=()=>new EncryptedCatalog(catalogStore,catalogKey,vault,device),catalogStore=new Storage();
+  const noteApplier=()=>new IndexedMarkdownApplier(receiver,vault,async()=>s.keys.content,indexFor,intentFor,".obsidian",catalog());
+  const attachmentApplier=()=>new IndexedAttachmentApplier(receiver,vault,async()=>s.keys.content,indexFor,intentFor,catalog());
+  const n=revision(note,"1"),a=revision(attachment,"2");
+  await assert.rejects(noteApplier().apply(n),/disk full/);assert.equal(files.get("note.md"),"synthetic note");indexStore(note.fileId).fail=false;
+  await noteApplier().apply(n);assert.equal((await (await indexFor(note.fileId)).get()).revision,"1");
+  await assert.rejects(attachmentApplier().apply(a),/disk full/);assert.deepEqual(files.get("fixture.bin"),Uint8Array.of(1,2,255));indexStore(attachment.fileId).fail=false;
+  await attachmentApplier().apply(a);assert.equal((await (await indexFor(attachment.fileId)).get()).revision,"2");
+  assert.equal(await (await intentFor(note.fileId)).get(),null);assert.equal(await (await intentFor(attachment.fileId)).get(),null);
+});
+
+test("coordinator refuses to confirm a v2 operation with a different format",async()=>{
+  const s=await setup(),op=await enqueueLocalMarkdown({list:async()=>["note.md"],readText:async()=>"synthetic"},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"note.md",true,".obsidian",{deviceId:device});
+  let committed=false,applied=false;const coordinator=new CoordinatedApplier({apply:async()=>{applied=true;}},s.journal,{commit:async()=>{committed=true;}},device);
+  await assert.rejects(coordinator.apply({...revision(op,"1"),payload_format:2}),/conflicts/);
+  assert.equal(committed,false);assert.equal(applied,false);assert.deepEqual(await s.journal.pending(),[op]);
+});
+
+test("readers reject unsupported outer versions even for valid legacy ciphertext",async()=>{
+  const s=await setup(),note=await enqueueLocalMarkdown({list:async()=>["note.md"],readText:async()=>"synthetic"},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"note.md",true);
+  const r={...revision(note,"1"),protocol_version:3};delete r.payload_format;
+  await assert.rejects(decryptMarkdownRevision(s.keys.content,vault,r),/Unsupported/);
+});
+
+test("outgoing attachment validation honors the configured excluded directory",async()=>{
+  const s=await setup(),fileId=crypto.randomUUID(),operationId=crypto.randomUUID(),plain=new TextEncoder().encode(JSON.stringify({version:2,type:"attachment",path:".custom/private.bin",content:"AA=="}));
+  for(const mode of [undefined,{deviceId:device,payloadFormat:2}]){
+    const op=await sealPendingEnvelope(s.keys.content,{vaultId:vault,fileId,operationId,baseRevision:"0",kind:"put"},plain,mode);
+    const committer=new OutgoingIndexer(vault,device,s.keys.content,s.indexFor,s.catalog,".custom");
+    await assert.rejects(committer.prepare(op));
+  }
+  assert.deepEqual(await s.catalog.list(),[]);
+});
