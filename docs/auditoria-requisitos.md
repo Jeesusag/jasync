@@ -29,7 +29,7 @@ Revisión de trabajo del 5 de diciembre de 2026 basada en `Jasync_Requerimientos
 | AC-09 | Parcial: pruebas sintéticas de aplicación y conflicto; falta concurrencia completa en Obsidian. |
 | AC-10 | Parcial: bytes de adjuntos entre motores sintéticos y adaptador experimental de creación/revisión; sin prueba física ni mediciones móviles. |
 | AC-11 | Parcial: fallo de escritura y diario incompleto probados; faltan disco, permisos, corrupción y cierre forzado reales. |
-| AC-12 | Parcial: pruebas de AES-GCM y contexto; completar matriz para todos los tipos de revisión. |
+| AC-12 | Parcial: pruebas de AES-GCM y contexto; existe una primitiva experimental para autenticar la versión, el formato y el dispositivo emisor, todavía desconectada del transporte y almacenamiento. Completar integración, matriz para todos los tipos de revisión y auditoría independiente. |
 | AC-13 | Parcial: inspección sintética anterior; falta verificar tráfico, logs y respaldo integralmente. |
 | AC-14 | Parcial: autenticación, revocación y expiración probadas; faltan controles completos y notificaciones. |
 | AC-15 | Parcial: restauración Markdown, recuperación de archivos borrados y de clave sintéticas; falta reinstalación real y verificación en dispositivos. |
