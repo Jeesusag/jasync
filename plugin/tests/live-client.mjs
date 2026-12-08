@@ -28,6 +28,7 @@ import { resolveInitialCollision } from "../src/initial-collision-resolve.ts";
 import { sealFolderOperation,openFolderOperation } from "../src/folder-operation.ts";
 import { EncryptedFolderIndex } from "../src/encrypted-folder-index.ts";
 import { FolderRevisionApplier,previewFolderRevision } from "../src/folder-revision-applier.ts";
+import { enqueueReviewedFolderOperation,recoverPendingFolderCreation } from "../src/local-folder-operation.ts";
 
 const vault=process.env.JASYNC_LIVE_VAULT, token=process.env.JASYNC_LIVE_TOKEN, url=process.env.JASYNC_LIVE_URL;
 const context={vaultId:vault,fileId:"53000000-0000-4000-8000-000000000001",operationId:"54000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
@@ -303,5 +304,22 @@ for(const value of [
   const review=await previewFolderRevision(key,vault,stored);await folderApplier.applyReviewed(stored,review.proof);await folderApplier.applyReviewed(stored,review.proof);
   const state=await folderIndex.get();assert.equal(state.revision,cursor);assert.equal(state.path,value.path);assert.equal(!!state.deleted,value.action==="delete");folderBase=cursor;
 }
+// Exercise the experimental local queue and catalog with server
+// revisions. The folder view remains synthetic and no real paths are touched.
+const localFolderCatalogStorage=new MemoryStorage(),localFolderCatalog=new EncryptedCatalog(localFolderCatalogStorage,folderCatalogKey,vault,writerId,".obsidian",true);
+const localFolderJournal=await OperationJournal.load(new MemoryStorage()),localFolderIndexes=new Map(),localFolderView={entries:[],async listEntries(){return this.entries;}};
+const localFolderIndexFor=async id=>{if(!localFolderIndexes.has(id))localFolderIndexes.set(id,new MemoryStorage());return new EncryptedFolderIndex(localFolderIndexes.get(id),folderIndexKey,vault,id);};
+const localFolderOptions={vaultId:vault,deviceId:writerId,source:localFolderView,catalog:localFolderCatalog,indexFor:localFolderIndexFor,journal:localFolderJournal,contentKey:key,isActive:()=>true};
+const localFolderActions=[{version:4,type:"folder",action:"create",path:"queued-empty"},{version:4,type:"folder",action:"move",from:"queued-empty",path:"queued-moved"},{version:4,type:"folder",action:"delete",path:"queued-moved"},{version:4,type:"folder",action:"restore",path:"queued-moved"}];
+let localFolderId,localFolderBase="0";
+for(let i=0;i<localFolderActions.length;i++){
+  const action=localFolderActions[i];localFolderView.entries=action.action==="delete"?[]:[{path:action.path,kind:"folder"}];
+  const operation=await enqueueReviewedFolderOperation(localFolderOptions,action);localFolderId??=operation.fileId;
+  assert.equal(operation.fileId,localFolderId);assert.equal(operation.baseRevision,localFolderBase);
+  const cursor=await transport.submit(operation),stored=await transport.revision(cursor),review=await previewFolderRevision(key,vault,stored);
+  const applier=new FolderRevisionApplier(vault,localFolderView,localFolderCatalog,localFolderIndexFor,async()=>key,()=>true);
+  await applier.applyReviewed(stored,review.proof);await localFolderJournal.confirm(operation.operationId,cursor);localFolderBase=cursor;
+}
+assert.deepEqual(await localFolderJournal.pending(),[]);assert.equal((await (await localFolderIndexFor(localFolderId)).get()).revision,localFolderBase);
 assert.ok(digestRequests>0,"compact revision verification was not exercised");
 console.log("Synthetic TypeScript client exchange passed.");

@@ -1,0 +1,65 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { enqueueReviewedFolderOperation,recoverPendingFolderCreation } from "../src/local-folder-operation.ts";
+import { FolderRevisionApplier,previewFolderRevision } from "../src/folder-revision-applier.ts";
+import { EncryptedCatalog } from "../src/catalog.ts";
+import { EncryptedFolderIndex } from "../src/encrypted-folder-index.ts";
+import { OperationJournal } from "../src/queue.ts";
+import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
+
+const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
+class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
+async function setup(){
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),keys={};
+  for(const purpose of ["content","index","catalog"])keys[purpose]=await deriveDeviceKey(root,vault,device,purpose);
+  const catStorage=new Storage(),queueStorage=new Storage(),indexes=new Map(),source={entries:[],async listEntries(){return this.entries.map(item=>({...item}));}};let active=true;
+  const catalog=()=>new EncryptedCatalog(catStorage,keys.catalog,vault,device,".obsidian",true);
+  const indexFor=async id=>{if(!indexes.has(id))indexes.set(id,new Storage());return new EncryptedFolderIndex(indexes.get(id),keys.index,vault,id);};
+  const journal=await OperationJournal.load(queueStorage);
+  const options=()=>({vaultId:vault,deviceId:device,source,catalog:catalog(),indexFor,journal,contentKey:keys.content,isActive:()=>active});
+  return {keys,source,catStorage,queueStorage,catalog,indexFor,journal,options,close:()=>{active=false;}};
+}
+const folder=path=>({path,kind:"folder"});
+const rev=(op,cursor)=>({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
+test("reviewed local empty-folder operations retain identity through the encrypted queue",async()=>{
+  const s=await setup();let id,base="0";
+  const actions=[{version:4,type:"folder",action:"create",path:"a"},{version:4,type:"folder",action:"move",from:"a",path:"b"},{version:4,type:"folder",action:"delete",path:"b"},{version:4,type:"folder",action:"restore",path:"b"}];
+  for(let i=0;i<actions.length;i++){
+    const action=actions[i];s.source.entries=action.action==="delete"?[]:[folder(action.path)];
+    const op=await enqueueReviewedFolderOperation(s.options(),action);id??=op.fileId;
+    assert.equal(op.fileId,id);assert.equal(op.baseRevision,base);assert.deepEqual(await s.journal.pending(),[op]);
+    const stored=rev(op,String(i+1)),applier=new FolderRevisionApplier(vault,s.source,s.catalog(),s.indexFor,async()=>s.keys.content,()=>true),preview=await previewFolderRevision(s.keys.content,vault,stored);
+    await applier.applyReviewed(stored,preview.proof);await s.journal.confirm(op.operationId,stored.cursor);base=stored.cursor;
+  }
+  assert.deepEqual(await s.journal.pending(),[]);assert.equal((await (await s.indexFor(id)).get()).revision,"4");
+});
+test("failed creation catalog write retains ciphertext and reconstructs its folder identity",async()=>{
+  const s=await setup();s.source.entries=[folder("a")];s.catStorage.fail=true;
+  await assert.rejects(enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"a"}),/disk full/);s.catStorage.fail=false;
+  const [op]=await s.journal.pending();assert.ok(op);assert.deepEqual(await s.catalog().list(),[]);
+  await assert.rejects(recoverPendingFolderCreation(s.options(),{...op,ciphertext:"A".repeat(op.ciphertext.length)}),/unavailable/);
+  await recoverPendingFolderCreation(s.options(),op);await recoverPendingFolderCreation(s.options(),op);
+  assert.deepEqual(await s.catalog().list(),[{fileId:op.fileId,path:"a",kind:"folder"}]);assert.deepEqual(await s.journal.pending(),[op]);
+});
+test("a lost queue-write acknowledgement can recover the same folder creation",async()=>{
+  const s=await setup();s.source.entries=[folder("a")];
+  const replace=s.queueStorage.replace.bind(s.queueStorage);s.queueStorage.replace=async value=>{await replace(value);throw new Error("response lost");};
+  await assert.rejects(enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"a"}),/response lost/);s.queueStorage.replace=replace;
+  const reopened=await OperationJournal.load(s.queueStorage),[op]=await reopened.pending();assert.ok(op);assert.deepEqual(await s.catalog().list(),[]);
+  await recoverPendingFolderCreation({...s.options(),journal:reopened},op);
+  assert.deepEqual(await s.catalog().list(),[{fileId:op.fileId,path:"a",kind:"folder"}]);assert.deepEqual(await reopened.pending(),[op]);
+});
+test("local folder enqueue blocks nonempty, untracked and closed sessions",async()=>{
+  const s=await setup(),create={version:4,type:"folder",action:"create",path:"a"};
+  s.source.entries=[folder("a"),{path:"a/private.tmp",kind:"file"}];await assert.rejects(enqueueReviewedFolderOperation(s.options(),create),/contents require review/);
+  s.source.entries=[];await assert.rejects(enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"delete",path:"a"}),/Tracked folder unavailable/);
+  s.source.listEntries=async()=>{s.close();return [folder("a")];};await assert.rejects(enqueueReviewedFolderOperation(s.options(),create),/session closed/);
+  assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog().list(),[]);
+});
+test("a cancellation fence blocks new folder work and catalog recovery",async()=>{
+  const s=await setup();s.source.entries=[folder("a")];
+  const op=await enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"a"});await s.journal.beginCancellation(op.operationId);
+  await assert.rejects(recoverPendingFolderCreation(s.options(),op),/Cancellation recovery/);
+  s.source.entries=[folder("a"),folder("b")];await assert.rejects(enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"b"}),/Cancellation recovery/);
+  assert.deepEqual(await s.journal.pending(),[op]);assert.equal((await s.journal.cancellation()).operation.operationId,op.operationId);
+});
