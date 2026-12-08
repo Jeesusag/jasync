@@ -12,6 +12,9 @@ import { encodeAttachment } from "../src/attachment-payload.ts";
 import { ObservedPathJournal } from "../src/observed-path-journal.ts";
 import { ObservedPathWorker } from "../src/observed-path-worker.ts";
 import { EncryptedCatalog } from "../src/catalog.ts";
+import { EncryptedIndex } from "../src/encrypted-index.ts";
+import { enqueueLocalMarkdown } from "../src/local-upload.ts";
+import { enqueueAttachment } from "../src/local-attachment.ts";
 
 const vaultId=process.env.JASYNC_LIVE_VAULT,remoteDeviceId=process.env.JASYNC_LIVE_DEVICE,deviceId=process.env.JASYNC_LIVE_DEVICE_2,freshDeviceId=process.env.JASYNC_LIVE_DEVICE_3;
 const binary=process.env.JASYNC_LIVE_BINARY==="1",path=binary?"collision.bin":"collision.md",preserved=binary?"preserved.bin":"preserved.md";
@@ -74,8 +77,29 @@ const catalog=new EncryptedCatalog(first.options.storage(`cat-${deviceId.replace
 const preservedId=(await catalog.list()).find(entry=>entry.path===preserved)?.fileId;assert.ok(preservedId);
 first.vault.files.delete(preserved);await recovered.record({type:"delete",path:preserved});assert.equal(await recovered.process(),"recorded");
 await syncMarkdown(first.options);assert.equal((await recovered.snapshot()).events.length,0);
+// A crash or failed storage write can leave a new operation durable before
+// its catalog entry. Preserve the following move until the identity recovers.
+const orphan=binary?"orphan.bin":"orphan.md",orphanMoved=binary?"orphan-moved.bin":"orphan-moved.md";
+const orphanValue=binary?Uint8Array.of(17,0,255):"orphan fixture",suffix=deviceId.replaceAll("-","");
+first.vault.files.set(orphan,orphanValue);
+const catalogStorage=first.options.storage(`cat-${suffix}`),outgoing=await OperationJournal.load(out);
+const catalogKey=await deriveDeviceKey(root,vaultId,deviceId,"catalog"),indexKey=await deriveDeviceKey(root,vaultId,deviceId,"index"),contentKey=await deriveDeviceKey(root,vaultId,deviceId,"content");
+const orphanCatalog=new EncryptedCatalog(catalogStorage,catalogKey,vaultId,deviceId);
+const indexFor=async id=>new EncryptedIndex(first.options.storage(`idx-${suffix}-${id.replaceAll("-","")}`),indexKey,vaultId,id);
+catalogStorage.fail=true;
+try{
+  const create=binary?()=>enqueueAttachment(first.options.binary.source,orphanCatalog,indexFor,outgoing,contentKey,vaultId,orphan,true):()=>enqueueLocalMarkdown(first.vault,orphanCatalog,indexFor,outgoing,contentKey,vaultId,orphan,true);
+  await assert.rejects(create(),/synthetic storage failure/);
+}finally{catalogStorage.fail=false;}
+const orphanOperation=(await (await OperationJournal.load(out)).pending()).find(op=>op.baseRevision==="0");assert.ok(orphanOperation);
+first.vault.files.delete(orphan);first.vault.files.set(orphanMoved,orphanValue);
+await recovered.record({type:"move",from:orphan,to:orphanMoved});assert.equal(await recovered.process(),"deferred");
+assert.equal((await recovered.snapshot()).events.length,1);await syncMarkdown(first.options);
+assert.equal(await recovered.process(),"recorded");await syncMarkdown(first.options);
+assert.equal((await recovered.snapshot()).events.length,0);
 const fresh=client(freshDeviceId,freshServer);await syncMarkdown(fresh.options);
 assert.deepEqual(fresh.vault.files.get(path),remoteValue);assert.deepEqual(fresh.vault.files.get(moved),queuedValue);assert.equal(fresh.vault.files.has(preserved),false);
+assert.deepEqual(fresh.vault.files.get(orphanMoved),orphanValue);assert.equal(fresh.vault.files.has(orphan),false);
 let cut,after;const pathsById=new Map(),deletedById=new Map();
 for(;;){
   const page=await server.snapshot(cut,after);cut=page.cut;
@@ -85,3 +109,4 @@ for(;;){
 }
 assert.equal(pathsById.get(context.fileId),path);assert.equal(pathsById.get(operation.fileId),moved);
 assert.equal(pathsById.get(preservedId),preserved);assert.equal(deletedById.get(preservedId),true);
+assert.equal(pathsById.get(orphanOperation.fileId),orphanMoved);assert.equal(deletedById.get(orphanOperation.fileId),false);
