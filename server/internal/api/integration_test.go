@@ -170,6 +170,19 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 	if w := request(http.MethodPut, recoveryPath, tokens[1], changed); w.Code != http.StatusConflict {
 		t.Fatalf("recovery overwrite: %d", w.Code)
 	}
+	if _, err = conn.Exec(ctx, `ALTER TABLE revisions DISABLE TRIGGER jasync_reserve_revision_operation`); err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Exec(context.Background(), `ALTER TABLE revisions ENABLE TRIGGER jasync_reserve_revision_operation`)
+	if w := request(http.MethodPost, "/v1/vaults/"+v+"/operations", tokens[0], body); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("write with disabled trigger: %d", w.Code)
+	}
+	if w := request(http.MethodPost, "/v1/vaults/"+v+"/operations/44000000-0000-4000-8000-000000000098/cancel", tokens[0], nil); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("cancellation with disabled trigger: %d", w.Code)
+	}
+	if _, err = conn.Exec(ctx, `ALTER TABLE revisions ENABLE TRIGGER jasync_reserve_revision_operation`); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 2; i++ {
 		w := request(http.MethodPost, "/v1/vaults/"+v+"/operations", tokens[0], body)
 		if w.Code != http.StatusOK {

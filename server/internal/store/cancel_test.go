@@ -35,6 +35,56 @@ func TestCancellationAndDelayedSubmissionAreSerialized(t *testing.T) {
 		t.Fatal(err)
 	}
 	op := Operation{VaultID: v, DeviceID: d, ID: "a3000000-0000-4000-8000-000000000001", FileID: "a4000000-0000-4000-8000-000000000001", Kind: "put", ProtocolVersion: 1, Nonce: make([]byte, 12), Ciphertext: make([]byte, 16)}
+	// Even callers bypassing readiness must not write while the reservation
+	// trigger is disabled. Both API operations must leave history untouched.
+	if _, err = pool.Exec(ctx, `ALTER TABLE revisions DISABLE TRIGGER jasync_reserve_revision_operation`); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Exec(context.Background(), `ALTER TABLE revisions ENABLE TRIGGER jasync_reserve_revision_operation`)
+	if _, err = s.Apply(ctx, op); err == nil {
+		t.Fatal("write accepted with disabled integrity trigger")
+	}
+	if err = s.CancelOperation(ctx, v, d, op.ID); err == nil {
+		t.Fatal("cancellation accepted with disabled integrity trigger")
+	}
+	var unchanged int
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM revisions WHERE vault_id=$1`, v).Scan(&unchanged); err != nil || unchanged != 0 {
+		t.Fatalf("revision changed: %d %v", unchanged, err)
+	}
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM cancelled_operations WHERE vault_id=$1`, v).Scan(&unchanged); err != nil || unchanged != 0 {
+		t.Fatalf("cancellation changed: %d %v", unchanged, err)
+	}
+	if _, err = pool.Exec(ctx, `ALTER TABLE revisions ENABLE TRIGGER jasync_reserve_revision_operation`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hold a verified write transaction open and ensure trigger DDL cannot
+	// change the protection between verification and commit.
+	guarded, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = migrations.VerifyForWrite(ctx, guarded); err != nil {
+		guarded.Rollback(ctx)
+		t.Fatal(err)
+	}
+	ddl, err := pool.Begin(ctx)
+	if err != nil {
+		guarded.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if _, err = ddl.Exec(ctx, `SET LOCAL lock_timeout='100ms'`); err != nil {
+		ddl.Rollback(ctx)
+		guarded.Rollback(ctx)
+		t.Fatal(err)
+	}
+	_, ddlErr := ddl.Exec(ctx, `ALTER TABLE revisions DISABLE TRIGGER jasync_reserve_revision_operation`)
+	ddl.Rollback(ctx)
+	guarded.Rollback(ctx)
+	var lockErr *pgconn.PgError
+	if !errors.As(ddlErr, &lockErr) || lockErr.Code != "55P03" {
+		t.Fatalf("trigger DDL was not blocked: %v", ddlErr)
+	}
 	start := make(chan struct{})
 	applied, cancelled := make(chan error, 1), make(chan error, 1)
 	go func() { <-start; _, err := s.Apply(ctx, op); applied <- err }()

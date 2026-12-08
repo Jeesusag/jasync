@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"jasync/server/migrations"
 )
 
 // CancelOperation serializes with Apply. A committed operation cannot be
@@ -16,6 +17,9 @@ func (s Store) CancelOperation(ctx context.Context, vaultID, deviceID, operation
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err = migrations.VerifyForWrite(ctx, tx); err != nil {
+		return err
+	}
 	if err = lockActiveDevice(ctx, tx, vaultID, deviceID); err != nil {
 		return err
 	}

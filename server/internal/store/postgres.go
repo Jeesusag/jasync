@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"jasync/server/migrations"
 )
 
 var (
@@ -153,6 +154,9 @@ func (s Store) Apply(ctx context.Context, op Operation) (int64, error) {
 		return 0, err
 	}
 	defer tx.Rollback(ctx)
+	if err = migrations.VerifyForWrite(ctx, tx); err != nil {
+		return 0, err
+	}
 	var cursor, storedBytes int64
 	if err = tx.QueryRow(ctx, `SELECT cursor,stored_ciphertext_bytes FROM vaults WHERE id=$1 FOR UPDATE`, op.VaultID).Scan(&cursor, &storedBytes); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -46,26 +46,61 @@ func Verify(ctx context.Context, db DB) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err = verifyInTransaction(ctx, tx, false); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// VerifyForWrite holds table locks until the caller's transaction ends. The
+// locks conflict with disabling or replacing triggers, while remaining
+// compatible with other ordinary writers. The caller owns commit/rollback.
+func VerifyForWrite(ctx context.Context, tx pgx.Tx) error {
+	return verifyInTransaction(ctx, tx, true)
+}
+
+func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
+	var err error
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(745491231407)`); err != nil {
 		return err
 	}
-	versions := migrationVersions()
-	var count int
-	if err = tx.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil {
-		return err
-	}
-	if count != len(versions) {
-		return errors.New("database migration history is not current")
-	}
-	for index, sql := range versions {
-		digest := sha256.Sum256([]byte(strings.ReplaceAll(sql, "\r\n", "\n")))
-		var stored []byte
-		if err = tx.QueryRow(ctx, `SELECT checksum FROM jasync_schema_migrations WHERE version=$1`, index+1).Scan(&stored); err != nil {
+	if writing {
+		if _, err = tx.Exec(ctx, `LOCK TABLE revisions, cancelled_operations, operation_dispositions, operations IN ROW EXCLUSIVE MODE`); err != nil {
 			return err
 		}
-		if !bytes.Equal(stored, digest[:]) {
+	}
+	versions := migrationVersions()
+	rows, err := tx.Query(ctx, `SELECT version,checksum FROM jasync_schema_migrations ORDER BY version`)
+	if err != nil {
+		return err
+	}
+	index := 0
+	for rows.Next() {
+		if index >= len(versions) {
+			rows.Close()
+			return errors.New("database migration history is not current")
+		}
+		var version int
+		var stored []byte
+		if err = rows.Scan(&version, &stored); err != nil {
+			rows.Close()
+			return err
+		}
+		sql := versions[index]
+		digest := sha256.Sum256([]byte(strings.ReplaceAll(sql, "\r\n", "\n")))
+		if version != index+1 || !bytes.Equal(stored, digest[:]) {
+			rows.Close()
 			return errors.New("database migration history does not match binary")
 		}
+		index++
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if index != len(versions) {
+		return errors.New("database migration history is not current")
 	}
 	// Check the critical trigger wiring, firing modes and uniqueness guard in
 	// the active schema. This detects common accidental DDL changes, not a
@@ -117,7 +152,7 @@ func Verify(ctx context.Context, db DB) error {
 	if !primaryKey {
 		return errors.New("database operation uniqueness guard is missing")
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // Apply refuses unmanaged existing Jasync tables instead of adopting them.
