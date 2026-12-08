@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { seal,open } from "../src/crypto.ts";
 import { OperationJournal } from "../src/queue.ts";
-import { Transport } from "../src/transport.ts";
+import { Transport,TransportError } from "../src/transport.ts";
 import { Uploader } from "../src/upload.ts";
 import { DownloadJournal,Downloader } from "../src/download.ts";
 import { IndexedMarkdownApplier } from "../src/indexed-applier.ts";
@@ -24,6 +24,7 @@ import { preparePathReview } from "../src/review-path-operation.ts";
 import { enqueueDeletedRestore,prepareDeletedRestore } from "../src/restore-deleted.ts";
 import { encodeAttachment } from "../src/attachment-payload.ts";
 import { sealPathOperation } from "../src/path-operation.ts";
+import { resolveInitialCollision } from "../src/initial-collision-resolve.ts";
 
 const vault=process.env.JASYNC_LIVE_VAULT, token=process.env.JASYNC_LIVE_TOKEN, url=process.env.JASYNC_LIVE_URL;
 const context={vaultId:vault,fileId:"53000000-0000-4000-8000-000000000001",operationId:"54000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
@@ -240,4 +241,42 @@ while(snapshot.items.length){
   snapshot=await second.snapshot(snapshotCut,snapshot.nextAfter);
 }
 assert.ok(seen.size>=4);assert.equal(snapshot.cut,snapshotCut);
+// Resolve a first-use offline path collision against the real API and DB.
+const initialConflictContext={vaultId:vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"};
+const conflictPlain=new TextEncoder().encode(JSON.stringify({version:1,path:"initial-collision.md",content:"remote fixture"}));
+const conflictSeal=await seal(key,initialConflictContext,conflictPlain);
+await transport.submit({operationId:initialConflictContext.operationId,fileId:initialConflictContext.fileId,baseRevision:"0",kind:"put",protocolVersion:1,nonce:b64(conflictSeal.nonce),ciphertext:b64(conflictSeal.ciphertext)});
+const collisionVault=new MemoryVault(),collisionStates=new Map();let offline=true;
+const collisionTransport={snapshot:(...args)=>{if(offline)throw new TransportError(503);return second.snapshot(...args);},
+  changes:(...args)=>{if(offline)throw new TransportError(503);return second.changes(...args);},
+  submit:(...args)=>{if(offline)throw new TransportError(503);return second.submit(...args);},
+  revision:(...args)=>second.revision(...args),cancelOperation:(...args)=>second.cancelOperation(...args)};
+const collisionOptions={...freshOptions,deviceId:link.deviceId,vault:collisionVault,
+  source:{list:async()=>[...collisionVault.files.keys()],readText:async path=>{if(!collisionVault.files.has(path))throw new Error("missing");return collisionVault.files.get(path);}},
+  storage:prefix=>{if(!collisionStates.has(prefix))collisionStates.set(prefix,new MemoryStorage());return collisionStates.get(prefix);},transport:collisionTransport};
+collisionVault.files.set("initial-collision.md","queued fixture");
+await assert.rejects(syncMarkdown(collisionOptions),TransportError);offline=false;
+const collisionOut=collisionOptions.storage(`out-${link.deviceId.replaceAll("-","")}`),collisionOp=(await (await OperationJournal.load(collisionOut)).pending())[0];
+collisionVault.files.set("preserved-initial.md","later fixture");collisionVault.files.delete("initial-collision.md");
+const collisionCopy=await resolveInitialCollision(collisionOptions,"initial-collision.md");
+assert.equal(collisionVault.files.get(collisionCopy),"queued fixture");assert.equal(collisionVault.files.get("preserved-initial.md"),"later fixture");
+assert.equal((await (await OperationJournal.load(collisionOut)).pending()).length,0);
+await assert.rejects(second.submit(collisionOp),error=>error instanceof TransportError && error.status===409);
+await second.cancelOperation(collisionOp.operationId); // Server retry is idempotent.
+// A delayed request that committed first cannot be cancelled or discarded.
+const committedContext={vaultId:vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"};
+const committedEnvelope=await seal(key,committedContext,new TextEncoder().encode(JSON.stringify({version:1,path:"committed-collision.md",content:"remote fixture"})));
+await transport.submit({operationId:committedContext.operationId,fileId:committedContext.fileId,baseRevision:"0",kind:"put",protocolVersion:1,nonce:b64(committedEnvelope.nonce),ciphertext:b64(committedEnvelope.ciphertext)});
+const committedVault=new MemoryVault(),committedStates=new Map();
+const committedOptions={...collisionOptions,vault:committedVault,
+  source:{list:async()=>[...committedVault.files.keys()],readText:async path=>{if(!committedVault.files.has(path))throw new Error("missing");return committedVault.files.get(path);}},
+  storage:prefix=>{if(!committedStates.has(prefix))committedStates.set(prefix,new MemoryStorage());return committedStates.get(prefix);}};
+offline=true;committedVault.files.set("committed-collision.md","queued fixture");await assert.rejects(syncMarkdown(committedOptions),TransportError);offline=false;
+const committedOut=committedOptions.storage(`out-${link.deviceId.replaceAll("-","")}`),committedOp=(await (await OperationJournal.load(committedOut)).pending())[0];
+await second.submit(committedOp);committedVault.files.set("preserved-committed.md","later fixture");committedVault.files.delete("committed-collision.md");
+await assert.rejects(resolveInitialCollision(committedOptions,"committed-collision.md"),error=>error instanceof TransportError && error.status===409);
+const committedJournal=await OperationJournal.load(committedOut);
+assert.deepEqual(await committedJournal.pending(),[committedOp]);assert.equal((await committedJournal.cancellation()).confirmed,false);
+assert.equal(committedVault.files.get("preserved-committed.md"),"later fixture");
+assert.equal(committedVault.files.get(`jasync-initial-queued-${committedOp.operationId}.md`),"queued fixture");
 console.log("Synthetic TypeScript client exchange passed.");
