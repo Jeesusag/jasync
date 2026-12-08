@@ -54,6 +54,9 @@ export class KeySession {
 
   async unlock(code:string,vaultId:string,transport:RecoveryTransport):Promise<void>{
     return this.exclusive(async generation=>{
+      // Replacing an active root without locking would let in-flight operations
+      // derive keys from different sessions under the same generation.
+      if(this.unlocked)throw new Error("Key session already unlocked");
       if(this.pending)throw new Error("Finish or cancel pending recovery setup");
       const envelope=await transport.recovery();this.ensureCurrent(generation);
       const raw=await recoverMasterKey(code,envelope,vaultId);

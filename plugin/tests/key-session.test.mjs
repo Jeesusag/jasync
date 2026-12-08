@@ -14,6 +14,9 @@ test("key session requires confirmation, retries and unlocks without storing rec
   const context={vaultId:vault,fileId:"40000000-0000-4000-8000-000000000001",operationId:"30000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
   const device="20000000-0000-4000-8000-000000000001";
   const payload=new TextEncoder().encode("synthetic"),contentKey=await first.deviceKey(device,"content");assert.equal(contentKey.extractable,false);const encrypted=await seal(contentKey,context,payload);
+  let recoveryCalls=0;
+  await assert.rejects(first.unlock("invalid",vault,{recovery:async()=>{recoveryCalls++;throw new Error("must not be called");}}),/already unlocked/);
+  assert.equal(recoveryCalls,0);assert.deepEqual(await open(await first.deviceKey(device,"content"),context,encrypted),payload);
   const indexKey=await first.deviceKey(device,"index");await assert.rejects(open(indexKey,context,encrypted));
   first.lock();await assert.rejects(first.deviceKey(device,"content"));
   const second=new KeySession();await second.unlock(code,vault,server);assert.deepEqual(await open(await second.deviceKey(device,"content"),context,encrypted),payload);second.lock();
