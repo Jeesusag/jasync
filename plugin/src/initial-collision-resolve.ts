@@ -7,6 +7,7 @@ import { prepareInitialOperationCopy } from "./initial-queue-review.ts";
 import { recoverCancellation } from "./cancellation-recovery.ts";
 import { CancellationConflictError } from "./transport.ts";
 import { OutgoingIndexer } from "./outgoing-indexer.ts";
+import { preserveOperation } from "./preserved-operation.ts";
 import type { SyncEngineOptions } from "./sync-engine";
 
 /** Caller serializes this with sync and all other local mutations. Never moves
@@ -54,6 +55,7 @@ export async function resolveInitialCollision(options:SyncEngineOptions,path:str
   // Keep the intent and queued ciphertext until the catalog mutation succeeds.
   requireFree();await catalog.releaseCancelledCreation(op.fileId,path);check();requireFree();
   await prepareInitialOperationCopy(options,op,path);check();
+  await preserveOperation(options,op);check();
   await journal.finishCancellation(op.operationId,op.fileId);check();
   return {copy,outcome:"cancelled"};
 }

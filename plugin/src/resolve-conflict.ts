@@ -7,6 +7,7 @@ import { IndexedMarkdownApplier } from "./indexed-applier.ts";
 import { LocalConflict } from "./apply-markdown.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { collisionKey } from "./paths.ts";
+import { preserveOperation } from "./preserved-operation.ts";
 import type { SyncEngineOptions } from "./sync-engine";
 import type { PendingOperation } from "./queue";
 import type { RemoteRevision } from "./transport";
@@ -22,12 +23,14 @@ async function preserveQueuedConflict(options:SyncEngineOptions,revision:RemoteR
   const indexFor=async(id:string)=>new EncryptedIndex(options.storage(`idx-${suffix}-${id.replace(/-/g,"")}`),indexKey,options.vaultId,id,options.configDir);
   const index=await (await indexFor(pending.fileId)).get();
   if(!index || index.revision!==pending.baseRevision || index.path!==queued.path)throw new Error("Authenticated local base unavailable");
-  const copy=`jasync-queued-conflict-${crypto.randomUUID()}.md`,target=collisionKey(copy,options.configDir);
-  check();if(options.vault.allPaths().some(path=>{try{return collisionKey(path,options.configDir)===target;}catch{return false;}}))throw new Error("Conflict copy destination exists");
-  await options.vault.createText(copy,queued.content);check();
+  const copy=`jasync-queued-conflict-${pending.operationId}.md`,target=collisionKey(copy,options.configDir);let exists=false;
+  check();for(const path of options.vault.allPaths()){let key:string;try{key=collisionKey(path,options.configDir);}catch{continue;}if(key===target){if(path!==copy)throw new Error("Conflict copy destination exists");exists=true;}}
+  if(!exists)await options.vault.createText(copy,queued.content);check();
   if(await options.source.readText(copy)!==queued.content)throw new Error("Conflict copy verification failed");
   // The queued bytes are now preserved. The staged remote revision precedes
   // any possible successful application of this stale-base operation.
+  check();await preserveOperation(options,pending);check();
+  if(await options.source.readText(copy)!==queued.content)throw new Error("Conflict copy verification failed");
   check();await journal.discardPreservedConflict(pending.operationId,pending.fileId,pending.baseRevision);check();
   const catalog=new EncryptedCatalog(options.storage(`cat-${suffix}`),catalogKey,options.vaultId,options.deviceId,options.configDir);
   const guarded={allPaths:()=>{check();return options.vault.allPaths();},createText:async(path:string,text:string)=>{check();await options.vault.createText(path,text);},processText:async(path:string,fn:(current:string)=>string)=>{check();await options.vault.processText(path,current=>{check();return fn(current);});}};

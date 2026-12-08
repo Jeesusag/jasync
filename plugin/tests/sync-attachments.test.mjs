@@ -15,6 +15,7 @@ import { ObservedPathJournal } from "../src/observed-path-journal.ts";
 import { ObservedPathWorker } from "../src/observed-path-worker.ts";
 import { decryptAttachment } from "../src/attachment-payload.ts";
 import { inspectSnapshotRevision } from "../src/snapshot-applier.ts";
+import { preparePreservedOperation } from "../src/preserved-operation.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000002"];
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(v){if(this.fail)throw new Error("disk full");this.data=v;}}
@@ -218,6 +219,13 @@ test("portable binary adapter exchanges new files and blocks remote replacement"
   assert.deepEqual(clients[1].vault.files.get(staged.queuedCopy),Uint8Array.of(3));
   assert.deepEqual(clients[1].vault.files.get(staged.copy),Uint8Array.of(4));
   assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(5));
+  const savedId=staged.queuedCopy.slice("jasync-queued-".length,-".pdf".length);
+  clients[1].vault.files.set(staged.queuedCopy,Uint8Array.of(88));
+  const recovered=await preparePreservedOperation(clients[1].options,savedId);
+  assert.deepEqual(clients[1].vault.files.get(recovered),Uint8Array.of(3));
+  assert.equal(await preparePreservedOperation(clients[1].options,savedId),recovered);
+  clients[1].vault.files.set(recovered,Uint8Array.of(77));
+  await assert.rejects(preparePreservedOperation(clients[1].options,savedId),/verification failed/);
   clients[1].vault.files.set("later-local.pdf",Uint8Array.of(5));clients[1].vault.files.set("a.pdf",Uint8Array.of(4));
   await syncMarkdown(clients[1].options);
 });

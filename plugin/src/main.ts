@@ -31,6 +31,7 @@ import type { ObservedPathEvent } from "./observed-path-buffer";
 import { ObservedPathJournal } from "./observed-path-journal";
 import { ObservedPathWorker } from "./observed-path-worker";
 import { LockedPathGuard } from "./locked-path-guard";
+import { preparePreservedOperation } from "./preserved-operation";
 
 const deviceID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function validLink(value:unknown):value is DeviceLink {
@@ -184,6 +185,18 @@ export default class JasyncPlugin extends Plugin {
         const description=result.deleted?"El servidor registra esta ruta como borrada; la copia contiene la base anterior autenticada.":"La copia contiene la revisión remota autenticada.";
         modal.contentEl.createEl("p",{text:`${description} Ruta: ${result.path}. Copia: ${result.copy}. El archivo local no se modificó. Conserva el contenido local en otra ruta, deja libre la ruta indicada y vuelve a sincronizar. La copia permanecerá en la bóveda.`});modal.open();
       }).catch((error:unknown)=>new Notice(`Jasync: no se preparó la revisión. ${error instanceof Error?error.message:"Error desconocido"}`,12000)).finally(()=>{this.syncRunning=false;});
+    }});
+    this.addCommand({id:"recover-preserved-operation-experimental",name:"Recuperar operación conservada",callback:()=>{
+      const modal=new Modal(this.app);modal.titleEl.setText("Recuperar operación conservada");
+      modal.contentEl.createEl("p",{text:"Introduce el identificador de la operación que aparece en el nombre de la copia de conflicto. Se creará una copia autenticada sin modificar el archivo original."});
+      let id="";new Setting(modal.contentEl).setName("Identificador de operación").addText(input=>input.onChange(value=>{id=value.trim();}));
+      new Setting(modal.contentEl).addButton(button=>button.setButtonText("Preparar copia").onClick(()=>{
+        if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+        this.syncRunning=true;button.setDisabled(true);
+        void preparePreservedOperation(this.syncOptions(),id).then(copy=>{modal.close();new Notice(`Jasync: copia autenticada en ${copy}.`,15000);})
+          .catch((error:unknown)=>new Notice(`Jasync: no se preparó la copia. ${error instanceof Error?error.message:"Error desconocido"}`,12000))
+          .finally(()=>{this.syncRunning=false;button.setDisabled(false);});
+      })).addButton(button=>button.setButtonText("Cerrar").onClick(()=>modal.close()));modal.open();
     }});
     this.addCommand({id:"review-initial-queued-experimental",name:"Preparar copia de creación inicial en cola",callback:()=>{
       const modal=new Modal(this.app);modal.titleEl.setText("Revisar creación inicial en cola");
