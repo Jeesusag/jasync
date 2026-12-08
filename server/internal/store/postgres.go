@@ -78,8 +78,23 @@ func (s Store) DeviceActive(ctx context.Context, vaultID, deviceID string) (bool
 	return active, err
 }
 
+// DeviceActiveFolderV4 checks eligibility for future folder-aware event paths.
+func (s Store) DeviceActiveFolderV4(ctx context.Context, vaultID, deviceID string) (bool, error) {
+	var active bool
+	err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices d JOIN vaults v ON v.id=d.vault_id WHERE d.vault_id=$1 AND d.id=$2 AND d.revoked_at IS NULL AND d.folder_v4_supported IS TRUE AND v.folder_v4_enabled)`, vaultID, deviceID).Scan(&active)
+	return active, err
+}
+
 // Changes checks revocation while holding the same vault lock used for writes.
 func (s Store) Changes(ctx context.Context, vaultID, deviceID string, after int64, limit int) ([]Revision, error) {
+	return s.changes(ctx, vaultID, deviceID, after, limit, false)
+}
+
+func (s Store) ChangesFolderV4(ctx context.Context, vaultID, deviceID string, after int64, limit int) ([]Revision, error) {
+	return s.changes(ctx, vaultID, deviceID, after, limit, true)
+}
+
+func (s Store) changes(ctx context.Context, vaultID, deviceID string, after int64, limit int, folderV4 bool) ([]Revision, error) {
 	if after < 0 || limit < 1 || limit > 100 {
 		return nil, ErrInvalid
 	}
@@ -96,15 +111,15 @@ func (s Store) Changes(ctx context.Context, vaultID, deviceID string, after int6
 		}
 		return nil, err
 	}
-	var authorized bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL)`, vaultID, deviceID).Scan(&authorized); err != nil {
+	var authorized, declared bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL),EXISTS (SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL AND folder_v4_supported IS TRUE)`, vaultID, deviceID).Scan(&authorized, &declared); err != nil {
 		return nil, err
 	}
 	if !authorized {
 		return nil, ErrUnauthorized
 	}
-	if folderEnabled {
-		return nil, ErrFolderMode
+	if err = checkRevisionMode(folderEnabled, declared, folderV4); err != nil {
+		return nil, err
 	}
 	if after > cursor {
 		return nil, ErrInvalid
@@ -158,6 +173,14 @@ func RevisionDigest(vaultID string, revision Revision) [32]byte {
 // the same lock: whichever transaction acquires it first determines the outcome.
 // DeviceID must be obtained from authenticated server-side state, never a client claim.
 func (s Store) Apply(ctx context.Context, op Operation) (int64, error) {
+	return s.apply(ctx, op, false)
+}
+
+func (s Store) ApplyFolderV4(ctx context.Context, op Operation) (int64, error) {
+	return s.apply(ctx, op, true)
+}
+
+func (s Store) apply(ctx context.Context, op Operation, folderV4 bool) (int64, error) {
 	if op.Base < 0 || (op.Kind != "put" && op.Kind != "delete") || op.ProtocolVersion != 1 || len(op.Nonce) != 12 || len(op.Ciphertext) < 16 || len(op.Ciphertext) > 25*1024*1024+16 {
 		return 0, ErrInvalid
 	}
@@ -177,15 +200,15 @@ func (s Store) Apply(ctx context.Context, op Operation) (int64, error) {
 		}
 		return 0, err
 	}
-	var authorized bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL)`, op.VaultID, op.DeviceID).Scan(&authorized); err != nil {
+	var authorized, declared bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL),EXISTS (SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL AND folder_v4_supported IS TRUE)`, op.VaultID, op.DeviceID).Scan(&authorized, &declared); err != nil {
 		return 0, err
 	}
 	if !authorized {
 		return 0, ErrUnauthorized
 	}
-	if folderEnabled {
-		return 0, ErrFolderMode
+	if err = checkRevisionMode(folderEnabled, declared, folderV4); err != nil {
+		return 0, err
 	}
 	want := digest(op)
 	var priorHash []byte

@@ -12,6 +12,12 @@ import (
 // cancelled, and a cancelled operation can never be submitted afterwards.
 // Only the device which created a cancellation may repeat it.
 func (s Store) CancelOperation(ctx context.Context, vaultID, deviceID, operationID string) error {
+	return s.cancelOperation(ctx, vaultID, deviceID, operationID, false)
+}
+func (s Store) CancelOperationFolderV4(ctx context.Context, vaultID, deviceID, operationID string) error {
+	return s.cancelOperation(ctx, vaultID, deviceID, operationID, true)
+}
+func (s Store) cancelOperation(ctx context.Context, vaultID, deviceID, operationID string, folderV4 bool) error {
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return err
@@ -20,7 +26,7 @@ func (s Store) CancelOperation(ctx context.Context, vaultID, deviceID, operation
 	if err = migrations.VerifyForWrite(ctx, tx); err != nil {
 		return err
 	}
-	if err = lockLegacyDevice(ctx, tx, vaultID, deviceID); err != nil {
+	if err = lockRevisionDevice(ctx, tx, vaultID, deviceID, folderV4); err != nil {
 		return err
 	}
 	var committed bool
@@ -57,6 +63,12 @@ func (s Store) CancelOperation(ctx context.Context, vaultID, deviceID, operation
 // VerifyCancellation confirms the durable reservation and its owner without
 // mutating it. It fails closed if histories disagree or the device is revoked.
 func (s Store) VerifyCancellation(ctx context.Context, vaultID, deviceID, operationID string) error {
+	return s.verifyCancellation(ctx, vaultID, deviceID, operationID, false)
+}
+func (s Store) VerifyCancellationFolderV4(ctx context.Context, vaultID, deviceID, operationID string) error {
+	return s.verifyCancellation(ctx, vaultID, deviceID, operationID, true)
+}
+func (s Store) verifyCancellation(ctx context.Context, vaultID, deviceID, operationID string, folderV4 bool) error {
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return err
@@ -65,7 +77,7 @@ func (s Store) VerifyCancellation(ctx context.Context, vaultID, deviceID, operat
 	if err = migrations.VerifyForWrite(ctx, tx); err != nil {
 		return err
 	}
-	if err = lockLegacyDevice(ctx, tx, vaultID, deviceID); err != nil {
+	if err = lockRevisionDevice(ctx, tx, vaultID, deviceID, folderV4); err != nil {
 		return err
 	}
 	var valid bool

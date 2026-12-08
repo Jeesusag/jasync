@@ -12,6 +12,12 @@ import (
 // when writers commit after the initial cut. The caller continues using the
 // last returned file ID and retains the original cut until an empty page.
 func (s Store) SnapshotPage(ctx context.Context, vaultID, deviceID string, cut *int64, after *string) (int64, []Revision, error) {
+	return s.snapshotPage(ctx, vaultID, deviceID, cut, after, false)
+}
+func (s Store) SnapshotPageFolderV4(ctx context.Context, vaultID, deviceID string, cut *int64, after *string) (int64, []Revision, error) {
+	return s.snapshotPage(ctx, vaultID, deviceID, cut, after, true)
+}
+func (s Store) snapshotPage(ctx context.Context, vaultID, deviceID string, cut *int64, after *string, folderV4 bool) (int64, []Revision, error) {
 	if cut != nil && *cut < 0 {
 		return 0, nil, ErrInvalid
 	}
@@ -29,15 +35,15 @@ func (s Store) SnapshotPage(ctx context.Context, vaultID, deviceID string, cut *
 	if err != nil {
 		return 0, nil, err
 	}
-	var active bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL)`, vaultID, deviceID).Scan(&active); err != nil {
+	var active, declared bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL),EXISTS(SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL AND folder_v4_supported IS TRUE)`, vaultID, deviceID).Scan(&active, &declared); err != nil {
 		return 0, nil, err
 	}
 	if !active {
 		return 0, nil, ErrUnauthorized
 	}
-	if folderEnabled {
-		return 0, nil, ErrFolderMode
+	if err = checkRevisionMode(folderEnabled, declared, folderV4); err != nil {
+		return 0, nil, err
 	}
 	selected := current
 	if cut != nil {

@@ -300,6 +300,61 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 			t.Fatalf("restricted folder pairing %d: %v", i, err)
 		}
 	}
+	// A separate synthetic vault exercises the future v4 transactions with the
+	// same restricted role, without activating the existing test vault.
+	modeVault, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	modeDevice, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	modeFile, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	modeOperation, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	modeCancel, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	modeToken := make([]byte, 32)
+	modeToken[0] = 80
+	if err = owner.Bootstrap(ctx, modeVault, modeDevice, modeToken); err != nil {
+		t.Fatal(err)
+	}
+	if err = runtime.SetFolderCapability(ctx, modeVault, modeDevice, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = admin.Exec(ctx, `UPDATE vaults SET folder_v4_enabled=true WHERE id=$1`, modeVault); err != nil {
+		t.Fatal(err)
+	}
+	modeOp := store.Operation{VaultID: modeVault, DeviceID: modeDevice, ID: modeOperation, FileID: modeFile, Kind: "put", ProtocolVersion: 1, Nonce: make([]byte, 12), Ciphertext: make([]byte, 16)}
+	if _, err = runtime.ApplyFolderV4(ctx, modeOp); err != nil {
+		t.Fatalf("restricted v4 write: %v", err)
+	}
+	if _, err = runtime.ChangesFolderV4(ctx, modeVault, modeDevice, 0, 1); err != nil {
+		t.Fatalf("restricted v4 changes: %v", err)
+	}
+	if _, _, err = runtime.SnapshotPageFolderV4(ctx, modeVault, modeDevice, nil, nil); err != nil {
+		t.Fatalf("restricted v4 snapshot: %v", err)
+	}
+	if _, err = runtime.RevisionFolderV4(ctx, modeVault, modeDevice, 1); err != nil {
+		t.Fatalf("restricted v4 revision: %v", err)
+	}
+	if _, err = runtime.HistoryFolderV4(ctx, modeVault, modeDevice, modeFile, 0); err != nil {
+		t.Fatalf("restricted v4 history: %v", err)
+	}
+	if err = runtime.CancelOperationFolderV4(ctx, modeVault, modeDevice, modeCancel); err != nil {
+		t.Fatalf("restricted v4 cancel: %v", err)
+	}
+	if err = runtime.VerifyCancellationFolderV4(ctx, modeVault, modeDevice, modeCancel); err != nil {
+		t.Fatalf("restricted v4 cancel readback: %v", err)
+	}
 	codeHash := sha256.Sum256(code)
 	if _, err = conn.Exec(ctx, `UPDATE pairing_codes SET consumed_at=NULL WHERE code_hash=$1`, codeHash[:]); err == nil {
 		t.Fatal("restricted role reactivated a consumed invitation")

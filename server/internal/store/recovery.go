@@ -37,20 +37,26 @@ func lockActiveDevice(ctx context.Context, tx pgx.Tx, vaultID, deviceID string) 
 	return nil
 }
 
-// lockLegacyDevice makes the mode check under the vault lock; a preflight
-// outside the transaction would race with activation and subsequent writes.
-func lockLegacyDevice(ctx context.Context, tx pgx.Tx, vaultID, deviceID string) error {
-	if err := lockActiveDevice(ctx, tx, vaultID, deviceID); err != nil {
-		return err
+func checkRevisionMode(enabled, declared, folderV4 bool) error {
+	if folderV4 && !declared {
+		return ErrUnauthorized
 	}
-	var enabled bool
-	if err := tx.QueryRow(ctx, `SELECT folder_v4_enabled FROM vaults WHERE id=$1`, vaultID).Scan(&enabled); err != nil {
-		return err
-	}
-	if enabled {
+	if enabled != folderV4 {
 		return ErrFolderMode
 	}
 	return nil
+}
+
+// A preflight outside the vault transaction would race with activation.
+func lockRevisionDevice(ctx context.Context, tx pgx.Tx, vaultID, deviceID string, folderV4 bool) error {
+	if err := lockActiveDevice(ctx, tx, vaultID, deviceID); err != nil {
+		return err
+	}
+	var enabled, declared bool
+	if err := tx.QueryRow(ctx, `SELECT v.folder_v4_enabled,COALESCE(d.folder_v4_supported,false) FROM vaults v JOIN devices d ON d.vault_id=v.id WHERE v.id=$1 AND d.id=$2`, vaultID, deviceID).Scan(&enabled, &declared); err != nil {
+		return err
+	}
+	return checkRevisionMode(enabled, declared, folderV4)
 }
 
 // SetRecovery is write-once. Rotation or replacement requires a future protocol.
