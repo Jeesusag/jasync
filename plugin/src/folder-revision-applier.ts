@@ -1,16 +1,15 @@
-import { openFolderOperation } from "./folder-operation.ts";
+import { openCompatibleFolderOperation } from "./folder-operation.ts";
 import { commitFolderIndexRevision,folderRevisionProof } from "./folder-index-transition.ts";
 import { verifyResolvedFolderPath } from "./folder-path-check.ts";
 import { collisionKey } from "./paths.ts";
-import type { FolderOperation } from "./folder-operation";
+import type { CompatibleFolderRevision,FolderOperation } from "./folder-operation";
 import type { FolderPathSource } from "./folder-path-check";
 import type { EncryptedFolderIndex } from "./encrypted-folder-index";
 import type { EncryptedCatalog } from "./catalog";
-import type { RemoteRevision } from "./transport";
 
 /** Bind a user review to the exact authenticated revision, not merely a path. */
-export async function previewFolderRevision(key:CryptoKey,vaultId:string,input:RemoteRevision,configDir=".obsidian"):Promise<{operation:FolderOperation;proof:string}>{
-  const revision={...input},operation=await openFolderOperation(key,vaultId,revision,configDir);
+export async function previewFolderRevision(key:CryptoKey,vaultId:string,input:CompatibleFolderRevision,configDir=".obsidian"):Promise<{operation:FolderOperation;proof:string}>{
+  const revision={...input},operation=await openCompatibleFolderOperation(key,vaultId,revision,configDir);
   return {operation,proof:await folderRevisionProof(vaultId,revision)};
 }
 
@@ -24,11 +23,11 @@ export class FolderRevisionApplier{
   constructor(vaultId:string,source:FolderPathSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedFolderIndex>,keyFor:(id:string)=>Promise<CryptoKey>,isActive:()=>boolean,configDir=".obsidian"){
     this.vaultId=vaultId;this.source=source;this.catalog=catalog;this.indexFor=indexFor;this.keyFor=keyFor;this.isActive=isActive;this.configDir=configDir;
   }
-  async applyReviewed(input:RemoteRevision,approvedProof:string):Promise<void>{
+  async applyReviewed(input:CompatibleFolderRevision,approvedProof:string):Promise<void>{
     if(this.busy)throw new Error("Folder application already in progress");this.busy=true;
     try{await this.applyOne({...input},approvedProof);}finally{this.busy=false;}
   }
-  private async applyOne(revision:RemoteRevision,approvedProof:string):Promise<void>{
+  private async applyOne(revision:CompatibleFolderRevision,approvedProof:string):Promise<void>{
     const check=()=>{if(!this.isActive())throw new Error("Sync session closed");};check();
     const key=await this.keyFor(revision.device_id);check();
     const {operation,proof}=await previewFolderRevision(key,this.vaultId,revision,this.configDir);check();

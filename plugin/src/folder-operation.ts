@@ -14,6 +14,7 @@ export type FolderOperation =
 /** Prepared for the version 2 transport; never submit through the v1 queue. */
 export type FolderOperationV2 = PendingOperationV2 & {payloadFormat:4};
 export type FolderRevisionV2 = Omit<RemoteRevision,"protocol_version"> & {protocol_version:2;payload_format:4};
+export type CompatibleFolderRevision = RemoteRevision|FolderRevisionV2;
 
 const encoder=new TextEncoder(),maxPlain=65536,cursor=/^(0|[1-9][0-9]{0,18})$/;
 function canonical(value:unknown,configDir:string):FolderOperation{
@@ -83,4 +84,8 @@ export async function openFolderOperationV2(key:CryptoKey,vaultId:string,revisio
     if(text!==JSON.stringify(value))throw new Error("Noncanonical folder operation");
     checkBase(revision.base_revision,value,revision.kind);return value;
   }finally{plain.fill(0);}
+}
+
+export async function openCompatibleFolderOperation(key:CryptoKey,vaultId:string,revision:CompatibleFolderRevision,configDir=".obsidian"):Promise<FolderOperation>{
+  return revision.protocol_version===2?openFolderOperationV2(key,vaultId,revision,configDir):openFolderOperation(key,vaultId,revision,configDir);
 }

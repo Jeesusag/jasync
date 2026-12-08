@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { FolderRevisionApplier,previewFolderRevision } from "../src/folder-revision-applier.ts";
 import { EncryptedFolderIndex } from "../src/encrypted-folder-index.ts";
 import { EncryptedCatalog } from "../src/catalog.ts";
-import { sealFolderOperation } from "../src/folder-operation.ts";
+import { sealFolderOperation,sealFolderOperationV2 } from "../src/folder-operation.ts";
 import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { DownloadJournal } from "../src/download.ts";
 import { OperationJournal } from "../src/queue.ts";
@@ -37,6 +37,19 @@ test("reviewed empty folder revisions update only metadata and replay safely",as
     assert.deepEqual(s.view.entries,before);assert.equal((await s.index().get()).revision,String(i+1));assert.equal(!!(await s.index().get()).deleted,action.action==="delete");
     assert.deepEqual(await s.catalog().list(),[{fileId:folder,path:action.path,kind:"folder"}]);
   }
+});
+test("reviewed v2 folder revisions authenticate and recover an interrupted catalog write",async()=>{
+  const s=await setup(),legacy=await s.revision({version:4,type:"folder",action:"create",path:"a"},"0","1");
+  s.view.entries=[{path:"a",kind:"folder"}];await s.apply(s.applier(),legacy);
+  const op=await sealFolderOperationV2(s.key,vault,device,folder,"1",{version:4,type:"folder",action:"move",from:"a",path:"b"});
+  const rev={cursor:"2",file_id:folder,operation_id:op.operationId,device_id:device,base_revision:"1",kind:op.kind,protocol_version:2,payload_format:4,nonce:op.nonce,ciphertext:op.ciphertext};
+  s.view.entries=[{path:"b",kind:"folder"}];const proof=(await previewFolderRevision(s.key,vault,rev)).proof;
+  await assert.rejects(s.applier().applyReviewed({...rev,payload_format:3},proof));
+  assert.equal((await s.index().get()).path,"a");
+  s.catStorage.fail=true;await assert.rejects(s.applier().applyReviewed(rev,proof),/disk full/);s.catStorage.fail=false;
+  assert.equal((await s.index().get()).path,"b");assert.equal((await s.catalog().list())[0].path,"a");
+  await s.applier().applyReviewed(rev,proof);await s.applier().applyReviewed(rev,proof);
+  assert.equal((await s.catalog().list())[0].path,"b");
 });
 test("review proof, visible contents and catalog descendants block application",async()=>{
   const s=await setup(),rev=await s.revision({version:4,type:"folder",action:"create",path:"a"},"0","1"),applier=s.applier();
