@@ -17,6 +17,44 @@ class Vault{
   async createText(p,t){if(this.files.has(p))throw new Error("exists");this.files.set(p,t);}
   async processText(p,fn){if(!this.files.has(p))throw new Error("missing");this.files.set(p,fn(this.files.get(p)));}
 }
+test("large folder moves and deletes recover lost acknowledgements across clients",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),revisions=[];
+  let loseAck=false,moveSubmissions=0,lostOperation=null;
+  const clients=devices.map(deviceId=>{
+    const vault=new Vault(),stores=new Map();
+    const transport={changes:async after=>revisions.filter(r=>BigInt(r.cursor)>BigInt(after)).slice(0,1),history:async id=>revisions.filter(r=>r.file_id===id).slice(-1),revision:async cursor=>revisions.find(r=>r.cursor===cursor),submit:async op=>{
+      const prior=revisions.find(r=>r.operation_id===op.operationId);if(prior)return prior.cursor;
+      const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new TransportError(409);
+      const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
+      if(loseAck && ++moveSubmissions===52){lostOperation={...op};loseAck=false;throw new TransportError(503);}
+      return cursor;
+    }};
+    return {vault,options:{vaultId,deviceId,configDir:".obsidian",source:vault,vault,storage:prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);},transport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose),isActive:()=>true,approveNew:true}};
+  });
+  for(let i=0;i<101;i++)clients[0].vault.files.set(`folder/${i}.md`,`content ${i}`);
+  await syncMarkdown(clients[0].options);await syncMarkdown(clients[1].options);
+  const identities=new Map(revisions.map(r=>[r.file_id,r.cursor]));assert.equal(identities.size,101);
+  for(let i=0;i<101;i++)for(const client of clients){client.vault.files.delete(`folder/${i}.md`);client.vault.files.set(`renamed/${i}.md`,`content ${i}`);}
+  await enqueueExplicitPathChange(clients[0].options,{type:"folder-move",from:"folder",to:"renamed"});
+  loseAck=true;await assert.rejects(syncMarkdown(clients[0].options),TransportError);
+  const storage=clients[0].options.storage(`out-${devices[0].replaceAll("-","")}`),pending=await (await OperationJournal.load(storage)).pending();
+  assert.equal(pending.length,50);assert.deepEqual(pending[0],lostOperation);
+  await syncMarkdown(clients[0].options);await syncMarkdown(clients[1].options);
+  assert.equal((await (await OperationJournal.load(storage)).pending()).length,0);assert.equal(revisions.length,202);
+  for(const revision of revisions.slice(101))assert.equal(revision.base_revision,identities.get(revision.file_id));
+  assert.equal(new Set(revisions.slice(101).map(r=>r.file_id)).size,101);
+  for(let i=0;i<101;i++)for(const client of clients)assert.equal(client.vault.files.get(`renamed/${i}.md`),`content ${i}`);
+  const moved=new Map(revisions.slice(101).map(r=>[r.file_id,r.cursor]));
+  for(let i=0;i<101;i++)for(const client of clients)client.vault.files.delete(`renamed/${i}.md`);
+  await enqueueExplicitPathChange(clients[0].options,{type:"folder-delete",path:"renamed"});
+  moveSubmissions=0;loseAck=true;await assert.rejects(syncMarkdown(clients[0].options),TransportError);
+  const pendingDeletes=await (await OperationJournal.load(storage)).pending();assert.equal(pendingDeletes.length,50);assert.deepEqual(pendingDeletes[0],lostOperation);
+  await syncMarkdown(clients[0].options);await syncMarkdown(clients[1].options);
+  assert.equal((await (await OperationJournal.load(storage)).pending()).length,0);assert.equal(revisions.length,303);
+  for(const revision of revisions.slice(202)){assert.equal(revision.kind,"delete");assert.equal(revision.base_revision,moved.get(revision.file_id));}
+  assert.equal(new Set(revisions.slice(202).map(r=>r.file_id)).size,101);
+  assert.equal(clients[0].vault.files.size,0);assert.equal(clients[1].vault.files.size,0);
+});
 test("two clients reconcile explicit move and delete while preserving local edits",async()=>{
   const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),revisions=[];
   const clients=devices.map(deviceId=>{
