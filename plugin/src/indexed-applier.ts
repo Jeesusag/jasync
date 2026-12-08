@@ -25,15 +25,17 @@ export class IndexedMarkdownApplier {
     const payload=await decryptMarkdownRevision(await this.keyFor(revision.device_id),this.vaultId,revision);
     validatePath(payload.path,this.configDir);if(excludedPath(payload.path,this.configDir) || !payload.path.toLowerCase().endsWith(".md"))throw new Error("Path is excluded or unsupported");
     validateIndexEntry({fileId:revision.file_id,revision:revision.cursor,path:payload.path,content:payload.content},revision.file_id,this.configDir);
-    if(this.catalog)await this.catalog.checkRemote(revision.file_id,payload.path);
     const index=await this.indexFor(revision.file_id),intents=await this.intentFor(revision.file_id);
     const entry=await index.get(),pending=await intents.get();
     const matches=(intent:ApplyIntent)=>intent.fileId===revision.file_id && intent.revision===revision.cursor && intent.baseRevision===revision.base_revision && intent.path===payload.path && intent.desired===payload.content;
     if(pending && !matches(pending))throw new LocalConflict("Another application is pending");
     if(entry && BigInt(entry.revision)>BigInt(revision.cursor)){
-      if(pending || entry.path!==payload.path)throw new LocalConflict("Historical revision conflicts with local state");
+      if(pending)throw new LocalConflict("Historical revision conflicts with local state");
+      if(this.catalog){const current=(await this.catalog.list()).find(item=>item.fileId===revision.file_id);if(!current || current.path!==entry.path)throw new LocalConflict("Catalog path changed");}
+      else if(entry.path!==payload.path)throw new LocalConflict("Historical revision conflicts with local state");
       return;
     }
+    if(this.catalog)await this.catalog.checkRemote(revision.file_id,payload.path);
     if(entry?.revision===revision.cursor){
       if(entry.path!==payload.path || entry.content!==payload.content)throw new LocalConflict("Indexed revision differs");
       if(this.catalog)await this.catalog.adopt(revision.file_id,payload.path);

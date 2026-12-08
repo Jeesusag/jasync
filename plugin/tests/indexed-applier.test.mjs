@@ -53,6 +53,13 @@ test("new remote file never adopts a preexisting local file",async()=>{
   const s=await setup(),rev=await s.revision("1","0","remote");s.v.files.set("synthetic.md","local");
   await assert.rejects(s.applier().apply(rev));assert.equal(s.v.files.get("synthetic.md"),"local");assert.equal(await s.intent().get(),null);
 });
+test("historical revision after a move requires a matching current catalog entry",async()=>{
+  const s=await setup(),rev=await s.revision("1","0","old");
+  await s.index().put({fileId,revision:"2",path:"moved.md",content:"old"},null);
+  await assert.rejects(s.applier().apply(rev),/Catalog path changed/);
+  await s.catalog().adopt(fileId,"moved.md");s.v.files.set("moved.md","later edit");
+  await s.applier().apply(rev);assert.equal(s.v.files.get("moved.md"),"later edit");assert.equal(s.v.files.has("synthetic.md"),false);
+});
 test("replaying an interrupted create detects a newly introduced path collision",async()=>{
   const s=await setup(),rev=await s.revision("1","0","remote");s.indexStorage.fail=true;
   await assert.rejects(s.applier().apply(rev));

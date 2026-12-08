@@ -32,10 +32,15 @@ export class IndexedAttachmentApplier {
     const payload=await decryptAttachment(await this.keyFor(revision.device_id),this.vaultId,revision,this.configDir);
     const desired=b64(payload.bytes),index=await this.indexFor(revision.file_id),intents=await this.intentFor(revision.file_id);
     validateIndexEntry({fileId:revision.file_id,revision:revision.cursor,path:payload.path,content:desired},revision.file_id,this.configDir);
-    await this.catalog.checkRemote(revision.file_id,payload.path);
     const entry=await index.get(),pending=await intents.get();
     if(pending && (pending.fileId!==revision.file_id || pending.revision!==revision.cursor || pending.baseRevision!==revision.base_revision || pending.path!==payload.path || pending.desired!==desired))throw new LocalConflict("Another application is pending");
-    if(entry && BigInt(entry.revision)>BigInt(revision.cursor)){if(pending || entry.path!==payload.path)throw new LocalConflict("Historical revision conflicts with local state");return;}
+    if(entry && BigInt(entry.revision)>BigInt(revision.cursor)){
+      if(pending)throw new LocalConflict("Historical revision conflicts with local state");
+      const current=(await this.catalog.list()).find(item=>item.fileId===revision.file_id);
+      if(!current || current.path!==entry.path)throw new LocalConflict("Catalog path changed");
+      return;
+    }
+    await this.catalog.checkRemote(revision.file_id,payload.path);
     if(entry?.revision===revision.cursor){
       if(entry.path!==payload.path || entry.content!==desired)throw new LocalConflict("Indexed revision differs");
       await this.catalog.adopt(revision.file_id,payload.path);if(pending)await intents.clear(revision.cursor);return;

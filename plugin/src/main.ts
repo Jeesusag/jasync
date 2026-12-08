@@ -173,7 +173,7 @@ export default class JasyncPlugin extends Plugin {
       })).addButton(button=>button.setButtonText("Confirmar resolución").onClick(()=>{
         if(this.syncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
         this.syncRunning=true;button.setDisabled(true);
-        void resolveInitialCollision(this.syncOptions(),path).then(({copy,outcome})=>{result.setText(outcome==="cancelled"?`Creación cancelada; copia conservada en ${copy}. Vuelve a sincronizar para recuperar la versión remota.`:`La creación ya estaba confirmada en el servidor; se conservó ${copy}. Hay identidades remotas en la misma ruta que requieren revisión antes de continuar.`);})
+        void resolveInitialCollision(this.syncOptions(),path).then(({copy,outcome})=>{result.setText(outcome==="cancelled"?`Creación cancelada; copia conservada en ${copy}. Vuelve a sincronizar para recuperar la versión remota.`:`La creación ya estaba confirmada. Conserva ${copy} sin editar y usa «Registrar movimiento o borrado de prueba»: indica ${path} como ruta original y ${copy} como ruta nueva. Después sincroniza para recibir la otra versión. Conserva también cualquier edición posterior en otra ruta.`);})
           .catch((error:unknown)=>{result.setText(`No se completó la resolución; conserva los archivos y repite con la misma ruta. ${error instanceof Error?error.message:"Error desconocido"}`);})
           .finally(()=>{this.syncRunning=false;button.setDisabled(false);});
       })).addButton(button=>button.setButtonText("Cerrar").onClick(()=>modal.close()));modal.open();

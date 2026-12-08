@@ -20,8 +20,15 @@ async function setup(){
   const index=()=>new EncryptedIndex(store,indexKey,vaultId,fileId),intent=()=>new EncryptedApplyIntent(intentStore,intentKey,vaultId,fileId),catalog=()=>new EncryptedCatalog(catStore,catalogKey,vaultId,deviceId);
   const applier=()=>new IndexedAttachmentApplier(vault,vaultId,async()=>content,async()=>index(),async()=>intent(),catalog());
   async function revision(cursor,base,bytes){const operationId=`30000000-0000-4000-8000-${cursor.padStart(12,"0")}`,e=await seal(content,{vaultId,fileId,operationId,baseRevision:base,kind:"put"},encodeAttachment("a.pdf",bytes));return {cursor,file_id:fileId,operation_id:operationId,device_id:deviceId,base_revision:base,kind:"put",protocol_version:1,nonce:b64(e.nonce),ciphertext:b64(e.ciphertext)};}
-  return {store,vault,index,intent,applier,revision};
+  return {store,vault,index,intent,catalog,applier,revision};
 }
+test("historical attachment after a move requires the current catalog entry",async()=>{
+  const s=await setup(),rev=await s.revision("1","0",Uint8Array.of(0,255));
+  await s.index().put({fileId,revision:"2",path:"moved.pdf",content:b64(Uint8Array.of(0,255))},null);
+  await assert.rejects(s.applier().apply(rev),/Catalog path changed/);
+  await s.catalog().adopt(fileId,"moved.pdf");s.vault.files.set("moved.pdf",Uint8Array.of(9));
+  await s.applier().apply(rev);assert.deepEqual(s.vault.files.get("moved.pdf"),Uint8Array.of(9));assert.equal(s.vault.files.has("a.pdf"),false);
+});
 test("replays interrupted binary create and commits exact bytes",async()=>{
   const s=await setup(),bytes=Uint8Array.of(0,128,255),rev=await s.revision("1","0",bytes);s.store.fail=true;
   await assert.rejects(s.applier().apply(rev));assert.deepEqual(s.vault.files.get("a.pdf"),bytes);assert.ok(await s.intent().get());

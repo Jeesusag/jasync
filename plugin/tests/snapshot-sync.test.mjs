@@ -249,6 +249,12 @@ test("already committed creation is authenticated and recovered after interrupte
   const result=await resolveInitialCollision(b.options,"same.md");assert.equal(result.outcome,"committed");assert.equal(b.vault.files.get(result.copy),"queued");
   assert.equal(b.vault.files.get("preserved.md"),"later");const recovered=await OperationJournal.load(out);
   assert.equal(await recovered.cancellation(),null);assert.equal((await recovered.pending()).length,0);
+  // Preserve the committed identity by moving it to its authenticated copy.
+  // Incremental replay must tolerate the older path after that move commits.
+  await enqueueExplicitPathChange(b.options,{type:"move",from:"same.md",to:result.copy});
+  await syncMarkdown(b.options);
+  assert.equal(b.vault.files.get("same.md"),"remote");assert.equal(b.vault.files.get(result.copy),"queued");
+  assert.equal(b.vault.files.get("preserved.md"),"later");
 });
 
 test("initial binary collision preserves both byte sequences through cancellation and download",async()=>{
@@ -257,6 +263,17 @@ test("initial binary collision preserves both byte sequences through cancellatio
   b.vault.files.set("preserved.bin",Uint8Array.of(9));b.vault.files.delete("same.bin");
   const {copy}=await resolveInitialCollision(b.options,"same.bin");assert.deepEqual(b.vault.files.get(copy),Uint8Array.of(7,8));
   await syncMarkdown(b.options);assert.deepEqual(b.vault.files.get("same.bin"),Uint8Array.of(0,255));assert.deepEqual(b.vault.files.get("preserved.bin"),Uint8Array.of(9));
+});
+
+test("a committed binary creation can be moved to its authenticated copy before replay",async()=>{
+  const {clients}=await setup(),[a,b]=clients;a.vault.files.set("same.bin",Uint8Array.of(0,255));await syncMarkdown(a.options);
+  b.transport.offline=true;b.vault.files.set("same.bin",Uint8Array.of(7,8));await assert.rejects(syncMarkdown(b.options),TransportError);b.transport.offline=false;
+  const suffix=devices[1].replaceAll("-",""),out=b.options.storage(`out-${suffix}`),pending=(await (await OperationJournal.load(out)).pending())[0];
+  await b.transport.submit(pending);b.vault.files.set("preserved.bin",Uint8Array.of(9));b.vault.files.delete("same.bin");
+  const result=await resolveInitialCollision(b.options,"same.bin");assert.equal(result.outcome,"committed");
+  await enqueueExplicitPathChange(b.options,{type:"move",from:"same.bin",to:result.copy});await syncMarkdown(b.options);
+  assert.deepEqual(b.vault.files.get("same.bin"),Uint8Array.of(0,255));assert.deepEqual(b.vault.files.get(result.copy),Uint8Array.of(7,8));
+  assert.deepEqual(b.vault.files.get("preserved.bin"),Uint8Array.of(9));
 });
 
 test("sync recovers a cancellation before touching snapshot, files or queued operations",async()=>{
