@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { syncMarkdown } from "../src/sync-engine.ts";
-import { enqueueExplicitPathChange } from "../src/local-path-operation.ts";
+import { enqueueExplicitPathChange,recordObservedMove } from "../src/local-path-operation.ts";
 import { DownloadJournal } from "../src/download.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { TransportError } from "../src/transport.ts";
@@ -10,6 +10,8 @@ import { prepareSnapshotReview } from "../src/snapshot-review.ts";
 import { prepareInitialQueuedReview } from "../src/initial-queue-review.ts";
 import { prepareInitialCollisionReview } from "../src/initial-collision-review.ts";
 import { resolveInitialCollision } from "../src/initial-collision-resolve.ts";
+import { ObservedPathJournal } from "../src/observed-path-journal.ts";
+import { ObservedPathWorker } from "../src/observed-path-worker.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000002"];
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -108,6 +110,31 @@ test("snapshot recovers after the index commits but the catalog write fails",asy
   b.vault.files.set("file.md","local after failure");catalog.fail=false;
   await syncMarkdown(b.options);await syncMarkdown(a.options);
   assert.equal(a.vault.files.get("file.md"),"local after failure");
+});
+
+test("sync protects durable observed paths before their event has been processed",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients;a.vault.files.set("before.md","content");await syncMarkdown(a.options);await syncMarkdown(b.options);
+  b.vault.files.set("after.md","content");b.vault.files.delete("before.md");
+  const suffix=devices[1].replaceAll("-",""),journal=new ObservedPathJournal(b.options.storage(`observed-${suffix}`),await b.options.deviceKey(devices[1],"intent"),vaultId,devices[1]);
+  await journal.append({type:"move",from:"before.md",to:"after.md"});
+  const before=revisions.length;await syncMarkdown(b.options);
+  assert.equal(revisions.length,before);assert.equal(b.vault.files.get("after.md"),"content");
+  assert.equal((await journal.snapshot()).events.length,1);
+});
+
+test("a persisted observed move survives failure after enqueue and replays after upload",async()=>{
+  const {clients}=await setup(),[a,b]=clients;a.vault.files.set("before.md","content");await syncMarkdown(a.options);await syncMarkdown(b.options);
+  b.vault.files.set("after.md","content");b.vault.files.delete("before.md");
+  const suffix=devices[1].replaceAll("-",""),storage=b.options.storage(`observed-${suffix}`),key=await b.options.deviceKey(devices[1],"intent");
+  const open=action=>new ObservedPathWorker(new ObservedPathJournal(storage,key,vaultId,devices[1]),action);
+  const first=open(async event=>{const result=await recordObservedMove(b.options,event.from,event.to);storage.fail=true;return result;});
+  await first.record({type:"move",from:"before.md",to:"after.md"});await assert.rejects(first.process(),/disk full/);storage.fail=false;
+  let pending=await (await OperationJournal.load(b.options.storage(`out-${suffix}`))).pending();assert.equal(pending.length,1);
+  const recovered=open(event=>recordObservedMove(b.options,event.from,event.to));assert.equal((await recovered.snapshot()).events.length,1);
+  assert.equal(await recovered.process(),"deferred");await syncMarkdown(b.options);
+  assert.equal(await recovered.process(),"untracked");assert.equal((await recovered.snapshot()).events.length,0);
+  pending=await (await OperationJournal.load(b.options.storage(`out-${suffix}`))).pending();assert.equal(pending.length,0);
+  assert.equal(b.vault.files.get("after.md"),"content");assert.equal(b.vault.files.has("before.md"),false);
 });
 
 test("offline first use queues local work instead of claiming a snapshot",async()=>{

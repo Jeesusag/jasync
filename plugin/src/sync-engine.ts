@@ -21,6 +21,7 @@ import { bootstrapSnapshot,checkSnapshotCheckpoint,snapshotPending } from "./sna
 import { SnapshotApplier } from "./snapshot-applier.ts";
 import { checkInitialQueuedPaths } from "./preflight-initial.ts";
 import { recoverCancellation } from "./cancellation-recovery.ts";
+import { ObservedPathJournal } from "./observed-path-journal.ts";
 import type { AtomicStorage } from "./queue";
 import type { MarkdownVault } from "./apply-markdown";
 import type { LocalSource } from "./local-upload";
@@ -51,6 +52,12 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
   check();
   const [contentKey,indexKey,intentKey,catalogKey]=await Promise.all((["content","index","intent","catalog"] as const).map(p=>options.deviceKey(deviceId,p)));
   check();
+  const observed=await new ObservedPathJournal(storage(`observed-${suffix}`),intentKey,vaultId,deviceId).snapshot();
+  if(observed.overflowed)throw new Error("Observed path overflow requires manual recovery");
+  // Until durable events have been reconciled, never infer uploads or missing
+  // paths from their sources or destinations, even after a process restart.
+  const observedPaths=observed.events.map(({event})=>"from" in event?{from:event.from,to:event.to,folder:event.type==="folder-move"}:{from:event.path,folder:event.type==="folder-delete"});
+  const deferredPaths=[...(options.deferredPaths??[]),...observedPaths];
   const journal=await OperationJournal.load(storage(`out-${suffix}`));
   // A previous recovery intent must finish its server handshake before any
   // upload or download can mutate state. The encrypted operation remains in
@@ -130,7 +137,7 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
       const stagedPaths=new Set(pendingPaths);
       const pendingDestinations=new Set<string>();
       const deferredSources=new Set<string>();
-      for(const event of options.deferredPaths??[]){
+      for(const event of deferredPaths){
         const sources=event.folder?catalogEntries.filter(entry=>entry.path.startsWith(event.from+"/")).map(entry=>entry.path):[event.from];
         for(const from of sources){deferredSources.add(from);pendingPaths.add(from);if(event.to){const to=event.folder?event.to+from.slice(event.from.length):event.to;pendingDestinations.add(to);pendingPaths.add(to);}}
       }
