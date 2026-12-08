@@ -1,4 +1,6 @@
 import { decodeBase64,encodeBase64 } from "./base64.ts";
+import { parseFlatJson } from "./flat-json.ts";
+import { parseUniqueJson } from "./unique-json.ts";
 import type { AtomicStorage } from "./queue";
 import type { ObservedPathEvent } from "./observed-path-buffer";
 
@@ -40,7 +42,7 @@ export class ObservedPathJournal{
   private run<T>(task:()=>Promise<T>):Promise<T>{const result=this.chain.then(()=>{if(this.poisoned)throw new Error("Observed path journal must be reopened");return task();});this.chain=result.then(()=>undefined,()=>undefined);return result;}
   private async read():Promise<State>{
     const raw=await this.storage.read();if(raw===null)return {version:1,overflowed:false,events:[]};
-    let envelope:unknown;try{envelope=JSON.parse(raw);}catch{throw new Error("Invalid observed path envelope");}
+    let envelope:unknown;try{envelope=parseFlatJson(raw);}catch{throw new Error("Invalid observed path envelope");}
     if(!envelope || typeof envelope!=="object" || Array.isArray(envelope))throw new Error("Invalid observed path envelope");
     const e=envelope as Record<string,unknown>;
     if(Object.keys(e).sort().join(",")!=="ciphertext,nonce,version" || e.version!==1 || typeof e.nonce!=="string" || typeof e.ciphertext!=="string")throw new Error("Invalid observed path envelope");
@@ -48,7 +50,7 @@ export class ObservedPathJournal{
     try{nonce=decodeBase64(e.nonce,12);cipher=decodeBase64(e.ciphertext,maxBytes+16);}catch{throw new Error("Invalid observed path envelope");}
     if(nonce.length!==12 || cipher.length<16)throw new Error("Invalid observed path envelope");
     const plain=new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:nonce,additionalData:this.aad,tagLength:128},this.key,cipher));
-    try{const value:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain));validate(value);return value;}finally{plain.fill(0);}
+    try{const value:unknown=parseUniqueJson(new TextDecoder("utf-8",{fatal:true}).decode(plain));validate(value);return value;}finally{plain.fill(0);}
   }
   private async write(value:State,beforeCommit:()=>void=()=>{}):Promise<void>{
     validate(value);const plain=encoder.encode(JSON.stringify(value));

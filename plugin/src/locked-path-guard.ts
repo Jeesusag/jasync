@@ -1,9 +1,10 @@
 import type { AtomicStorage } from "./queue";
+import { parseFlatJson } from "./flat-json.ts";
 
 type State={version:1;generation:number;dirty:boolean};
 function parse(raw:string|null):State{
   if(raw===null)return {version:1,generation:0,dirty:false};
-  const value:unknown=JSON.parse(raw);
+  const value:unknown=parseFlatJson(raw);
   if(!value || typeof value!=="object" || Array.isArray(value))throw new Error("Invalid locked path guard");
   const state=value as Record<string,unknown>;
   if(Object.keys(state).sort().join(",")!=="dirty,generation,version" || state.version!==1 || typeof state.dirty!=="boolean" || !Number.isSafeInteger(state.generation) || (state.generation as number)<1)throw new Error("Invalid locked path guard");

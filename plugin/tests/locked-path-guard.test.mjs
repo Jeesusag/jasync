@@ -20,3 +20,9 @@ test("failed writes and corrupt markers fail closed",async()=>{
   storage.fail=false;assert.equal((await new LockedPathGuard(storage).snapshot()).dirty,true);
   storage.data='{"version":1,"dirty":false,"generation":0}';await assert.rejects(new LockedPathGuard(storage).snapshot(),/Invalid/);
 });
+test("conflicting duplicated dirty fields do not clear the locked-path warning",async()=>{
+  const storage=new Storage();storage.data='{"version":1,"generation":1,"dirty":true,"dir\\u0074y":false}';
+  const guard=new LockedPathGuard(storage);
+  await assert.rejects(guard.snapshot(),/Duplicate/);await assert.rejects(guard.acknowledge(1),/Duplicate/);
+  assert.match(storage.data,/"dirty":true/);
+});

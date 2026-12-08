@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ObservedPathJournal } from "../src/observed-path-journal.ts";
+import { encodeBase64 } from "../src/base64.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -31,6 +32,19 @@ test("journal rejects altered ciphertext, a different device and malformed event
   const other=new ObservedPathJournal(s.storage,s.key,vault,"20000000-0000-4000-8000-000000000002");await assert.rejects(other.snapshot());
   const envelope=JSON.parse(s.storage.data);envelope.ciphertext=(envelope.ciphertext[0]==="A"?"B":"A")+envelope.ciphertext.slice(1);s.storage.data=JSON.stringify(envelope);
   await assert.rejects(s.open().snapshot());
+});
+test("ambiguous encrypted event state and envelope are rejected without mutation",async()=>{
+  const s=await setup(),aad=new TextEncoder().encode(JSON.stringify(["jasync-observed-paths",1,vault,device]));
+  const id="30000000-0000-4000-8000-000000000001";
+  const cases=['{"version":1,"overflowed":true,"overfl\\u006fwed":false,"events":[]}',`{"version":1,"overflowed":false,"events":[{"id":"${id}","event":{"type":"delete","path":"a.md","path":"b.md"}}]}`];
+  for(const text of cases){
+    const nonce=crypto.getRandomValues(new Uint8Array(12)),cipher=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,additionalData:aad,tagLength:128},s.key,new TextEncoder().encode(text)));
+    s.storage.data=JSON.stringify({version:1,nonce:encodeBase64(nonce),ciphertext:encodeBase64(cipher)});
+    const before=s.storage.data;await assert.rejects(s.open().snapshot(),/Duplicate JSON field/);assert.equal(s.storage.data,before);
+  }
+  s.storage.data=null;await s.open().append({type:"delete",path:"a.md"});
+  const raw=s.storage.data.replace('"version":','"version":2,"ver\\u0073ion":');
+  s.storage.data=raw;await assert.rejects(s.open().snapshot(),/Invalid observed path envelope/);assert.equal(s.storage.data,raw);
 });
 
 test("concurrent appends serialize and overflow is durable and fail-closed",async()=>{

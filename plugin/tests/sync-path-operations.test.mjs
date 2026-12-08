@@ -22,6 +22,14 @@ class Vault{
   async createText(p,t){if(this.files.has(p))throw new Error("exists");this.files.set(p,t);}
   async processText(p,fn){if(!this.files.has(p))throw new Error("missing");this.files.set(p,fn(this.files.get(p)));}
 }
+test("ambiguous locked-path marker stops the engine before network or vault writes",async()=>{
+  const vault=new Vault(),stores=new Map(),deviceId=devices[0],raw='{"version":1,"generation":1,"dirty":true,"dir\\u0074y":false}';let calls=0;
+  const storage=prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);};
+  storage(`locked-${deviceId.replaceAll("-","")}`).data=raw;
+  const options={vaultId,deviceId,configDir:".obsidian",vault,source:vault,storage,transport:{requireSyncCapabilities:async()=>{calls++;}},deviceKey:async()=>{throw new Error("unexpected key");},isActive:()=>true,approveNew:true};
+  await assert.rejects(syncMarkdown(options),/Duplicate/);assert.equal(calls,0);assert.equal(vault.files.size,0);
+  assert.equal(storage(`locked-${deviceId.replaceAll("-","")}`).data,raw);
+});
 test("current engine retains an unsupported folder revision without advancing its cursor",async()=>{
   const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),writer=devices[0],reader=devices[1],key=await deriveDeviceKey(root,vaultId,writer,"content");
   const op=await sealFolderOperation(key,vaultId,crypto.randomUUID(),"0",{version:4,type:"folder",action:"create",path:"empty"});
