@@ -176,6 +176,29 @@ class DeployLanTests(unittest.TestCase):
                     enable_tls.main()
                 command.assert_not_called()
 
+    def test_certificate_validation_requires_the_intermediate_chain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ca, ca_key, intermediate, intermediate_key, intermediate_csr, leaf, leaf_key, leaf_csr, fullchain, ca_ext, leaf_ext = (root / name for name in ("ca.pem", "ca.key", "intermediate.pem", "intermediate.key", "intermediate.csr", "leaf.pem", "leaf.key", "leaf.csr", "fullchain.pem", "ca.ext", "leaf.ext"))
+            quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "check": True}
+            ca_ext.write_text("basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\n")
+            leaf_ext.write_text("basicConstraints=critical,CA:FALSE\nsubjectAltName=DNS:sync.example.test\nextendedKeyUsage=serverAuth\n")
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(ca_key), "-out", str(ca), "-days", "2", "-subj", "/CN=Synthetic root"], **quiet)
+            subprocess.run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", str(intermediate_key), "-out", str(intermediate_csr), "-subj", "/CN=Synthetic intermediate"], **quiet)
+            subprocess.run(["openssl", "x509", "-req", "-in", str(intermediate_csr), "-CA", str(ca), "-CAkey", str(ca_key), "-CAcreateserial", "-out", str(intermediate), "-days", "2", "-extfile", str(ca_ext)], **quiet)
+            subprocess.run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", str(leaf_key), "-out", str(leaf_csr), "-subj", "/CN=sync.example.test"], **quiet)
+            subprocess.run(["openssl", "x509", "-req", "-in", str(leaf_csr), "-CA", str(intermediate), "-CAkey", str(intermediate_key), "-CAcreateserial", "-out", str(leaf), "-days", "2", "-extfile", str(leaf_ext)], **quiet)
+            fullchain.write_bytes(leaf.read_bytes() + intermediate.read_bytes())
+            actual = subprocess.run
+            def use_test_ca(command, **kwargs):
+                if command[:2] == ["openssl", "verify"]:
+                    command = command[:2] + ["-CAfile", str(ca)] + command[2:]
+                return actual(command, **kwargs)
+            with mock.patch.object(tls.subprocess, "run", side_effect=use_test_ca):
+                tls.verify_certificate("sync.example.test", str(fullchain), str(leaf_key))
+                with self.assertRaisesRegex(RuntimeError, "verification failed"):
+                    tls.verify_certificate("sync.example.test", str(leaf), str(leaf_key))
+
     def test_tls_rejects_a_caller_supplied_inherited_lock(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(enable_tls.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(enable_tls.sys, "platform", "linux"), mock.patch.object(enable_tls.os, "getuid", return_value=1001):
             args = ["enable-lan-tls.py", "--address", "172.16.0.20", "--port", "18443", "--certificate", "/test/cert.pem", "--key", "/test/key.pem"]

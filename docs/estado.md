@@ -1,5 +1,8 @@
 # Estado de verificación
 
+- La activación HTTPS en Ubuntu se detuvo en la validación del certificado antes de modificar el archivo Nginx; la salida no distingue entre cadena, nombre, vigencia o clave. El usuario debe consultar los datos públicos y la verificación de cadena antes de reintentar. La API y la ruta local se habían comprobado previamente; HTTPS y acceso de dispositivos siguen sin verificar.
+- Una prueba sintética del validador aceptó una cadena con certificado intermedio y rechazó el certificado final sin ese intermedio. Pasaron 30 pruebas Python; esto no determina la causa del certificado real.
+
 - El complemento conserva de forma independiente la hora local de un ciclo completado y la muestra después de reabrir; limita escrituras a una por minuto salvo cambios del reloj y avisa si no puede guardar o leer el registro. No usa esa hora para avanzar el protocolo. Pasaron 484 pruebas, tipos y compilación; el reloj puede ser incorrecto y la durabilidad y presentación real aún no se han validado en dispositivos.
 
 - La lectura HTTP agrupa fragmentos pequeños para limitar referencias retenidas, manteniendo el límite de bytes y la decodificación UTF-8. Una prueba reconstruyó una respuesta sintética entregada byte a byte; pasaron 482 pruebas, tipos y compilación. El texto completo sigue en memoria y el consumo real en móviles aún no se ha medido.
