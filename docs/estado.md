@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- `node plugin/benchmark-initial.mjs` mide la preparación de notas sintéticas en memoria, sin servidor ni Obsidian. En una ejecución local con 50, 100 y 200 notas se contabilizaron respectivamente 398 150, 1 571 300 y 6 242 600 bytes acumulados escritos en la cola; el catálogo escribió 130 948, 511 848 y 2 030 248 bytes. Cada nota volvió a listar la bóveda y escribir ambos diarios. Los tiempos observados fueron 17, 44 y 144 ms, pero son una sola ejecución en Mac sin disco ni red: no predicen tiempos reales o móviles. La medición evidencia crecimiento aproximadamente cuadrático de bytes escritos y no elimina la necesidad de un diseño recuperable por lotes.
+
 - El diagnóstico criptográfico local también prueba firmas Ed25519 y ECDSA P-256 con exportación de clave pública y rechazo de mensajes alterados. Las pruebas usan Web Crypto en Node y un verificador simulado defectuoso; no se han ejecutado en los cinco dispositivos y no implementan autenticación ni rotación de claves.
 
 - La recuperación incremental de nombres incompatibles también se probó con una copia previamente modificada y con una revisión del servidor alterada después de crear la copia. El comando rechazó ambos casos, conservó la copia existente y dejó la revisión preparada; al restituir la respuesta original pudo repetirse. Pasaron 44 pruebas de sincronización inicial e incremental con adaptadores sintéticos. No demuestra una transacción con el servidor ni sustituye pruebas en dispositivos.
