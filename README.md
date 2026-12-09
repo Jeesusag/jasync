@@ -27,6 +27,8 @@ El script actualiza solo por avance rápido, crea el proyecto aislado `jasync-la
 
 **Todavía no habilita HTTPS ni acceso desde otros dispositivos.** Para conectar clientes se necesitarán el certificado válido, la resolución DNS privada y una configuración TLS revisada. No habilitar HTTP en la LAN ni usar bóvedas reales. Los respaldos locales incluyen datos sensibles y no sustituyen una copia externa ni una restauración comprobada. El montaje de secretos y la actualización aún deben probarse en el servidor elegido; detalles y límites en [Docker experimental](docs/docker-experimental.md).
 
+Para comprobar el estado local sin mostrar credenciales, ejecutar `python3 scripts/status-lan.py` con el mismo usuario del despliegue. Comprueba los servicios, la autenticación y la ruta local de Nginx; no verifica acceso desde otros dispositivos. Un fallo no reinicia servicios ni elimina archivos.
+
 ### Primera vinculación de prueba
 
 El servidor no necesita pantalla ni Obsidian: el complemento se instala en cada equipo cliente. Una vez desplegado el servicio, habilitado HTTPS y comprobados DNS, certificado, puerto y acceso desde el dispositivo, se puede vincular una bóveda **ficticia**:

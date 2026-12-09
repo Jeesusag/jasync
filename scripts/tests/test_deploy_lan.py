@@ -23,9 +23,21 @@ nginx = load("install_loopback_nginx", "install-loopback-nginx.py")
 tls = load("install_lan_tls", "install-lan-tls.py")
 enable_tls = load("enable_lan_tls", "enable-lan-tls.py")
 invite = load("invite_lan", "invite-lan.py")
+status = load("status_lan", "status-lan.py")
 
 
 class DeployLanTests(unittest.TestCase):
+    def test_status_rejects_stopped_service_without_reading_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            private = Path(tmp) / "private"
+            private.mkdir()
+            (private / "deployment.json").write_text("{}")
+            args = ["status-lan.py", "--private-dir", str(private)]
+            with mock.patch.object(status.sys, "argv", args), mock.patch.object(status.sys, "platform", "linux"), mock.patch.object(status.deploy.os, "getuid", return_value=1000), mock.patch.object(status.deploy, "deployment_lock", return_value=nullcontext()), mock.patch.object(status.deploy, "verify_local_docker"), mock.patch.object(status.deploy, "prepare", return_value={}), mock.patch.object(status.deploy, "verify_project_owner"), mock.patch.object(status.deploy, "verify_existing_volume"), mock.patch.object(status.deploy, "command", return_value=subprocess.CompletedProcess([], 0, stdout="")), mock.patch.object(status.deploy, "read_owner") as read_owner:
+                with self.assertRaisesRegex(RuntimeError, "no está en ejecución"):
+                    status.main()
+                read_owner.assert_not_called()
+
     def test_backup_directory_rejects_unsafe_permissions_and_symlinks(self):
         with tempfile.TemporaryDirectory() as tmp:
             private = Path(tmp)

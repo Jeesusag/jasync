@@ -28,6 +28,9 @@ restore_spec.loader.exec_module(restore)
 backup_spec = importlib.util.spec_from_file_location("backup_lan_smoke", ROOT / "scripts/backup-lan.py")
 backup = importlib.util.module_from_spec(backup_spec)
 backup_spec.loader.exec_module(backup)
+status_spec = importlib.util.spec_from_file_location("status_lan_smoke", ROOT / "scripts/status-lan.py")
+status = importlib.util.module_from_spec(status_spec)
+status_spec.loader.exec_module(status)
 real_command = deploy.command
 
 
@@ -104,6 +107,9 @@ def main():
                 count = command(compose + ["exec", "-T", "db", "psql", "-U", "jasync", "-d", "jasync", "-Atc", "SELECT count(*) FROM vaults WHERE id='10000000-0000-4000-8000-000000000099'"], env=env, capture_output=True, text=True).stdout.strip()
                 if count != "1" or len(list((private / "backups").glob("*.dump"))) != 2:
                     raise RuntimeError("data or backups were not retained")
+            status_argv = ["status-lan.py", "--private-dir", str(private)]
+            with mock.patch.object(status.deploy, "PROJECT", project), mock.patch.object(status.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(status.deploy, "verify_proxy"), mock.patch.object(status.sys, "platform", "linux"), mock.patch.object(status.sys, "argv", status_argv):
+                status.main()
             existing_backups = set((private / "backups").glob("*.dump"))
             backup_argv = ["backup-lan.py", "--private-dir", str(private)]
             api_before = command(compose + ["ps", "-q", "api"], env=env, capture_output=True, text=True).stdout.strip()
