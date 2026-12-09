@@ -100,21 +100,27 @@ const link=await new LinkCoordinator(secrets,settings,async()=>{throw new Error(
 assert.equal(link.vaultId,vault);assert.ok(!JSON.stringify(settings.link).includes(process.env.JASYNC_LIVE_CODE));
 const second=new Transport(url,vault,secrets.getSecret(link.secretId),requester,true,link.deviceId);
 await probeNotifications(second,address=>new WebSocket(address),()=>true);
-let readyResolve,reconnectedResolve,changedResolve,hints=0;const sockets=[];
+let readyResolve,reconnectedResolve,changedResolve,retryScheduledResolve,retryCall,hints=0;const sockets=[],heldTimer={};
 const ready=new Promise(resolve=>{readyResolve=resolve;}),reconnected=new Promise(resolve=>{reconnectedResolve=resolve;}),changed=new Promise(resolve=>{changedResolve=resolve;});
-const notifications=new LiveNotifications(second,address=>{assert.ok(!address.includes(secrets.getSecret(link.secretId)));const socket=new WebSocket(address);sockets.push(socket);return socket;},()=>{if(++hints===1)readyResolve();else if(hints===2)reconnectedResolve();else changedResolve();},()=>assert.fail("unexpected notification authorization failure"),setTimeout,clearTimeout,()=>0.5);
+const retryScheduled=new Promise(resolve=>{retryScheduledResolve=resolve;});
+const setTimer=(fn,delay)=>{if(delay===1000 && !retryCall){retryCall=fn;retryScheduledResolve();return heldTimer;}return setTimeout(fn,delay);};
+const clearTimer=timer=>{if(timer!==heldTimer)clearTimeout(timer);};
+const notifications=new LiveNotifications(second,address=>{assert.ok(!address.includes(secrets.getSecret(link.secretId)));const socket=new WebSocket(address);sockets.push(socket);return socket;},()=>{if(++hints===1)readyResolve();else if(hints===2)reconnectedResolve();else changedResolve();},()=>assert.fail("unexpected notification authorization failure"),setTimer,clearTimer,()=>0.5);
 notifications.start();
 const deadline=async(promise,label)=>{let timer;try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(`${label} timeout`)),5000);})]);}finally{clearTimeout(timer);}};
 await deadline(ready,"WebSocket ready");
-sockets[0].close();await deadline(reconnected,"WebSocket reconnect");assert.equal(sockets.length,2);
+sockets[0].close();await deadline(retryScheduled,"WebSocket retry scheduled");
+// The server commits while notifications are disconnected; lose the ACK as well.
+await assert.rejects(new Uploader(journal,transport).flush());assert.equal((await journal.pending()).length,1);
+retryCall();await deadline(reconnected,"WebSocket reconnect");assert.equal(sockets.length,2);
+const missed=await second.changes("0");assert.equal(missed.length,1);assert.equal(missed[0].operation_id,operation.operationId);
+assert.deepEqual(await decryptMarkdownRevision(key,vault,missed[0]),{path:"synthetic.md",content:"synthetic fixture"});
 const recoveredKey=await recoverMasterKey(recovery.code,await second.recovery(),vault);
 assert.deepEqual(recoveredKey,recovery.masterKey);
 const secondRoot=await importVaultRoot(recoveredKey),secondKey=await deriveDeviceKey(secondRoot,vault,writerId,"content");recoveredKey.fill(0);recovery.masterKey.fill(0);
-await assert.rejects(new Uploader(journal,transport).flush());
-await deadline(changed,"WebSocket change");notifications.stop();
-assert.equal((await journal.pending()).length,1);
 const reopened=await OperationJournal.load(storage);
 assert.deepEqual(await new Uploader(reopened,transport).flush(),{sent:1,remaining:0});
+await deadline(changed,"WebSocket change");notifications.stop();
 const revisions=await transport.changes("0"); assert.equal(revisions.length,1);
 // Exercise the active v1 downloader against a real digest endpoint. This
 // simulates a divergent response in the client; PostgreSQL is not modified.
