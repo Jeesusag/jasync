@@ -53,6 +53,14 @@ export class OutgoingIndexer {
     }
     const baseEntry=await (await this.indexFor(operation.fileId)).get();
     if(baseEntry?.deleted)throw new Error("Deleted file requires explicit restoration");
+    if(!baseEntry){
+      if(operation.baseRevision!=="0")throw new Error("Local base unavailable");
+    }else if(baseEntry.path!==payload.path || (baseEntry.revision!==operation.baseRevision && !(BigInt(baseEntry.revision)>BigInt(operation.baseRevision) && baseEntry.content===payload.content))){
+      // A higher matching revision can be our own committed write whose
+      // local queue confirmation was interrupted. The returned server cursor
+      // is still verified against the index in commit().
+      throw new Error("Local base changed");
+    }
     await this.catalog.checkRemote(operation.fileId,payload.path);
     await this.catalog.adopt(operation.fileId,payload.path);
   }

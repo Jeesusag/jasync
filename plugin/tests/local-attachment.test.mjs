@@ -53,6 +53,17 @@ test("an edited attachment uses its confirmed base and survives a lost acknowled
   await assert.rejects(uploader.flush());assert.deepEqual(await (await OperationJournal.load(s.queueStorage)).pending(),[edited]);
   await uploader.flush();assert.equal((await (await s.indexFor(first.fileId)).get()).content,"CQgH");
 });
+test("an attachment with a missing confirmed base remains queued without a submission",async()=>{
+  const s=await setup(),first=await s.add(true),committer=new OutgoingIndexer(vault,device,s.content,s.indexFor,s.catalog);
+  await new Uploader(s.journal,{submit:async()=>"1"},committer).flush();
+  s.source.readBinary=async()=>Uint8Array.of(9,8,7);
+  const edit=await enqueueAttachment(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,"synthetic.pdf",false);
+  const index=await s.indexFor(first.fileId);
+  const missingBase={get:async()=>null};
+  const reopened=new OutgoingIndexer(vault,device,s.content,async()=>missingBase,s.catalog);
+  let sent=0;await assert.rejects(new Uploader(s.journal,{submit:async()=>{sent++;return "2";}},reopened).flush(),/Local base unavailable/);
+  assert.equal(sent,0);assert.deepEqual(await (await OperationJournal.load(s.queueStorage)).pending(),[edit]);assert.equal((await index.get()).revision,"1");
+});
 test("maximum-size synthetic attachment is enqueued and recovered byte for byte",{timeout:60000},async t=>{
   const before=process.memoryUsage().rss,start=performance.now(),s=await setup();
   const bytes=new Uint8Array(maxAttachmentBytes);bytes[0]=1;bytes[Math.floor(bytes.length/2)]=128;bytes[bytes.length-1]=255;

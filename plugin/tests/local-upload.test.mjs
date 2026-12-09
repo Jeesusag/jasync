@@ -46,6 +46,23 @@ test("index persistence failure retains the acknowledged operation for safe retr
   assert.deepEqual(await s.journal.pending(),[op]);s.indexes.get(op.fileId).fail=false;
   await uploader.flush();assert.equal((await (await s.indexFor(op.fileId)).get()).revision,"1");assert.deepEqual(await s.journal.pending(),[]);
 });
+test("missing or changed base blocks an outgoing edit before the network",async()=>{
+  for(const failure of ["missing","changed"]){
+    const s=await setup(),first=await s.add(true);await new Uploader(s.journal,{submit:async()=>"1"},s.committer).flush();
+    s.source.text="queued edit";const edit=await s.add(false),index=await s.indexFor(first.fileId);
+    if(failure==="missing")s.indexes.get(first.fileId).data=null;
+    else await index.put({fileId:first.fileId,revision:"2",path:"private.md",content:"different edit"},"1");
+    let sent=0;const uploader=new Uploader(s.journal,{submit:async()=>{sent++;return "3";}},s.committer);
+    await assert.rejects(uploader.flush(),/Local base/);assert.equal(sent,0);
+    assert.deepEqual(await (await OperationJournal.load(s.queueStorage)).pending(),[edit]);
+  }
+});
+test("prepare permits recovery after the local index was committed before queue confirmation",async()=>{
+  const s=await setup(),op=await s.add(true);
+  await s.committer.commit(op,"1");await s.committer.prepare(op);
+  assert.deepEqual(await s.journal.pending(),[op]);
+  await new Uploader(s.journal,{submit:async()=>"1"},s.committer).flush();assert.deepEqual(await s.journal.pending(),[]);
+});
 test("a catalog write failure after enqueue can be recovered before upload",async()=>{
   const s=await setup();s.catalogStorage.fail=true;await assert.rejects(s.add(true));
   const [op]=await s.journal.pending();assert.ok(op);s.catalogStorage.fail=false;

@@ -54,3 +54,5 @@ La carrera entre el inventario y el envío condicionado también se verificó co
 La migración 014 añade una comprobación de cursor bajo bloqueo de bóveda en la base, aplicable a inserciones nuevas de los formatos afectados incluso si el escritor omite la columna. Se verificaron una actualización sintética desde 013, conservación histórica y rechazo del escritor anterior. Faltan respaldo y restauración operativos con 014, verificación de clientes y auditoría de permisos y despliegue.
 
 Un respaldo y restauración sintéticos del esquema 014 a una base separada conservaron la revisión versión 2 y permitieron reintentarla. No se ensayaron recuperación criptográfica completa ni cambio del servicio real.
+
+La preparación de notas y adjuntos comprueba la base local antes del envío; las pruebas conservan la cola si desaparece o cambia y cubren recuperación tras confirmar el índice. No demuestra exclusión entre procesos ni durabilidad física.
