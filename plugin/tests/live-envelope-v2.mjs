@@ -224,3 +224,22 @@ const nested=await sealPendingEnvelope(key,{vaultId:vault,fileId:crypto.randomUU
 await nestedCatalog.adopt(nested.fileId,"offline.md/child.md");await nestedQueue.enqueue(nested);
 await assert.rejects(checkInitialQueuedPathsV2(vault,".obsidian",await nestedQueue.pending(),nestedCatalog,transport,async id=>id===device2?key2:key,()=>{}),/colisión inicial/);
 assert.deepEqual(await nestedQueue.pending(),[nested]);
+
+// Two devices create the same empty folder after the same authenticated cut.
+// The conditional write must lose without discarding the queued local bytes.
+const folderRaceCatalog=new EncryptedCatalog(empty(),catalogKey,vault,device,".obsidian",true),folderRaceQueue=await OperationJournal.load(empty()),folderRaceIndexes=new Map();
+const folderRaceIndex=async id=>{if(!folderRaceIndexes.has(id))folderRaceIndexes.set(id,empty());return new EncryptedFolderIndex(folderRaceIndexes.get(id),indexKey,vault,id);};
+const folderRaceSource={listEntries:async()=>[{path:"race-folder",kind:"folder"}]};
+const folderRaceOptions={vaultId:vault,deviceId:device,source:folderRaceSource,catalog:folderRaceCatalog,indexFor:folderRaceIndex,journal:folderRaceQueue,contentKey:key,isActive:()=>true};
+const localFolder=await enqueueReviewedFolderOperation(folderRaceOptions,{version:4,type:"folder",action:"create",path:"race-folder"},2);
+const remoteFolder=await sealFolderOperationV2(key2,vault,device2,crypto.randomUUID(),"0",{version:4,type:"folder",action:"create",path:"race-folder"});
+let folderRaceInjected=false,folderRaceStale=false;
+const folderRaceUploader=new Uploader(folderRaceQueue,{submit:async item=>{
+  const cut=await checkInitialQueuedPathsV2(vault,".obsidian",[item],folderRaceCatalog,transport,async id=>id===device2?key2:key,()=>{});
+  if(!folderRaceInjected){folderRaceInjected=true;assert.equal(cut,"9");assert.equal(await second.submitConditional(remoteFolder,cut),"10");}
+  try{return await transport.submitConditional(item,cut);}catch(error){folderRaceStale=error instanceof RevisionConflictError;throw error;}
+}},new FolderOutgoingCommitter(folderRaceOptions));
+await assert.rejects(folderRaceUploader.flush(),RevisionConflictError);
+assert.equal(folderRaceStale,true);assert.deepEqual(await folderRaceQueue.pending(),[localFolder]);assert.equal((await transport.revision("10")).operation_id,remoteFolder.operationId);
+await assert.rejects(folderRaceUploader.flush(),/colisión inicial/);
+assert.deepEqual(await folderRaceQueue.pending(),[localFolder]);assert.deepEqual(await transport.changes("10"),[]);

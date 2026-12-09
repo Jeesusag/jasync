@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- Una integración con API y PostgreSQL aislados intercaló creaciones de la misma carpeta desde dos credenciales después de un inventario. El servidor rechazó el cursor obsoleto, el cliente conservó los bytes de la operación local y el reintento detectó la colisión. También pasaron las pruebas de migraciones, almacenamiento, API y administración. La prueba no resuelve la colisión ni activa carpetas, y no sustituye las pruebas en dispositivos físicos.
+
 - Una prueba del motor experimental versión 2 simuló que otro dispositivo crea una carpeta con la misma ruta después del inventario. Al rechazarse el cursor obsoleto, conserva la operación local, la carpeta y la revisión remota preparada sin avanzar el diario; un reintento detecta la colisión. Pasaron 479 pruebas del complemento. La prueba usa transporte simulado, no activa carpetas ni demuestra resolución automática o comportamiento físico.
 
 - Revisión de dependencias del 9 de diciembre de 2026: `npm audit` informó cero vulnerabilidades conocidas en el complemento, incluidas las dependencias de desarrollo, y `govulncheck` 1.10.0 no encontró vulnerabilidades alcanzables en el servidor. Los resultados dependen de las bases consultadas y no sustituyen una auditoría independiente ni las pruebas físicas.
