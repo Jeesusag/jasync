@@ -44,13 +44,25 @@ func TestTypeScriptV2EnvelopeWithPostgres(t *testing.T) {
 	if err = s.SetFolderCapability(ctx, vault, device, true); err != nil {
 		t.Fatal(err)
 	}
+	device2 := "ea000000-0000-4000-8000-000000000003"
+	token2 := make([]byte, 32)
+	if _, err = rand.Read(token2); err != nil {
+		t.Fatal(err)
+	}
+	tokenHash := sha256.Sum256(token2)
+	if _, err = pool.Exec(ctx, `INSERT INTO devices(id,vault_id,token_hash) VALUES($1,$2,$3)`, device2, vault, tokenHash[:]); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetFolderCapability(ctx, vault, device2, true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = pool.Exec(ctx, `UPDATE vaults SET folder_v4_enabled=true WHERE id=$1`, vault); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer((API{Backend: s}).Handler())
 	defer server.Close()
 	cmd := exec.CommandContext(ctx, "node", "../../../plugin/tests/live-envelope-v2.mjs")
-	cmd.Env = append(os.Environ(), "JASYNC_LIVE_VAULT="+vault, "JASYNC_LIVE_DEVICE="+device, "JASYNC_LIVE_TOKEN="+base64.RawURLEncoding.EncodeToString(token), "JASYNC_LIVE_URL="+server.URL)
+	cmd.Env = append(os.Environ(), "JASYNC_LIVE_VAULT="+vault, "JASYNC_LIVE_DEVICE="+device, "JASYNC_LIVE_TOKEN="+base64.RawURLEncoding.EncodeToString(token), "JASYNC_LIVE_DEVICE_2="+device2, "JASYNC_LIVE_TOKEN_2="+base64.RawURLEncoding.EncodeToString(token2), "JASYNC_LIVE_URL="+server.URL)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("synthetic v2 envelope interoperability failed: %v\n%s", err, output)
 	}

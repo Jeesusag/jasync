@@ -48,3 +48,5 @@ También quedan límites de tasa y red completos, resistencia a pérdida o corru
 La precondición opcional de cursor de bóveda de la API experimental se probó con escrituras concurrentes de dos dispositivos sintéticos en PostgreSQL. El ciclo experimental la usa para creaciones, movimientos y restauraciones con destino, pero su omisión sigue permitida; falta protección frente a servidores o clientes antiguos. No se considera resuelta la colisión entre dispositivos.
 
 La capacidad de precondición se anuncia por instancia y el transporte experimental puede verificarla antes de enviar un corte. Pasaron pruebas sintéticas de soporte ausente, conflicto y recuperación de respuesta perdida, y una creación mediante el ciclo con HTTP y PostgreSQL aislado; siguen pendientes la integración completa y la coordinación de todas las instancias.
+
+La carrera entre el inventario y el envío condicionado también se verificó con dos dispositivos y credenciales sintéticas por HTTP y PostgreSQL aislado: el corte obsoleto se rechazó y se conservó la operación. El ensayo utiliza claves sintéticas independientes y no verifica dispositivos físicos ni exige la condición a todos los clientes.
