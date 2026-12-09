@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- La preparación de adjuntos codifica Base64 por fragmentos directamente al búfer cifrable, sin construir cadenas completas intermedias de Base64 y JSON. Pruebas comparan los bytes exactos del formato anterior en límites de bloque y rutas Unicode; pasaron 487 pruebas, tipos, compilación e integración con PostgreSQL aislado. Una ejecución sintética de 16 MiB en Node 26.13.0 tardó 568 ms y terminó con 299 MiB adicionales de RSS: no mide el pico ni demuestra una mejora controlada o viabilidad móvil; el consumo sigue alto.
+
 - En una nueva ejecución aislada del adjunto sintético de 16 MiB en macOS ARM64 y Node 26.13.0, el encolado y la recuperación byte a byte tardaron aproximadamente 596 ms y el RSS final fue 314 MiB mayor que al inicio. Es una muestra de escritorio, no una comparación controlada ni medición del pico; el consumo sigue siendo alto y no demuestra viabilidad móvil.
 
 - Una prueba Docker detuvo y arrancó solo la API y PostgreSQL de un proyecto LAN desechable; verificó la misma credencial, un registro persistente y después recuperó y descifró una revisión desde su respaldo. No recreó la base durante el ensayo. No equivale a reiniciar Ubuntu ni a una prueba de apagón físico o recuperación del servidor real.

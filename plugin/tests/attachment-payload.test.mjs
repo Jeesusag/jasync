@@ -4,6 +4,14 @@ import { decodeAttachment, decryptAttachment, encodeAttachment, inspectAttachmen
 import { open, seal } from "../src/crypto.ts";
 
 const context={vaultId:"10000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",operationId:"30000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
+test("chunked attachment encoding preserves the existing JSON wire bytes",()=>{
+  const path="carpeta/archivo-é-😀.bin";
+  for(const size of [0,1,2,3,24575,24576,24577,49153]){
+    const bytes=Uint8Array.from({length:size},(_,i)=>i%256);
+    const expected=new TextEncoder().encode(JSON.stringify({version:2,type:"attachment",path,content:Buffer.from(bytes).toString("base64")}));
+    assert.deepEqual(encodeAttachment(path,bytes),expected);
+  }
+});
 test("binary payload round-trips every byte through authenticated encryption",async()=>{
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
   const bytes=Uint8Array.from({length:1024},(_,i)=>i%256);

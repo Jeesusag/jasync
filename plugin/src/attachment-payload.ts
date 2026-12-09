@@ -22,8 +22,19 @@ export function validateAttachmentPath(path: string, configDir: string): void {
 export function encodeAttachment(path: string, bytes: Uint8Array, configDir = ".obsidian"): Uint8Array<ArrayBuffer> {
   validateAttachmentPath(path, configDir);
   if (bytes.byteLength > maxAttachmentBytes) throw new Error("Attachment exceeds size limit");
-  const plain = encoder.encode(JSON.stringify({version: 2, type: "attachment", path, content: encodeBase64(bytes)}));
-  if (plain.byteLength > maxPlaintextBytes) throw new Error("Encoded attachment exceeds size limit");
+  // Base64 consists only of JSON-safe ASCII. Preserve the existing wire bytes
+  // while avoiding full-size intermediate Base64 and JSON strings.
+  const prefix=encoder.encode(JSON.stringify({version:2,type:"attachment",path,content:""}).slice(0,-2));
+  const length=prefix.byteLength+Math.ceil(bytes.byteLength/3)*4+2;
+  if(length>maxPlaintextBytes)throw new Error("Encoded attachment exceeds size limit");
+  const plain=new Uint8Array(length);plain.set(prefix);let offset=prefix.length;
+  const chunk=3*8192;
+  for(let start=0;start<bytes.length;start+=chunk){
+    const encoded=encoder.encode(encodeBase64(bytes.subarray(start,Math.min(start+chunk,bytes.length))));
+    plain.set(encoded,offset);offset+=encoded.length;
+  }
+  plain[offset++]=0x22;plain[offset++]=0x7d;
+  if(offset!==plain.length){plain.fill(0);throw new Error("Attachment encoding length differs");}
   return plain;
 }
 
