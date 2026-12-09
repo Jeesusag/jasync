@@ -16,6 +16,11 @@ function digest(operation=op){
 }
 const storage=()=>({data:null,async read(){return this.data;},async replace(value){this.data=value;}});
 
+test("v2 notification ticket has a bounded request timeout",async()=>{
+  let seen;const t=new TransportV2("https://example.test",vault,device,token,async request=>{seen=request;return {status:200,text:JSON.stringify({ticket:"B".repeat(43)})};});
+  assert.equal(await t.eventTicket(),"B".repeat(43));assert.equal(seen.timeoutMs,10000);
+});
+
 test("v2 capability preflight reads the fence and device declaration without mutating them",async()=>{
   const good={version:1,revision_protocol:0,folder_revision_rest:1,folder_mode_readback:1,device_capability_readback:1,snapshot:1,operation_cancellation:1,cancellation_readback:1};
   let caps=good,mode='{"folder_v4_enabled":true}',self='{"folder_v4":true}',calls=[];

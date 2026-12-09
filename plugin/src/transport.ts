@@ -7,7 +7,7 @@ import { parseFlatJson } from "./flat-json.ts";
 import { parseUniqueJson } from "./unique-json.ts";
 import { sameEncryptedRevision } from "./revision-identity.ts";
 
-type Request = {url: string; method: "GET" | "POST" | "PUT"; headers: Record<string,string>; body?: string; throw: false};
+type Request = {url: string; method: "GET" | "POST" | "PUT"; headers: Record<string,string>; body?: string; throw: false; timeoutMs?:number};
 type Response = {status: number; text: string};
 export type Requester = (request: Request) => Promise<Response>;
 export type RemoteRevision = {cursor: string; file_id: string; operation_id: string; device_id: string; base_revision: string; kind: "put" | "delete"; protocol_version: 1; nonce: string; ciphertext: string};
@@ -158,7 +158,7 @@ export class Transport {
     const headers: Record<string,string> = {Authorization: `Bearer ${this.token}`, Accept: "application/json"};
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if(expectedCursor!==undefined)headers["Jasync-If-Vault-Cursor"]=expectedCursor;
-    const result = await this.request({url: `${this.root}/v1/vaults/${this.vault}/${endpoint}`,method,headers,body,throw:false});
+    const result = await this.request({url: `${this.root}/v1/vaults/${this.vault}/${endpoint}`,method,headers,body,throw:false,...(method==="POST" && endpoint==="ws-ticket"?{timeoutMs:10000}:{})});
     if (result.status === 429 && result.text.trim() === "quota exceeded") throw new QuotaError();
     if (result.status === 429 && result.text.trim() === "cancellation quota exceeded") throw new CancellationQuotaError();
     if (result.status < 200 || result.status >= 300) throw new TransportError(result.status);

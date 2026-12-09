@@ -334,7 +334,7 @@ test("stores and fetches only an encrypted recovery envelope",async()=>{
 test("WebSocket ticket is authenticated and never included in its URL",async()=>{
   let request;const ticket="B".repeat(43);
   const t=new Transport("https://example.test/base",vault,token,async r=>{request=r;return {status:200,text:JSON.stringify({ticket})};});
-  assert.equal(await t.eventTicket(),ticket);assert.equal(request.headers.Authorization,`Bearer ${token}`);
+  assert.equal(await t.eventTicket(),ticket);assert.equal(request.headers.Authorization,`Bearer ${token}`);assert.equal(request.timeoutMs,10000);
   assert.equal(t.eventURL(),`wss://example.test/base/v1/vaults/${vault}/events`);
   assert.ok(!t.eventURL().includes(ticket));assert.ok(!t.eventURL().includes(token));
   const invalid=new Transport("https://example.test",vault,token,async()=>({status:200,text:'{"ticket":"bad"}'}));

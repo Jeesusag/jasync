@@ -4,6 +4,14 @@ import { strictRequester } from "../src/network-request.ts";
 import { NetworkError,retryableSyncError } from "../src/retry.ts";
 
 const request={url:"https://example.test/v1",method:"GET",headers:{Authorization:"synthetic"},throw:false};
+test("a shorter request timeout aborts the in-flight fetch",async()=>{
+  const original=globalThis.fetch;let aborted=false;
+  try{
+    globalThis.fetch=async(_url,options)=>new Promise((_resolve,reject)=>options.signal.addEventListener("abort",()=>{aborted=true;reject(new DOMException("aborted","AbortError"));},{once:true}));
+    await assert.rejects(strictRequester({...request,timeoutMs:5}),NetworkError);assert.equal(aborted,true);
+    await assert.rejects(strictRequester({...request,timeoutMs:0}),/Invalid request timeout/);
+  }finally{globalThis.fetch=original;}
+});
 test("fetch connectivity and timeout failures are classified without leaking details",async()=>{
   const original=globalThis.fetch;
   try{

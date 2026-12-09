@@ -8,7 +8,9 @@ function networkFailure(error:unknown):never{
 
 /** Fetch refuses redirects before credentials can be forwarded to another origin. */
 export const strictRequester:Requester=async request=>{
-  const controller=new AbortController(),timer=globalThis.setTimeout(()=>controller.abort(),120000);
+  const timeout=request.timeoutMs??120000;
+  if(!Number.isSafeInteger(timeout) || timeout<1 || timeout>120000)throw new Error("Invalid request timeout");
+  const controller=new AbortController(),timer=globalThis.setTimeout(()=>controller.abort(),timeout);
   try{
     let response:Response;
     try{response=await fetch(request.url,{method:request.method,headers:request.headers,body:request.body,redirect:"error",credentials:"omit",cache:"no-store",signal:controller.signal});}

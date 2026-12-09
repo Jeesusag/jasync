@@ -38,7 +38,7 @@ export class TransportV2 {
     const headers:Record<string,string>={Authorization:`Bearer ${this.token}`,Accept:"application/json"};
     if(body!==undefined)headers["Content-Type"]="application/json";
     if(expectedCursor!==undefined)headers["Jasync-If-Vault-Cursor"]=expectedCursor;
-    return this.request({url:`${this.root}/v2/vaults/${this.vault}/${path}`,method,headers,body,throw:false});
+    return this.request({url:`${this.root}/v2/vaults/${this.vault}/${path}`,method,headers,body,throw:false,...(method==="POST" && path==="ws-ticket"?{timeoutMs:10000}:{})});
   }
   private async legacyRead(path:string):Promise<unknown>{
     const response=await this.request({url:`${this.root}/v1/vaults/${this.vault}/${path}`,method:"GET",headers:{Authorization:`Bearer ${this.token}`,Accept:"application/json"},throw:false});
