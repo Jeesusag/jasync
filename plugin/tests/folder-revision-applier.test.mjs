@@ -176,6 +176,17 @@ test("pending local folder operation blocks remote review without changing metad
   await assert.rejects(applyPendingFolderReview(download,outgoing,s.applier(),proof,()=>true,s.pathState),/Local operation conflicts/);
   assert.equal(download.snapshot().cursor,"0");assert.deepEqual(download.snapshot().inflight,rev);assert.deepEqual(await outgoing.pending(),[local]);assert.equal(await s.index().get(),null);assert.deepEqual(await s.catalog().list(),[]);
 });
+test("a local folder operation arriving during review preserves the staged revision",async()=>{
+  const s=await setup(),rev=await s.revision({version:4,type:"folder",action:"create",path:"a"},"0","1"),proof=(await previewFolderRevision(s.key,vault,rev)).proof;
+  const download=await DownloadJournal.load(new Storage()),outgoing=await OperationJournal.load(new Storage());await download.stage(rev);
+  const local=await sealFolderOperation(s.key,vault,folder,"0",{version:4,type:"folder",action:"create",path:"b"});
+  s.view.entries=[{path:"a",kind:"folder"}];const original=s.applier();
+  const applier={applyReviewed:async(...args)=>{await original.applyReviewed(...args);await outgoing.enqueue(local);}};
+  await assert.rejects(applyPendingFolderReview(download,outgoing,applier,proof,()=>true,s.pathState),/Local operation conflicts/);
+  assert.equal(download.snapshot().cursor,"0");assert.deepEqual(download.snapshot().inflight,rev);
+  assert.deepEqual(await outgoing.pending(),[local]);assert.equal(await outgoing.confirmedBase(folder),"0");
+  assert.equal((await s.index().get()).revision,"1");
+});
 test("inconsistent outgoing base blocks reviewed folder before metadata changes",async()=>{
   const s=await setup(),rev=await s.revision({version:4,type:"folder",action:"create",path:"a"},"0","1"),proof=(await previewFolderRevision(s.key,vault,rev)).proof;
   const download=await DownloadJournal.load(new Storage()),outgoing=await OperationJournal.load(new Storage());await download.stage(rev);await outgoing.advanceBase(folder,"2");s.view.entries=[{path:"a",kind:"folder"}];

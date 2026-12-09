@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- La revisión experimental de carpetas vuelve a comprobar la cola, cancelación y base antes de confirmar el cursor. Una prueba introduce una operación local durante la aplicación y comprueba que la revisión y la operación quedan pendientes; pasaron 566 pruebas del complemento, tipos y compilación. Los metadatos ya aplicados no se revierten, la comprobación no reemplaza la exclusión entre procesos y la función sigue desactivada en el producto.
+
 - Los scripts de integración de PostgreSQL y restauración informan como fallo la limpieza incompleta de sus proyectos temporales y preservan un error previo. Las pruebas simulan fallos de retirada; no garantizan que Docker pueda limpiar recursos tras una interrupción forzada del sistema.
 
 - Se repitieron `npm audit` para el complemento y `govulncheck` 1.10.0 para el servidor: ambos terminaron sin vulnerabilidades conocidas reportadas. Los resultados dependen de las bases consultadas y no sustituyen una revisión independiente ni validan los entornos físicos.

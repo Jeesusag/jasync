@@ -28,19 +28,22 @@ export async function applyPendingFolderReview(download:DownloadJournal<Compatib
       }
     };
     await checkPaths();
-    const cancellation=await outgoing.cancellation(),pending=await outgoing.pending();check();
-    if(cancellation)throw new Error("Cancellation recovery required");
-    if(pending.some(item=>item.fileId===revision.file_id))throw new Error("Local operation conflicts with folder revision");
-    if(pending.length){
-      if(!pendingPathOptions)throw new Error("Pending local operations require reconciliation before folder review");
-      await assertPendingPathsDisjoint(pendingPathOptions,revision,pending);check();
-    }
-    const base=await outgoing.confirmedBase(revision.file_id);check();
-    if(base!==revision.base_revision && base!==revision.cursor)throw new Error("Folder journal base differs");
+    const checkOutgoing=async()=>{
+      const cancellation=await outgoing.cancellation(),pending=await outgoing.pending();check();
+      if(cancellation)throw new Error("Cancellation recovery required");
+      if(pending.some(item=>item.fileId===revision.file_id))throw new Error("Local operation conflicts with folder revision");
+      if(pending.length){
+        if(!pendingPathOptions)throw new Error("Pending local operations require reconciliation before folder review");
+        await assertPendingPathsDisjoint(pendingPathOptions,revision,pending);check();
+      }
+      const base=await outgoing.confirmedBase(revision.file_id);check();
+      if(base!==revision.base_revision && base!==revision.cursor)throw new Error("Folder journal base differs");
+    };
+    await checkOutgoing();
     await verify();await applier.applyReviewed(revision,approvedProof);check();await checkPaths();
     // Application can take time or partially succeed. Never confirm the
     // cursor if the server changed meanwhile; replay remains possible.
-    await verify();
+    await verify();await checkOutgoing();
     // The outgoing base is replayable; the download cursor advances last.
     await outgoing.advanceBase(revision.file_id,revision.cursor);check();
     await download.commit(revision.cursor);check();
