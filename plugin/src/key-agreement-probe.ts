@@ -14,3 +14,21 @@ export async function probeKeyAgreement(subtle:SubtleCrypto|undefined):Promise<{
   };
   return {x25519:await probe({name:"X25519"}),p256:await probe({name:"ECDH",namedCurve:"P-256"})};
 }
+
+/** Capability evidence only: signing is not a device identity protocol. */
+export async function probeSignatures(subtle:SubtleCrypto|undefined):Promise<{ed25519:boolean;ecdsaP256:boolean}>{
+  const probe=async(keyAlgorithm:Algorithm|EcKeyGenParams,signAlgorithm:Algorithm|EcdsaParams):Promise<boolean>=>{
+    if(!subtle)return false;
+    const message=new Uint8Array([106,97,115,121,110,99,45,112,114,111,98,101]);
+    try{
+      const keys=await subtle.generateKey(keyAlgorithm,false,["sign","verify"]) as CryptoKeyPair;
+      const publicBytes=await subtle.exportKey("spki",keys.publicKey);
+      const publicKey=await subtle.importKey("spki",publicBytes,keyAlgorithm,false,["verify"]);
+      const signature=await subtle.sign(signAlgorithm,keys.privateKey,message);
+      const valid=await subtle.verify(signAlgorithm,publicKey,signature,message);
+      message[0]^=1;
+      return valid && !await subtle.verify(signAlgorithm,publicKey,signature,message);
+    }catch{return false;}finally{message.fill(0);}
+  };
+  return {ed25519:await probe({name:"Ed25519"},{name:"Ed25519"}),ecdsaP256:await probe({name:"ECDSA",namedCurve:"P-256"},{name:"ECDSA",hash:"SHA-256"})};
+}

@@ -34,6 +34,8 @@ El paquete [panva/hpke](https://github.com/panva/hpke) es otra opción para eval
 
 La compatibilidad de X25519 en Web Crypto depende de la versión del entorno: la [tabla de compatibilidad de navegadores](https://caniuse.com/mdn-api_subtlecrypto_derivebits_x25519) no demuestra el comportamiento de los WebView concretos de Obsidian. El complemento incorpora un comando experimental que prueba localmente un intercambio efímero X25519 y otro ECDH P-256, sin persistir claves ni enviar datos. Un resultado positivo solo verifica esas operaciones en el entorno observado: no valida HPKE, la distribución, el almacenamiento seguro ni la rotación. Un fallo significa que no pudo comprobarse, no necesariamente que el algoritmo sea incompatible. Falta ejecutar y registrar el diagnóstico en las cinco plataformas.
 
+El mismo diagnóstico comprueba firmas Ed25519 y ECDSA P-256, incluida la exportación e importación de la clave pública, y verifica que un mensaje alterado sea rechazado. Solo usa claves efímeras y Web Crypto; no selecciona un algoritmo para Jasync ni prueba almacenamiento o autenticación de identidades. El [RFC 9180, sección 9.1.1](https://www.rfc-editor.org/rfc/rfc9180.html#section-9.1.1) advierte además sobre suplantación tras el compromiso de la clave privada del destinatario en los KEM autenticados descritos; el modo autenticado no sustituye un diseño revisado de identidad y amenazas.
+
 ## Referencias
 
 - [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): identificación de claves y conservación para descifrar datos antiguos.

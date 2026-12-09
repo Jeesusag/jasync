@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- El diagnóstico criptográfico local también prueba firmas Ed25519 y ECDSA P-256 con exportación de clave pública y rechazo de mensajes alterados. Las pruebas usan Web Crypto en Node y un verificador simulado defectuoso; no se han ejecutado en los cinco dispositivos y no implementan autenticación ni rotación de claves.
+
 - La recuperación incremental de nombres incompatibles también se probó con una copia previamente modificada y con una revisión del servidor alterada después de crear la copia. El comando rechazó ambos casos, conservó la copia existente y dejó la revisión preparada; al restituir la respuesta original pudo repetirse. Pasaron 44 pruebas de sincronización inicial e incremental con adaptadores sintéticos. No demuestra una transacción con el servidor ni sustituye pruebas en dispositivos.
 
 - La descarga incremental detiene creaciones remotas con componentes superiores al límite preventivo y ofrece un comando para conservar una copia autenticada, tras contrastar el historial antes y después. Pruebas sintéticas con notas y adjuntos comprobaron copias repetibles y cursor pendiente; pasaron 573 pruebas, tipos y compilación. La copia no resuelve la identidad ni reanuda la sincronización. El comando cubre creaciones versión 1 sin operación local concurrente y requiere clave y adjuntos habilitados cuando corresponde; faltan ensayos físicos, carreras entre procesos y recuperación integral.
