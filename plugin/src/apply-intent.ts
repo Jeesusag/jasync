@@ -3,6 +3,7 @@ import type { AtomicStorage } from "./queue";
 import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
 import { parseFlatJson } from "./flat-json.ts";
 import { parseUniqueJson } from "./unique-json.ts";
+import { exceedsUtf8Limit } from "./utf8-limit.ts";
 
 export type ApplyIntent={fileId:string;revision:string;baseRevision:string;path:string;expected:string|null;desired:string};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -16,7 +17,7 @@ function decode(value:unknown,limitBytes:number):Uint8Array<ArrayBuffer>{
 function check(intent:ApplyIntent,fileId:string,configDir:string):void {
   if(!intent || typeof intent!=="object" || Array.isArray(intent) || Object.keys(intent).sort().join(",")!=="baseRevision,desired,expected,fileId,path,revision" || intent.fileId!==fileId || typeof intent.path!=="string" || typeof intent.desired!=="string" || (intent.expected!==null && typeof intent.expected!=="string") || typeof intent.revision!=="string" || !decimal.test(intent.revision) || typeof intent.baseRevision!=="string" || !decimal.test(intent.baseRevision) || BigInt(intent.revision)>9223372036854775807n || BigInt(intent.revision)<=BigInt(intent.baseRevision) || (intent.baseRevision==="0")!==(intent.expected===null))throw new Error("Invalid apply intent");
   validatePath(intent.path,configDir);
-  if(encoder.encode(intent.desired).byteLength>limit || (intent.expected!==null && encoder.encode(intent.expected).byteLength>limit))throw new Error("Apply intent too large");
+  if(exceedsUtf8Limit(intent.desired,limit) || (intent.expected!==null && exceedsUtf8Limit(intent.expected,limit)))throw new Error("Apply intent too large");
 }
 
 /** Encrypted write-ahead intent; must use a separately derived per-device key. */
