@@ -16,6 +16,10 @@ El usuario opera el servidor Ubuntu 24.04.4 en la red local; Jasync responde por
 
 El ZIP de Windows es temporal y su SHA-256 observado es `1fdc2e76ca12fad7120e7e3327c066a64de8e0a3725dada47d5b6e1ff81c2fe0`; la suma detecta cambios accidentales, no autentica procedencia. No contiene la clave ni la configuración de la Mac. No generar una nueva invitación hasta que el usuario confirme que Windows está listo y se haya comprobado la conectividad.
 
+El `main.js` del ZIP y el instalado en la bóveda ficticia de la Mac coincidieron al volver a comprobarse: SHA-256 `8df56cde085cd09102cb4de623723f8d1bca3e1fcc9202b5e753fec57d9093d2`. En Windows puede comprobarse el archivo instalado con `Get-FileHash -Algorithm SHA256 '.obsidian\plugins\jasync\main.js'`, ejecutado desde la carpeta de la bóveda de prueba. Esto compara archivos, no verifica su ejecución ni su procedencia.
+
+Se compiló también un paquete local posterior desde el commit `38f2743`; su `main.js` tiene SHA-256 `b70f587d0720d8b7184b3a2e74c0816355893dd1ad0268ed64fb547b2f56d1e3` y los tres archivos pasaron la comprobación de `SHA256SUMS`. Está en `plugin/dist/jasync/`, ignorado por Git y sujeto a sobrescritura en la siguiente compilación. No se instaló en la Mac ni reemplazó el ZIP de Windows. La primera comprobación de sumas se ejecutó desde el directorio equivocado y se repitió correctamente dentro de `dist/jasync`.
+
 ## Ensayo anterior con servidor temporal
 
 Los siguientes registros describen un ensayo anterior y no la configuración actual del servidor LAN. Sus rutas temporales, proceso y certificados pueden haber caducado o dejado de existir; verificar su estado antes de cualquier acción y no sustituir ni borrar el intento pendiente de Android sin revisarlo.
