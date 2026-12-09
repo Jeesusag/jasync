@@ -11,7 +11,7 @@ globalThis.__jasyncTestFile=TFile;
 globalThis.__jasyncTestFolder=TFolder;
 export class Plugin {
   constructor(app){this.app=app;this.commands=new Map();}
-  addStatusBarItem(){return {setText(){}};} addSettingTab(){} addCommand(command){this.commands.set(command.id,command);}
+  addStatusBarItem(){return {setText(value){globalThis.__jasyncStatus=value;}};} addSettingTab(){} addCommand(command){this.commands.set(command.id,command);}
   registerEvent(){} registerDomEvent(){} registerInterval(){} async loadData(){return null;}
 }
 export class App {} export class Modal {
@@ -46,6 +46,15 @@ test("status reports unsupported empty folders without counting excluded or none
     const Folder=globalThis.__jasyncTestFolder,File=globalThis.__jasyncTestFile;
     s.plugin.app.vault.getAllLoadedFiles=()=>[new Folder("/"),new Folder(""),new Folder("empty"),new Folder("parent",[new Folder("parent/empty")]),new Folder("parent/empty"),new Folder(".obsidian/private"),new File("note.md")];
     await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/2 carpeta\(s\) vacía\(s\) no se sincronizan/);
+  }finally{s.restore();}
+});
+
+test("paused status retains the reason without revealing private error details",async()=>{
+  const s=await setup();try{
+    s.plugin.autoPaused=true;s.plugin.statusMessage="Conflicto requiere revisión";s.plugin.renderStatus();
+    assert.equal(globalThis.__jasyncStatus,"Jasync: Pausado: Conflicto requiere revisión");
+    s.plugin.statusMessage="Credencial requiere revisión";s.plugin.renderStatus();
+    assert.equal(globalThis.__jasyncStatus,"Jasync: Pausado: Credencial requiere revisión");
   }finally{s.restore();}
 });
 

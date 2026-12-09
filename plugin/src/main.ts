@@ -586,7 +586,7 @@ export default class JasyncPlugin extends Plugin {
 
   renderStatus():void{
     if(!this.statusItem)return;
-    const status=this.settingsFault?"Configuración requiere revisión":!this.deviceLink?"Sin vincular":!this.keySession.isUnlocked?"Clave bloqueada":this.syncRunning?"Sincronizando":this.autoPaused?"Pausado":this.statusMessage;
+    const status=this.settingsFault?"Configuración requiere revisión":!this.deviceLink?"Sin vincular":!this.keySession.isUnlocked?"Clave bloqueada":this.syncRunning?"Sincronizando":this.autoPaused?`Pausado: ${this.statusMessage}`:this.statusMessage;
     this.statusItem.setText(`Jasync: ${status}`);
   }
 

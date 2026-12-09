@@ -1,4 +1,6 @@
 import { QuotaError,TransportError } from "./transport.ts";
+import { LocalConflict } from "./apply-markdown.ts";
+import { LocalScanReviewError } from "./local-scan-review.ts";
 
 /** Only errors identified at the network boundary are retried as offline. */
 export class NetworkError extends Error{
@@ -16,5 +18,8 @@ export function retryableSyncError(error:unknown):boolean{
 export function syncFailureStatus(error:unknown):string{
   if(error instanceof NetworkError)return "Conexión fallida: revisa red, TLS o CORS";
   if(retryableSyncError(error))return "Servidor temporalmente no disponible";
+  if(error instanceof LocalScanReviewError)return "Archivos requieren revisión";
+  if(error instanceof LocalConflict)return "Conflicto requiere revisión";
+  if(error instanceof QuotaError)return "Límite del servidor requiere revisión";
   return "Requiere atención";
 }

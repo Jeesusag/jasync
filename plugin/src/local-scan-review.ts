@@ -30,6 +30,6 @@ export class LocalScanReviewError extends Error {
 export function localScanReviewMessage(error:unknown):string|null{
   if(!(error instanceof LocalScanReviewError))return null;
   return error.reason==="attachments"
-    ?"Falta un adjunto rastreado. Usa «Mostrar archivos que requieren revisión»; recupera o reconcilia el archivo antes de reintentar y no borres la cola."
+    ?"Hay adjuntos que necesitan revisión. Usa «Mostrar archivos que requieren revisión» y conserva las versiones y la cola."
     :"Hay archivos locales que necesitan revisión. Usa «Mostrar archivos que requieren revisión» y conserva las versiones y la cola.";
 }

@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { NetworkError,retryableSyncError,syncFailureStatus } from "../src/retry.ts";
 import { CancellationQuotaError,QuotaError,TransportError } from "../src/transport.ts";
+import { LocalConflict } from "../src/apply-markdown.ts";
+import { LocalScanReviewError } from "../src/local-scan-review.ts";
 test("only connectivity and temporary server failures retry automatically",()=>{
   assert.equal(retryableSyncError(new NetworkError()),true);
   assert.equal(retryableSyncError(new TypeError("local error")),false);
@@ -16,5 +18,8 @@ test("only connectivity and temporary server failures retry automatically",()=>{
 test("connection status names possible causes without asserting the TLS failure",()=>{
   assert.match(syncFailureStatus(new NetworkError()),/red, TLS o CORS/);
   assert.match(syncFailureStatus(new TransportError(503)),/temporalmente/);
+  assert.equal(syncFailureStatus(new LocalConflict("private path")),"Conflicto requiere revisión");
+  assert.equal(syncFailureStatus(new LocalScanReviewError("files")),"Archivos requieren revisión");
+  assert.equal(syncFailureStatus(new QuotaError()),"Límite del servidor requiere revisión");
   assert.equal(syncFailureStatus(new Error("private details")),"Requiere atención");
 });
