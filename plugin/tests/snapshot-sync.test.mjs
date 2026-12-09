@@ -425,6 +425,11 @@ test("initial collision resolves only after preserving current file and cancelin
   await assert.rejects(resolveInitialCollision(b.options,"same.md"),/deja libre/);
   b.vault.files.set("preserved.md",b.vault.files.get("same.md"));b.vault.files.delete("same.md");
   const suffix=devices[1].replaceAll("-",""),out=b.options.storage(`out-${suffix}`),op=(await (await OperationJournal.load(out)).pending())[0];
+  const archive=b.options.storage(`keep-${suffix}-${op.operationId.replaceAll("-","")}`),cancel=b.transport.cancelOperation;let cancellationCalls=0;
+  b.transport.cancelOperation=async id=>{cancellationCalls++;return cancel(id);};
+  archive.fail=true;await assert.rejects(resolveInitialCollision(b.options,"same.md"),/disk full/);archive.fail=false;
+  assert.equal(cancellationCalls,0);assert.equal(await (await OperationJournal.load(out)).cancellation(),null);
+  assert.deepEqual(await (await OperationJournal.load(out)).pending(),[op]);
   const {copy,outcome}=await resolveInitialCollision(b.options,"same.md");assert.equal(outcome,"cancelled");
   assert.equal(b.vault.files.get(copy),"queued");assert.equal(b.vault.files.get("preserved.md"),"later edit");
   assert.equal((await (await OperationJournal.load(out)).pending()).length,0);await assert.rejects(b.transport.submit(op),TransportError);
@@ -499,6 +504,8 @@ test("already committed creation is authenticated and recovered after interrupte
   const result=await resolveInitialCollision(b.options,"same.md");assert.equal(result.outcome,"committed");assert.equal(b.vault.files.get(result.copy),"queued");
   assert.equal(b.vault.files.get("preserved.md"),"later");const recovered=await OperationJournal.load(out);
   assert.equal(await recovered.cancellation(),null);assert.equal((await recovered.pending()).length,0);
+  const retained=await OperationJournal.load(b.options.storage(`keep-${suffix}-${pending.operationId.replaceAll("-","")}`));
+  assert.deepEqual(await retained.pending(),[pending]);
   // Preserve the committed identity by moving it to its authenticated copy.
   // Incremental replay must tolerate the older path after that move commits.
   await enqueueExplicitPathChange(b.options,{type:"move",from:"same.md",to:result.copy});

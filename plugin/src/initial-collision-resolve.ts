@@ -29,6 +29,7 @@ export async function resolveInitialCollision(options:SyncEngineOptions,path:str
     if(!pending)throw new Error("Queued initial creation unavailable");
     // Authentication and both review copies precede the durable cancellation.
     await prepareInitialCollisionReview(options,path);check();requireFree();
+    await preserveOperation(options,pending);check();requireFree();
     await journal.beginCancellation(pending.operationId);check();intent=await journal.cancellation();
   }
   if(!intent)throw new Error("Cancellation intent unavailable");
@@ -36,6 +37,7 @@ export async function resolveInitialCollision(options:SyncEngineOptions,path:str
   // The encrypted operation itself authenticates the supplied path, including
   // after a previous attempt released the catalog entry.
   const copy=await prepareInitialOperationCopy(options,op,path);check();requireFree();
+  await preserveOperation(options,op);check();requireFree();
   const indexKey=await options.deviceKey(options.deviceId,"index");
   const index=new EncryptedIndex(options.storage(`idx-${suffix}-${op.fileId.replace(/-/g,"")}`),indexKey,options.vaultId,op.fileId,options.configDir);
   try{await recoverCancellation(journal,options.transport,check);check();}

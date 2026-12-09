@@ -318,6 +318,8 @@ offline=true;committedVault.files.set("committed-collision.md","queued fixture")
 const committedOut=committedOptions.storage(`out-${link.deviceId.replaceAll("-","")}`),committedOp=(await (await OperationJournal.load(committedOut)).pending())[0];
 await second.submit(committedOp);committedVault.files.set("preserved-committed.md","later fixture");committedVault.files.delete("committed-collision.md");
 const committedResult=await resolveInitialCollision(committedOptions,"committed-collision.md");assert.equal(committedResult.outcome,"committed");
+const committedArchive=await OperationJournal.load(committedOptions.storage(`keep-${link.deviceId.replaceAll("-","")}-${committedOp.operationId.replaceAll("-","")}`));
+assert.deepEqual(await committedArchive.pending(),[committedOp]);
 const committedJournal=await OperationJournal.load(committedOut);
 assert.deepEqual(await committedJournal.pending(),[]);assert.equal(await committedJournal.cancellation(),null);
 assert.equal(committedVault.files.get("preserved-committed.md"),"later fixture");
