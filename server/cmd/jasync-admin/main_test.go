@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"net/url"
@@ -166,6 +167,11 @@ func TestInitializeTwoIndependentVaults(t *testing.T) {
 	if err = run([]string{"recover-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault, "-out", output}); err != nil {
 		t.Fatal(err)
 	}
+	for i := 0; i < 2; i++ {
+		if err = run([]string{"recover-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault, "-out", output, "-resume"}); err != nil {
+			t.Fatalf("confirm pending recovery: %v", err)
+		}
+	}
 	raw, err := os.ReadFile(output)
 	if err != nil {
 		t.Fatal(err)
@@ -190,6 +196,79 @@ func TestInitializeTwoIndependentVaults(t *testing.T) {
 	}
 	if after, err := os.ReadFile(output); err != nil || string(after) != string(raw) {
 		t.Fatal("recovery credential changed")
+	}
+	if err = run([]string{"disable-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault}); err != nil {
+		t.Fatal(err)
+	}
+	if err = run([]string{"recover-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault, "-out", output, "-resume"}); err == nil {
+		t.Fatal("revoked recovery credential reactivated")
+	}
+	pending := filepath.Join(t.TempDir(), "pending.jasync-secret.json")
+	pendingDevice := "fd000000-0000-4000-8000-000000000001"
+	pendingToken := make([]byte, 32)
+	if _, err = rand.Read(pendingToken); err != nil {
+		t.Fatal(err)
+	}
+	if err = writeSecretFile(pending, map[string]string{"vault_id": records[0].Vault, "device_id": pendingDevice, "token": base64.RawURLEncoding.EncodeToString(pendingToken)}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err = run([]string{"recover-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault, "-out", pending, "-resume"}); err != nil {
+			t.Fatalf("resume before or after commit (%d): %v", i, err)
+		}
+	}
+	if got, err := db.Authenticate(ctx, records[0].Vault, pendingToken); err != nil || got != pendingDevice {
+		t.Fatalf("pending credential unavailable: %v", err)
+	}
+}
+
+func TestReadPendingRecoveryCredential(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pending.jasync-secret.json")
+	vault := "10000000-0000-4000-8000-000000000001"
+	device := "20000000-0000-4000-8000-000000000001"
+	token := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	valid := `{"vault_id":"` + vault + `","device_id":"` + device + `","token":"` + token + `"}`
+	for _, tc := range []struct {
+		name, data string
+		valid      bool
+	}{
+		{"valid", valid, true}, {"duplicate", strings.Replace(valid, `"vault_id":`, `"vault_id":"`+vault+`","vault_id":`, 1), false},
+		{"extra", strings.TrimSuffix(valid, "}") + `,"other":"x"}`, false}, {"trailing", valid + ` {}`, false},
+		{"vault mismatch", valid, false}, {"noncanonical", strings.Replace(valid, token, token[:42]+"B", 1), false}, {"oversize", strings.Repeat(" ", 1025), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			target := vault
+			if tc.name == "vault mismatch" {
+				target = "10000000-0000-4000-8000-000000000002"
+			}
+			got, secret, err := readRecoveryCredential(path, target)
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%v error=%v", tc.valid, err)
+			}
+			if tc.valid && (got != device || len(secret) != 32) {
+				t.Fatal("wrong credential")
+			}
+			clear(secret)
+		})
+	}
+	if err := os.WriteFile(path, []byte(valid), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := readRecoveryCredential(path, vault); err == nil {
+		t.Fatal("insecure mode accepted")
+	}
+	link := filepath.Join(dir, "link.jasync-secret.json")
+	if err := os.Symlink(path, link); err == nil {
+		if _, _, err := readRecoveryCredential(link, vault); err == nil {
+			t.Fatal("symlink accepted")
+		}
 	}
 }
 

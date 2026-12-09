@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 	"jasync/server/migrations"
@@ -39,7 +41,8 @@ func (s Store) DisableVaultAccess(ctx context.Context, vaultID string) error {
 }
 
 // RecoverVaultAccess adds a fresh operator device only when no active device
-// remains. It does not restore encryption keys or un-revoke old devices.
+// remains. A matching active credential confirms an earlier attempt without
+// modifying state. It never restores keys or un-revokes old devices.
 func (s Store) RecoverVaultAccess(ctx context.Context, vaultID, deviceID string, token []byte) error {
 	if len(token) != 32 || !pairingDeviceID.MatchString(vaultID) || !pairingDeviceID.MatchString(deviceID) {
 		return ErrInvalid
@@ -63,6 +66,17 @@ func (s Store) RecoverVaultAccess(ctx context.Context, vaultID, deviceID string,
 	}
 	if folderMode {
 		return ErrInvalid
+	}
+	var stored []byte
+	err = tx.QueryRow(ctx, `SELECT token_hash FROM devices WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL`, vaultID, deviceID).Scan(&stored)
+	if err == nil {
+		if subtle.ConstantTimeCompare(stored, hash[:]) != 1 {
+			return ErrConflict
+		}
+		return tx.Commit(ctx)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
 	}
 	var active bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE vault_id=$1 AND revoked_at IS NULL)`, vaultID).Scan(&active); err != nil {

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -112,7 +113,18 @@ func initialize(ctx context.Context, db store.Store, output string) error {
 	return nil
 }
 
-func recoverVault(ctx context.Context, db store.Store, output, vault string) error {
+func recoverVault(ctx context.Context, db store.Store, output, vault string, resume bool) error {
+	if resume {
+		device, token, err := readRecoveryCredential(output, vault)
+		if err != nil {
+			return errors.New("cannot read pending recovery credential; preserve it for inspection")
+		}
+		defer clear(token)
+		if err = db.RecoverVaultAccess(ctx, vault, device, token); err != nil {
+			return errors.New("access recovery failed or is uncertain; credential file remains for inspection")
+		}
+		return nil
+	}
 	device, err := newUUID()
 	if err != nil {
 		return err
@@ -134,6 +146,65 @@ func recoverVault(ctx context.Context, db store.Store, output, vault string) err
 		return errors.New("access recovery failed or is uncertain; credential file remains for inspection")
 	}
 	return nil
+}
+
+func readRecoveryCredential(path, vault string) (string, []byte, error) {
+	invalid := errors.New("invalid recovery credential")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 1024 {
+		return "", nil, invalid
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", nil, invalid
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() || opened.Mode().Perm()&0077 != 0 {
+		return "", nil, invalid
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 1025))
+	if err != nil || len(data) > 1024 {
+		return "", nil, invalid
+	}
+	defer clear(data)
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	first, err := dec.Token()
+	if err != nil || first != json.Delim('{') {
+		return "", nil, invalid
+	}
+	values := make(map[string]string, 3)
+	for dec.More() {
+		keyToken, err := dec.Token()
+		key, ok := keyToken.(string)
+		if err != nil || !ok || (key != "vault_id" && key != "device_id" && key != "token") {
+			return "", nil, invalid
+		}
+		if _, exists := values[key]; exists {
+			return "", nil, invalid
+		}
+		var value string
+		if err := dec.Decode(&value); err != nil {
+			return "", nil, invalid
+		}
+		values[key] = value
+	}
+	end, err := dec.Token()
+	if err != nil || end != json.Delim('}') || len(values) != 3 {
+		return "", nil, invalid
+	}
+	if _, err = dec.Token(); err != io.EOF {
+		return "", nil, invalid
+	}
+	if values["vault_id"] != vault || !uuidPattern.MatchString(values["device_id"]) {
+		return "", nil, invalid
+	}
+	token, err := base64.RawURLEncoding.DecodeString(values["token"])
+	if err != nil || len(token) != 32 || base64.RawURLEncoding.EncodeToString(token) != values["token"] {
+		clear(token)
+		return "", nil, invalid
+	}
+	return values["device_id"], token, nil
 }
 
 func invite(ctx context.Context, db store.Store, output, vault, device string) error {
@@ -175,6 +246,7 @@ func run(args []string) error {
 	output := flags.String("out", "", "new credential file")
 	vault := flags.String("vault", "", "vault UUID")
 	confirmVault := flags.String("confirm-vault", "", "repeat vault UUID for access changes")
+	resume := flags.Bool("resume", false, "resume recovery using the existing credential file")
 	device := flags.String("issuer", "", "authorized issuer UUID")
 	target := flags.String("device", "", "device UUID to revoke")
 	role := flags.String("role", "", "existing API database login role")
@@ -192,6 +264,9 @@ func run(args []string) error {
 	}
 	if args[0] != "disable-vault" && args[0] != "recover-vault" && *confirmVault != "" {
 		return errors.New("confirm-vault is only accepted for vault access changes")
+	}
+	if args[0] != "recover-vault" && *resume {
+		return errors.New("resume is only accepted for access recovery")
 	}
 	switch args[0] {
 	case "grant-api":
@@ -260,7 +335,7 @@ func run(args []string) error {
 		return nil
 	}
 	if args[0] == "recover-vault" {
-		return recoverVault(ctx, db, *output, *vault)
+		return recoverVault(ctx, db, *output, *vault, *resume)
 	}
 	if args[0] == "devices" {
 		devices, err := listDevices(ctx, pool, *vault)

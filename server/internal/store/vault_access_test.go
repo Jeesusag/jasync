@@ -120,6 +120,12 @@ func TestDisableAndRecoverVaultAccess(t *testing.T) {
 	if err = s.RecoverVaultAccess(ctx, vaults[0], newID, newToken); err != nil {
 		t.Fatal(err)
 	}
+	if err = s.RecoverVaultAccess(ctx, vaults[0], newID, newToken); err != nil {
+		t.Fatalf("matching recovery replay: %v", err)
+	}
+	if err = s.RecoverVaultAccess(ctx, vaults[0], newID, bytes.Repeat([]byte{99}, 32)); !errors.Is(err, ErrConflict) {
+		t.Fatalf("different recovery credential: %v", err)
+	}
 	if _, err = s.Authenticate(ctx, vaults[0], newToken); err != nil {
 		t.Fatal(err)
 	}
@@ -187,6 +193,25 @@ func TestDisableAndRecoverVaultAccess(t *testing.T) {
 	wg.Wait()
 	if !((results[0] == nil && errors.Is(results[1], ErrConflict)) || (results[1] == nil && errors.Is(results[0], ErrConflict))) {
 		t.Fatalf("concurrent recovery results: %v", results)
+	}
+	winner := 0
+	if results[1] == nil {
+		winner = 1
+	}
+	ids := []string{"ae000000-0000-4000-8000-000000000007", "ae000000-0000-4000-8000-000000000008"}
+	start = make(chan struct{})
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			results[i] = s.RecoverVaultAccess(ctx, vaults[1], ids[winner], bytes.Repeat([]byte{byte(11 + winner)}, 32))
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	if results[0] != nil || results[1] != nil {
+		t.Fatalf("identical concurrent confirmations: %v", results)
 	}
 	folderVault, folderDevice := "af000000-0000-4000-8000-000000000003", "ae000000-0000-4000-8000-000000000009"
 	folderToken := bytes.Repeat([]byte{13}, 32)
