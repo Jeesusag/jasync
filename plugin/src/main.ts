@@ -265,9 +265,9 @@ export default class JasyncPlugin extends Plugin {
     }});
     this.addCommand({id:"review-initial-collision-experimental",name:"Preparar versiones de colisión inicial",callback:()=>{
       const modal=new Modal(this.app);modal.titleEl.setText("Revisar colisión inicial");
-      modal.contentEl.createEl("p",{text:"Primero prepara y revisa las copias. Conserva el archivo actual en otra ruta y deja libre la ruta original; puede contener ediciones posteriores. Después confirma la resolución: se cancelará la creación en cola y se conservará su copia. Vuelve a sincronizar para recibir la versión remota. Si se interrumpe, repite la confirmación con la misma ruta."});
+      modal.contentEl.createEl("p",{text:"Primero prepara y revisa las copias. Conserva el archivo actual en otra ruta y deja libre la ruta original; puede contener ediciones posteriores. Después confirma la resolución: se conservará la creación en cola y se comprobará si puede cancelarse o si ya fue confirmada. Sigue los pasos indicados antes de volver a sincronizar."});
       let path="";new Setting(modal.contentEl).setName("Ruta local original").addText(input=>input.onChange(value=>{path=value.trim();}));
-      const result=modal.contentEl.createEl("p");
+      const result=modal.contentEl.createEl("p"),moveControls=modal.contentEl.createDiv();
       new Setting(modal.contentEl).addButton(button=>button.setButtonText("Preparar copias").onClick(()=>{
         if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
         this.syncRunning=true;button.setDisabled(true);
@@ -276,9 +276,21 @@ export default class JasyncPlugin extends Plugin {
           .finally(()=>{this.syncRunning=false;button.setDisabled(false);});
       })).addButton(button=>button.setButtonText("Confirmar resolución").onClick(()=>{
         if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
-        this.syncRunning=true;button.setDisabled(true);
-        void resolveInitialCollision(this.syncOptions(),path).then(({copy,outcome})=>{result.setText(outcome==="cancelled"?`Creación cancelada; copia conservada en ${copy}. Vuelve a sincronizar para recuperar la versión remota.`:`La creación ya estaba confirmada. Conserva ${copy} sin editar y usa «Registrar movimiento o borrado de prueba»: indica ${path} como ruta original y ${copy} como ruta nueva. Después sincroniza para recibir la otra versión. Conserva también cualquier edición posterior en otra ruta.`);})
-          .catch((error:unknown)=>{result.setText(`No se completó la resolución; conserva los archivos y repite con la misma ruta. ${error instanceof Error?error.message:"Error desconocido"}`);})
+        this.syncRunning=true;button.setDisabled(true);moveControls.empty();const originalPath=path,link=this.deviceLink,active=this.keySession.activeFor(link.vaultId);
+        void (async()=>resolveInitialCollision(this.syncOptions(),originalPath))().then(({copy,outcome})=>{
+          if(!this.alive || this.deviceLink!==link || !active())throw new Error("La sesión cambió; revisa los archivos antes de continuar");
+          if(outcome==="cancelled"){result.setText(`Creación cancelada; copia conservada en ${copy}. Vuelve a sincronizar para recuperar la versión remota.`);return;}
+          result.setText(`La creación ya estaba confirmada. Conserva ${copy} sin editar y registra su movimiento desde ${originalPath}; después sincroniza para recibir la otra versión. Conserva también cualquier edición posterior en otra ruta.`);
+          new Setting(moveControls).addButton(move=>move.setButtonText("Registrar movimiento a la copia").onClick(()=>{
+            if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || this.deviceLink!==link || !active()){new Notice("Jasync: la bóveda o la sesión ya no están listas.");return;}
+            this.syncRunning=true;move.setDisabled(true);
+            void (async()=>enqueueExplicitPathChange(this.syncOptions(),{type:"move",from:originalPath,to:copy}))().then(()=>{
+              result.setText(`Movimiento a ${copy} registrado. Sincroniza para recibir la otra versión; conserva cualquier edición posterior.`);moveControls.empty();
+            }).catch((error:unknown)=>{result.setText(`No se confirmó el registro; el movimiento podría estar en cola. Conserva las copias y revisa las rutas y la cola antes de reintentar. ${error instanceof Error?error.message:"Error desconocido"}`);move.setDisabled(false);})
+              .finally(()=>{this.syncRunning=false;});
+          }));
+        })
+          .catch((error:unknown)=>{result.setText(`No se confirmó el resultado; conserva los archivos y revisa la cola antes de reintentar. ${error instanceof Error?error.message:"Error desconocido"}`);})
           .finally(()=>{this.syncRunning=false;button.setDisabled(false);});
       })).addButton(button=>button.setButtonText("Cerrar").onClick(()=>modal.close()));modal.open();
     }});
