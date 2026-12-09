@@ -66,13 +66,15 @@ function parseAttachment(plain:Uint8Array,configDir:string,validateEncoding:bool
 
 /** Inspect a fully authenticated attachment without allocating its decoded bytes. */
 export function inspectAttachmentPath(plain:Uint8Array,configDir=".obsidian"):string{
+  if(plain.byteLength>maxPlaintextBytes)throw new Error("Encoded attachment exceeds size limit");
+  const canonical=decodeCanonicalAttachment(plain,configDir,false);if(canonical)return canonical.path;
   return parseAttachment(plain,configDir,true).path;
 }
 
 // Fast path for the exact wire layout written by encodeAttachment. Other valid
 // JSON layouts still use the compatibility parser below. The decrypted input
 // must already be authenticated; no full-size JSON or Base64 string is built.
-function decodeCanonicalAttachment(plain:Uint8Array,configDir:string):{path:string;bytes:Uint8Array<ArrayBuffer>}|null{
+function decodeCanonicalAttachment(plain:Uint8Array,configDir:string,includeBytes=true):{path:string;bytes:Uint8Array<ArrayBuffer>}|null{
   const prefix=encoder.encode('{"version":2,"type":"attachment","path":');
   if(plain.length<prefix.length+15 || prefix.some((byte,i)=>plain[i]!==byte) || plain[prefix.length]!==0x22)return null;
   const start=prefix.length;let end=start+1;
@@ -93,12 +95,17 @@ function decodeCanonicalAttachment(plain:Uint8Array,configDir:string):{path:stri
   if(contentLength%4!==0 || contentLength>Math.ceil(maxAttachmentBytes/3)*4)throw new Error("Invalid attachment encoding");
   const padding=contentLength && plain[plain.length-3]===0x3d?(plain[plain.length-4]===0x3d?2:1):0;
   const length=contentLength/4*3-padding;if(length>maxAttachmentBytes)throw new Error("Invalid attachment encoding");
-  const bytes=new Uint8Array(length),decoder=new TextDecoder("utf-8",{fatal:true}),chunk=32768;let offset=0,complete=false;
+  const bytes=new Uint8Array(includeBytes?length:0),decoder=new TextDecoder("utf-8",{fatal:true}),chunk=32768;let offset=0,complete=false;
   try{
     for(let i=0;i<contentLength;i+=chunk){
       const last=i+chunk>=contentLength,part=decoder.decode(plain.subarray(contentStart+i,contentStart+Math.min(i+chunk,contentLength)));
       if(!last && part.includes("="))throw new Error("Invalid attachment encoding");
-      const decoded=decodeBase64(part,chunk/4*3,true);try{bytes.set(decoded,offset);offset+=decoded.length;}finally{decoded.fill(0);}
+      if(!includeBytes){
+        if(!isCanonicalBase64(part))throw new Error("Invalid attachment encoding");
+        offset+=part.length/4*3-(part.endsWith("==")?2:part.endsWith("=")?1:0);
+      }else{
+        const decoded=decodeBase64(part,chunk/4*3,true);try{bytes.set(decoded,offset);offset+=decoded.length;}finally{decoded.fill(0);}
+      }
     }
     if(offset!==length)throw new Error("Invalid attachment encoding");complete=true;return {path,bytes};
   }catch{throw new Error("Invalid attachment encoding");}finally{if(!complete)bytes.fill(0);}

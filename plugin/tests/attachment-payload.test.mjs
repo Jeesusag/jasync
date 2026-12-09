@@ -83,6 +83,14 @@ test("authenticated attachment path inspection validates encoding without decodi
   for(const content of ["AA","AB==","A===","AA=A","AB C"])assert.throws(()=>inspectAttachmentPath(payload(content)));
   const tooLarge="A".repeat(Math.ceil(maxAttachmentBytes/3)*4);
   assert.throws(()=>inspectAttachmentPath(payload(tooLarge)),/encoding/);
+  const native=Object.getOwnPropertyDescriptor(Uint8Array,"fromBase64"),atobOriginal=globalThis.atob;
+  try{
+    Object.defineProperty(Uint8Array,"fromBase64",{value:()=>{throw new Error("unexpected base64 decoding");},configurable:true});
+    globalThis.atob=()=>{throw new Error("unexpected base64 decoding");};
+    assert.equal(inspectAttachmentPath(encodeAttachment("synthetic.bin",new Uint8Array(50000))),"synthetic.bin");
+  }finally{
+    globalThis.atob=atobOriginal;if(native)Object.defineProperty(Uint8Array,"fromBase64",native);else delete Uint8Array.fromBase64;
+  }
 });
 
 test("chunked attachment decoding retains historical JSON compatibility and rejects malformed chunks",()=>{
