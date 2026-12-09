@@ -10,7 +10,7 @@ El usuario opera el servidor Ubuntu 24.04.4 en la red local; Jasync responde por
 | --- | --- | --- |
 | Mac | Bóveda ficticia temporal `/private/tmp/jasync-lan-prueba-vr8gjr8t` | Usuario confirmó vinculación, ciclo manual y notas intercambiadas con Windows; reinicio y conflictos pendientes |
 | Windows | ZIP ficticio `/private/tmp/jasync-windows-prueba-47l0qmxr.zip`, preparado con la misma versión instalada en la Mac y sin credenciales | Usuario confirmó instalación, vinculación, desbloqueo, ciclos manuales, reinicio y envío y recepción automáticos de ediciones con Obsidian visible. La prueba sintética informó fallo y conserva su estado pendiente |
-| iPhone | ZIP ficticio `/private/tmp/jasync-iphone-prueba-p4_zy991.zip`, sin configuración ni credenciales | Preparado; transferencia, instalación y pruebas pendientes |
+| iPhone | ZIP ficticio `/private/tmp/jasync-iphone-prueba-p4_zy991.zip`, sin configuración ni credenciales | Usuario confirmó que Jasync aparece y está activado; conectividad, vinculación y sincronización pendientes |
 | iPad | Disponible más adelante | Pendiente |
 | Android | Existe un intento pendiente del ensayo anterior; conservarlo hasta verificar su estado | Falta probar el certificado público y la conexión actual; vinculación y sincronización cruzada pendientes |
 
