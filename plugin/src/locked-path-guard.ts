@@ -24,8 +24,8 @@ export class LockedPathGuard{
     await this.write({version:1,generation:state.generation+1,dirty:true});
   });}
   /** Only after a user has reviewed and reconciled the affected vault. */
-  acknowledge(generation:number):Promise<void>{return this.run(async()=>{
-    const state=parse(await this.storage.read());
+  acknowledge(generation:number,check:()=>void=()=>{}):Promise<void>{return this.run(async()=>{
+    check();const state=parse(await this.storage.read());check();
     if(!state.dirty || state.generation!==generation)throw new Error("Locked path changes changed during review");
     await this.write({...state,dirty:false});
   });}

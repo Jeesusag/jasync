@@ -565,11 +565,14 @@ export default class JasyncPlugin extends Plugin {
 
   private async acknowledgeLockedPathReview(guard:LockedPathGuard,markerGeneration:number,observedGeneration:number):Promise<void>{
     if(this.isSyncRunning || this.probeRunning)throw new Error("Ya hay una operación en curso");
+    const link=this.deviceLink;if(!link)throw new Error("Device unavailable");
+    const sessionActive=this.keySession.activeFor(link.vaultId);
+    const check=()=>{if(!this.alive || !sessionActive() || this.deviceLink!==link || observedGeneration!==this.observedGeneration)throw new Error("Hubo más cambios durante la revisión");};
     this.lockedReviewInProgress=true;
     try{
       await this.lockedWrites;await this.observedWrites;
-      if(!this.alive || !this.keySession.isUnlocked || observedGeneration!==this.observedGeneration)throw new Error("Hubo más cambios durante la revisión");
-      await guard.acknowledge(markerGeneration);
+      check();await guard.acknowledge(markerGeneration,check);
+      try{check();}catch(error){await guard.observe();throw error;}
       if(observedGeneration!==this.observedGeneration){await this.lockedWrites;throw new Error("Hubo más cambios durante la revisión");}
       this.lockedReviewRequired=false;this.scheduleObservedMoves();
     }finally{this.lockedReviewInProgress=false;}
@@ -580,14 +583,15 @@ export default class JasyncPlugin extends Plugin {
     if(this.observedLoad)return this.observedLoad;
     const task=(async()=>{
       const link=this.deviceLink;if(!link || !this.keySession.isUnlocked || !this.alive)throw new Error("Observed path session unavailable");
+      const sessionActive=this.keySession.activeFor(link.vaultId);
       await this.lockedWrites;
       const locked=await this.getLockedPathGuard().snapshot();
       if(locked.dirty){this.lockedReviewRequired=true;this.autoPaused=true;this.statusMessage="Cambios con clave bloqueada requieren revisión";this.renderStatus();}
       const key=await this.keySession.deviceKey(link.deviceId,"intent");
-      if(!this.alive || !this.keySession.isUnlocked || this.deviceLink!==link)throw new Error("Observed path session closed");
+      if(!this.alive || !sessionActive() || this.deviceLink!==link)throw new Error("Observed path session closed");
       const directory=`${this.app.vault.configDir}/plugins/jasync`,suffix=link.deviceId.replace(/-/g,"");
       const raw=new ObsidianJournalStorage(this.app.vault.adapter,directory,`observed-${suffix}`);
-      const check=()=>{if(!this.alive || !this.keySession.isUnlocked || this.deviceLink!==link)throw new Error("Observed path session closed");};
+      const check=()=>{if(!this.alive || !sessionActive() || this.deviceLink!==link)throw new Error("Observed path session closed");};
       const storage={read:async()=>{check();const value=await raw.read();check();return value;},replace:async(value:string)=>{check();await raw.replace(value);check();}};
       const journal=new ObservedPathJournal(storage,key,link.vaultId,link.deviceId);
       const worker=new ObservedPathWorker(journal,move=>move.type==="move"?recordObservedMove(this.syncOptions(),move.from,move.to):move.type==="delete"?recordObservedDelete(this.syncOptions(),move.path):"from" in move?recordObservedFolderChange(this.syncOptions(),{type:"folder-move",from:move.from,to:move.to}):recordObservedFolderChange(this.syncOptions(),{type:"folder-delete",path:move.path}),()=>{

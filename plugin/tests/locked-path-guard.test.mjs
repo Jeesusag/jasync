@@ -20,6 +20,12 @@ test("failed writes and corrupt markers fail closed",async()=>{
   storage.fail=false;assert.equal((await new LockedPathGuard(storage).snapshot()).dirty,true);
   storage.data='{"version":1,"dirty":false,"generation":0}';await assert.rejects(new LockedPathGuard(storage).snapshot(),/Invalid/);
 });
+test("session invalidation during acknowledgement preserves the warning",async()=>{
+  const storage=new Storage(),guard=new LockedPathGuard(storage);await guard.observe();
+  let active=true;const original=storage.read.bind(storage);storage.read=async()=>{const raw=await original();active=false;return raw;};
+  await assert.rejects(guard.acknowledge(1,()=>{if(!active)throw new Error("session closed");}),/session closed/);
+  storage.read=original;assert.equal((await new LockedPathGuard(storage).snapshot()).dirty,true);
+});
 test("conflicting duplicated dirty fields do not clear the locked-path warning",async()=>{
   const storage=new Storage();storage.data='{"version":1,"generation":1,"dirty":true,"dir\\u0074y":false}';
   const guard=new LockedPathGuard(storage);
