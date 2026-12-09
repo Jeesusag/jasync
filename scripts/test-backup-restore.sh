@@ -11,12 +11,24 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/jasync-restore-it.XXXXXXXX")
 archive="$scratch/backup.dump"
 target="jasync_restore_$suffix"
 cleanup() {
-  docker compose -p "$project" -f "$compose" down --remove-orphans ||
+  status=$?
+  trap - EXIT
+  if ! docker compose -p "$project" -f "$compose" down --remove-orphans; then
     printf '%s\n' "Warning: could not remove temporary project $project" >&2
-  rm -f -- "$archive"
-  rmdir -- "$scratch" || printf '%s\n' "Warning: could not remove $scratch" >&2
+    [ "$status" -ne 0 ] || status=1
+  fi
+  if ! rm -f -- "$archive"; then
+    printf '%s\n' "Warning: could not remove $archive" >&2
+    [ "$status" -ne 0 ] || status=1
+  fi
+  if ! rmdir -- "$scratch"; then
+    printf '%s\n' "Warning: could not remove $scratch" >&2
+    [ "$status" -ne 0 ] || status=1
+  fi
+  exit "$status"
 }
 trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 docker compose -p "$project" -f "$compose" up -d --wait
 address=$(docker compose -p "$project" -f "$compose" port db 5432)
 case "$address" in

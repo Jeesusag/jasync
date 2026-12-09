@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- Los scripts de integración de PostgreSQL y restauración informan como fallo la limpieza incompleta de sus proyectos temporales y preservan un error previo. Las pruebas simulan fallos de retirada; no garantizan que Docker pueda limpiar recursos tras una interrupción forzada del sistema.
+
 - Se repitieron `npm audit` para el complemento y `govulncheck` 1.10.0 para el servidor: ambos terminaron sin vulnerabilidades conocidas reportadas. Los resultados dependen de las bases consultadas y no sustituyen una revisión independiente ni validan los entornos físicos.
 
 - El usuario activó HTTPS en Ubuntu con un certificado público de Let's Encrypt para `obsidiansync.hospitalmoscati.com`, dirección privada `172.16.17.206` y puerto `19443`. El instalador comprobó Nginx y HTTPS en el servidor; desde una Mac de la red, `curl` verificó TLS y recibió HTTP 204 de `/readyz` con `--resolve` y posteriormente mediante DNS normal. El usuario informó que `certbot renew --dry-run --run-deploy-hooks` funcionó. Una solicitud CORS sintética desde esta Mac con origen supuesto `app://obsidian.md` recibió HTTP 403; el origen efectivo de Obsidian aún debe comprobarse antes de cambiar la lista permitida. Faltan WSS autenticado y sincronización desde los dispositivos; la renovación real futura no queda comprobada por el ensayo simulado.
