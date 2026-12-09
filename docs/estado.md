@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- La prueba HTTPS aislada con Nginx y un certificado sintético verificó la respuesta para el nombre correcto y rechazó tanto otro nombre como una autoridad de confianza distinta. No instala certificados en el sistema ni verifica el certificado real, DNS, Android o la red del servidor.
+
 - El usuario ejecutó el despliegue en Ubuntu 24.04 con Docker Compose y Nginx existentes: la salida mostró respaldo, migración, API saludable y configuración Nginx local válida. `status-lan.py` confirmó base y API en ejecución, autenticación y ruta local. No se han verificado todavía HTTPS, DNS, conectividad de clientes ni sincronización en esa instalación; el puerto elegido para HTTPS es 19443. Esta evidencia no prueba recuperación operativa ni uso en producción.
 
 - La activación HTTPS independiente descarta un descriptor de bloqueo suministrado por el entorno y obtiene su propio bloqueo. Una prueba sintética verificó que no ejecuta el instalador cuando otro despliegue lo mantiene; pasaron 29 pruebas Python. La coordinación sigue limitada al mismo usuario y no sustituye la comprobación en el servidor Ubuntu.
