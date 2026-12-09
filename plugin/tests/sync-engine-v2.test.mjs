@@ -31,6 +31,7 @@ async function fixture(){
   const folderSource={listEntries:async()=>[...folders].map(path=>({path,kind:"folder"})).concat([...files.keys()].map(path=>({path,kind:"file"})))};
   const transport={async requireSyncCapabilities(){},async cancelOperation(){},async submit(op){const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,...(op.protocolVersion===2?{payload_format:op.payloadFormat}:{}),nonce:op.nonce,ciphertext:op.ciphertext});return cursor;},async changes(after){return revisions.filter(item=>BigInt(item.cursor)>BigInt(after)).slice(0,1);},async revision(cursor){const item=revisions.find(value=>value.cursor===cursor);if(!item)throw new Error("missing revision");return {...item};},async snapshot(cut,after){cut??=String(revisions.length);const latest=new Map();for(const item of revisions)if(BigInt(item.cursor)<=BigInt(cut))latest.set(item.file_id,item);const item=[...latest.values()].sort((a,b)=>a.file_id.localeCompare(b.file_id)).find(value=>!after || value.file_id>after);return item?{cut,items:[{...item}],nextAfter:item.file_id}:{cut,items:[],nextAfter:""};}};
   transport.submitConditional=async(op,cut)=>{const existing=revisions.find(item=>item.operation_id===op.operationId);if(existing)return existing.cursor;if(cut!==String(revisions.length))throw new RevisionConflictError();return transport.submit(op);};
+  transport.history=async(fileId,before="0")=>revisions.filter(item=>item.file_id===fileId && (before==="0" || BigInt(item.cursor)<BigInt(before))).slice(-1).reverse();
   const options={vaultId:vault,deviceId:device,configDir:".obsidian",source,vault:vaultAdapter,storage,transport,deviceKey:key,isActive:()=>true,approveNew:true,binary,folderSource};
   return {options,storage,stores,files,folders,revisions,key,transport,folderSource};
 }
@@ -77,6 +78,15 @@ test("v2 does not submit an unconditioned legacy operation",async()=>{
   const legacy=await enqueueLocalMarkdown(f.options.source,catalog,indexFor,journal,content,vault,"note.md",true);assert.equal(legacy.protocolVersion,1);
   await assert.rejects(syncV2(f.options),/Legacy queued operation requires reconciliation/);
   assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[legacy]);assert.equal(f.revisions.length,1);assert.equal(f.files.get("note.md"),"legacy edit");
+});
+test("v2 recovers an already committed legacy operation using history without submitting it",async()=>{
+  const f=await fixture();f.files.set("note.md","base");await syncV2(f.options);f.files.set("note.md","legacy edit");
+  const content=await f.key(device,"content"),indexKey=await f.key(device,"index"),catalogKey=await f.key(device,"catalog"),catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true),journal=await OperationJournal.load(f.storage(`out-${suffix}`));
+  const indexFor=async id=>new EncryptedIndex(f.storage(`idx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id);
+  const legacy=await enqueueLocalMarkdown(f.options.source,catalog,indexFor,journal,content,vault,"note.md",true);await f.transport.submit(legacy);
+  f.transport.changes=async()=>[];f.transport.submit=async()=>{throw new Error("must not submit");};
+  await syncV2(f.options);assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[]);
+  assert.equal((await (await indexFor(legacy.fileId)).get()).revision,"2");assert.equal(f.revisions.length,2);assert.equal(f.files.get("note.md"),"legacy edit");
 });
 
 test("v2 cycle stages a folder snapshot and resumes only after explicit review",async()=>{

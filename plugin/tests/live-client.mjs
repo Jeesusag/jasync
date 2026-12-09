@@ -32,6 +32,7 @@ import { enqueueReviewedFolderOperation } from "../src/local-folder-operation.ts
 import { FolderOutgoingCommitter } from "../src/folder-outgoing-committer.ts";
 import { MixedOutgoingCommitter } from "../src/mixed-outgoing-committer.ts";
 import { applyPendingFolderReview } from "../src/review-pending-folder.ts";
+import { findCommittedLegacy } from "../src/legacy-committed.ts";
 import { inspectFolderSnapshot } from "../src/folder-snapshot-history.ts";
 import { FolderSnapshotApplier } from "../src/folder-snapshot-applier.ts";
 import { ObservedPathJournal } from "../src/observed-path-journal.ts";
@@ -119,6 +120,9 @@ const editedEnvelope=await seal(key,editContext,edited);
 await reopened.enqueue({operationId:editContext.operationId,fileId:context.fileId,baseRevision:"1",kind:"put",protocolVersion:1,nonce:b64(editedEnvelope.nonce),ciphertext:b64(editedEnvelope.ciphertext)});
 assert.deepEqual(await new Uploader(reopened,transport).flush(),{sent:1,remaining:0});
 const recent=await second.history(context.fileId);assert.equal(recent[0].cursor,"2");
+const legacyEdit={operationId:editContext.operationId,fileId:context.fileId,baseRevision:"1",kind:"put",protocolVersion:1,nonce:b64(editedEnvelope.nonce),ciphertext:b64(editedEnvelope.ciphertext)};
+assert.equal(await findCommittedLegacy(legacyEdit,writerId,second,()=>{}),"2");
+await assert.rejects(findCommittedLegacy({...legacyEdit,operationId:crypto.randomUUID()},writerId,second,()=>{}),/requires reconciliation/);
 const older=await second.history(context.fileId,"2");assert.equal(older[0].cursor,"1");
 const restored=await prepareMarkdownRestore(secondKey,key,vault,await second.revision("1"),"2");
 await reopened.enqueue(restored);assert.deepEqual(await new Uploader(reopened,transport).flush(),{sent:1,remaining:0});

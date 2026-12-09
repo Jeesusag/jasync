@@ -31,6 +31,7 @@ import { ObservedPathJournal } from "./observed-path-journal.ts";
 import { LockedPathGuard } from "./locked-path-guard.ts";
 import { SyncCycle } from "./sync-cycle.ts";
 import { retryableSyncError } from "./retry.ts";
+import { findCommittedLegacy } from "./legacy-committed.ts";
 import { Uploader } from "./upload.ts";
 import type { AtomicStorage,PendingOperation } from "./queue";
 import type { CompatibleRevision,TransportV2 } from "./transport-v2";
@@ -118,7 +119,13 @@ export async function syncV2(options:SyncV2Options):Promise<void>{
     if(!attachment)throw new Error("Unsupported encrypted revision");await attachment.apply(revision);
   }};
   const conditionalSubmitter={submit:async(op:PendingOperation)=>{
-    if(op.protocolVersion!==2)throw new Error("Legacy queued operation requires reconciliation before version 2 upload");
+    if(op.protocolVersion!==2){
+      const cut=typeof transport.vaultCursor==="function"?await transport.vaultCursor():(await transport.snapshot()).cut;check();
+      assertRemoteCutNotBehind(downloads,cut);
+      await verifySnapshotCut(await snapshotStorage.read(),transport,true);check();
+      await verifyConfirmedRevision(downloads,transport);check();await verifyStagedRevision(downloads,transport);check();
+      return findCommittedLegacy(op,deviceId,transport,check);
+    }
     let cut:string|null=null;
     if(op.baseRevision==="0")cut=await checkInitialQueuedPathsV2(vaultId,configDir,[op],catalog,transport,keyFor,check);
     else if(op.payloadFormat===3){const change=await openPathOperation(contentKey,vaultId,pendingRevision(op),configDir);check();cut=change.type==="delete"?(typeof transport.vaultCursor==="function"?await transport.vaultCursor():(await transport.snapshot()).cut):await checkQueuedTargetV2(vaultId,configDir,{id:op.fileId,path:change.path,folder:false},catalog,transport,keyFor,check);}

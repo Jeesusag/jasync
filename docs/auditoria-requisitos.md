@@ -14,6 +14,8 @@ Cuando el diario de descarga sigue en el corte de una instantánea terminada, la
 
 Los ciclos también vuelven a consultar el corte guardado antes de intercambiar revisiones, incluso después de avanzar el cursor. El ciclo experimental versión 2 bloquea operaciones antiguas en cola en lugar de enviarlas sin precondición; falta implementar su reconciliación. La revisión manual que modifica datos o diarios también comprueba el corte y rechaza instantáneas incompletas; la comprobación no demuestra la historia intermedia.
 
+Si una operación antigua ya fue confirmada, el ciclo experimental puede identificarla por lectura del historial y confirmar la cola tras comparar sus bytes; no reenvía la operación. Las no encontradas siguen pendientes y requieren una conversión y recuperación seguras.
+
 | Requisito | Estado y trabajo pendiente |
 | --- | --- |
 | RF-01, RF-12 | Parcial: inicialización, invitaciones y credenciales por dispositivo existen. El flujo experimental conserva los datos antes del canje o de su cancelación, y pruebas sintéticas recuperaron respuestas perdidas; los registros pendientes anteriores siguen siendo recuperables si se recibió la respuesta. Faltan la revisión independiente de seguridad, la durabilidad real, la compatibilidad entre versiones y la experiencia entre dispositivos físicos; un servidor inaccesible o antiguo puede impedir confirmar una cancelación. QR es opcional. Véase [ADR 006](adr/006-vinculacion-reintentable.md). |
