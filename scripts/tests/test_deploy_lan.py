@@ -204,6 +204,16 @@ class DeployLanTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "duplicate"):
                     deploy.prepare(target, {})
 
+    def test_read_only_prepare_does_not_initialize_missing_deployment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "private"
+            with mock.patch.object(deploy, "assert_project_unoccupied") as check, mock.patch.object(deploy, "command") as command:
+                with self.assertRaisesRegex(RuntimeError, "no configuration was created"):
+                    deploy.prepare(target, {}, allow_create=False)
+                check.assert_not_called()
+                command.assert_not_called()
+                self.assertFalse(target.exists())
+
     def test_existing_project_or_missing_state_is_never_adopted(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "private"

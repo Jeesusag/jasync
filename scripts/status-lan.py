@@ -62,7 +62,7 @@ def main() -> None:
     with deploy.deployment_lock():
         env = {k: v for k, v in os.environ.items() if not k.startswith("JASYNC_")}
         deploy.verify_local_docker(env)
-        state = deploy.prepare(private, env, args.host)
+        state = deploy.prepare(private, env, args.host, allow_create=False)
         deploy.verify_project_owner(private, env)
         deploy.verify_existing_volume(env)
         compose = ["docker", "compose", "--env-file", str(private / "compose.env"), "-p", deploy.PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(private / "compose.override.yaml")]

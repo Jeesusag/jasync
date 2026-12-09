@@ -146,10 +146,12 @@ def verify_owner(owner, state):
             raise RuntimeError("owner credential verification failed")
 
 
-def prepare(private: Path, env, host=HOST):
+def prepare(private: Path, env, host=HOST, *, allow_create=True):
     private = private.parent.resolve(strict=True) / private.name
     state_path = private / "deployment.json"
     if not private.exists() and not private.is_symlink():
+        if not allow_create:
+            raise RuntimeError("deployment state is missing; no configuration was created")
         assert_project_unoccupied(env)
         command([sys.executable, str(ROOT / "scripts/prepare-private-secrets.py"), str(private)], env=env)
         api_port, proxy_port = available_ports()
