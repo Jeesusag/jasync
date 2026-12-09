@@ -15,6 +15,8 @@ Hay disponibilidad comunicada de Mac, Windows y iPhone; el iPad estará disponib
 
 Se preparó una bóveda exclusivamente ficticia en `/private/tmp/jasync-obsidian-jIARk6`, con el complemento empaquetado y una nota de prueba. Es almacenamiento temporal y puede desaparecer. Para volver a prepararla, ejecutar `npm run package` en `plugin/`, crear una bóveda vacía independiente y copiar los archivos indicados en el README. Las sumas del paquete local se verificaron, pero no autentican su procedencia.
 
+El paquete copiado corresponde al código del commit `89bc8f5`; solo sirve para la comprobación inicial de apertura. Antes de probar sincronización, preparar y verificar un paquete actualizado en bóvedas ficticias separadas de todos los dispositivos.
+
 Primera comprobación manual en Mac: en Obsidian abrir esa carpeta como una bóveda existente, verificar que solo contiene la nota ficticia, permitir complementos de la comunidad en esa bóveda y habilitar Jasync. Registrar si se carga, si aparecen sus comandos y si el reinicio conserva el estado; no vincular todavía una cuenta ni sincronizar una bóveda personal. El intento de acceso automatizado a la ventana agotó el tiempo de espera; esta comprobación sigue pendiente.
 
 Las pruebas cruzadas posteriores requieren un servidor de prueba aislado accesible desde los equipos, credenciales nuevas y bóvedas ficticias independientes. La preparación del servidor y los canales de red y TLS deben validarse antes de pedir que se conecten los dispositivos. No activar la barrera experimental de carpetas.

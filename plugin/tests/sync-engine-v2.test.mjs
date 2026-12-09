@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { syncV2,FolderReviewRequired } from "../src/sync-engine-v2.ts";
+import { syncMarkdown } from "../src/sync-engine.ts";
 import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { DownloadJournal } from "../src/download.ts";
 import { snapshotInflightV2,snapshotPendingV2 } from "../src/snapshot-bootstrap.ts";
@@ -39,6 +40,20 @@ async function fixture(){
   const options={vaultId:vault,deviceId:device,configDir:".obsidian",source,vault:vaultAdapter,storage,transport,deviceKey:key,isActive:()=>true,approveNew:true,binary,folderSource};
   return {options,storage,stores,files,folders,revisions,key,transport,folderSource};
 }
+
+test("separate engine and migration calls cannot concurrently open the same device journals",async()=>{
+  const f=await fixture();let unblock,started;
+  const wait=new Promise(resolve=>{unblock=resolve;}),entered=new Promise(resolve=>{started=resolve;});
+  f.transport.requireSyncCapabilities=async()=>{started();await wait;throw new Error("synthetic preflight failure");};
+  const first=syncV2(f.options);await entered;
+  await assert.rejects(syncV2({...f.options}),/Vault operation already in progress/);
+  await assert.rejects(syncMarkdown({...f.options}),/Vault operation already in progress/);
+  await assert.rejects(migrateLegacyFileV2({...f.options},crypto.randomUUID()),/Vault operation already in progress/);
+  const other=await fixture();other.options.deviceId="20000000-0000-4000-8000-000000000002";other.transport.requireSyncCapabilities=async()=>{throw new Error("other device reached preflight");};
+  await assert.rejects(syncV2(other.options),/other device reached preflight/);
+  unblock();await assert.rejects(first,/synthetic preflight failure/);
+  f.transport.requireSyncCapabilities=async()=>{throw new Error("lease released");};await assert.rejects(syncV2(f.options),/lease released/);
+});
 
 test("v2 cycle uploads files, verifies their bases and resumes incremental sync",async()=>{
   const f=await fixture();f.files.set("note.md","synthetic note");f.files.set("file.bin",Uint8Array.of(1,2,3));

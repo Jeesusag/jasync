@@ -2,6 +2,8 @@
 
 Jasync sigue siendo experimental. No usar bóvedas reales ni exponer el servidor públicamente.
 
+- Los ciclos versión 1 y 2 y la migración explícita de archivos impiden que otra de esas operaciones abra simultáneamente sus diarios para la misma bóveda y dispositivo dentro del mismo proceso JavaScript. Una prueba cubre instancias independientes, protocolos cruzados, otra identidad y liberación tras error. No es un bloqueo entre procesos o ventanas independientes, ni cubre todas las acciones manuales y eventos; sigue siendo necesario serializar la actividad de la bóveda.
+
 - La migración experimental de un adjunto conservó sus bytes nuevos y la base binaria cifrada en una prueba sintética. Otra prueba hizo fallar el archivado del ciphertext y verificó que no se solicitara la cancelación y que la operación continuara en cola; al recuperar almacenamiento, la migración pudo reintentarse. No son pruebas en Obsidian ni en dispositivos físicos.
 
 - Si una operación antigua ya confirmada actualiza el índice pero falla la confirmación de la cola, la migración puede reanudar usando la base cifrada archivada antes del intento. Una prueba sintética cubre ese fallo y comprueba que la ausencia de la base archivada detiene la recuperación sin descartar la operación. No se reconstruye la base a partir del índice nuevo ni del servidor; faltan pruebas físicas y validación del flujo de transición.

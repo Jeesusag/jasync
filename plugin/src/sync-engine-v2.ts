@@ -29,6 +29,7 @@ import { encodeBase64 } from "./base64.ts";
 import { recoverCancellation } from "./cancellation-recovery.ts";
 import { ObservedPathJournal } from "./observed-path-journal.ts";
 import { LockedPathGuard } from "./locked-path-guard.ts";
+import { claimVaultOperation } from "./vault-operation-lease.ts";
 import { SyncCycle } from "./sync-cycle.ts";
 import { retryableSyncError } from "./retry.ts";
 import { findCommittedLegacy } from "./legacy-committed.ts";
@@ -48,6 +49,10 @@ export class FolderReviewRequired extends Error{
 
 /** Experimental: the caller must serialize all vault work and negotiate v2 first. */
 export async function syncV2(options:SyncV2Options):Promise<void>{
+  const release=claimVaultOperation(options.vaultId,options.deviceId);
+  try{await runSyncV2(options);}finally{release();}
+}
+async function runSyncV2(options:SyncV2Options):Promise<void>{
   const {vaultId,deviceId,configDir,source,transport}=options,check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   check();let preflightError:unknown=null;
   try{await transport.requireSyncCapabilities();}catch(error){if(!retryableSyncError(error))throw error;preflightError=error;}check();

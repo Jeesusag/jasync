@@ -25,6 +25,7 @@ import { pendingOperationVersion } from "./pending-operation-version.ts";
 import { recoverCancellation } from "./cancellation-recovery.ts";
 import { ObservedPathJournal } from "./observed-path-journal.ts";
 import { LockedPathGuard } from "./locked-path-guard.ts";
+import { claimVaultOperation } from "./vault-operation-lease.ts";
 import type { AtomicStorage } from "./queue";
 import type { MarkdownVault } from "./apply-markdown";
 import type { LocalSource } from "./local-upload";
@@ -45,6 +46,10 @@ export type SyncEngineOptions={
 
 /** One engine instance owns a vault. It does not infer deletions or moves. */
 export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
+  const release=claimVaultOperation(options.vaultId,options.deviceId);
+  try{await runSyncMarkdown(options);}finally{release();}
+}
+async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
   const {vaultId,deviceId,configDir,source,transport}=options;
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   const storage=(prefix:string):AtomicStorage=>{

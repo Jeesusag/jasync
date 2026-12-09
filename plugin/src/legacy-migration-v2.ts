@@ -7,12 +7,17 @@ import { ObservedPathJournal } from "./observed-path-journal.ts";
 import { LockedPathGuard } from "./locked-path-guard.ts";
 import { preserveOperation } from "./preserved-operation.ts";
 import { migrateLegacyOperation } from "./legacy-migration.ts";
+import { claimVaultOperation } from "./vault-operation-lease.ts";
 import type { AtomicStorage } from "./queue";
 import type { SyncV2Options } from "./sync-engine-v2";
 
 /** Explicit file-only migration. The owner must serialize all vault work and
  * journal instances, and must have completed the version 2 server transition. */
 export async function migrateLegacyFileV2(options:SyncV2Options,operationId:string):Promise<"migrated"|"committed">{
+  const release=claimVaultOperation(options.vaultId,options.deviceId);
+  try{return await runLegacyMigration(options,operationId);}finally{release();}
+}
+async function runLegacyMigration(options:SyncV2Options,operationId:string):Promise<"migrated"|"committed">{
   const {vaultId,deviceId,configDir,transport}=options,check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   const storage=(name:string):AtomicStorage=>{const raw=options.storage(name);return {read:async()=>{check();const value=await raw.read();check();return value;},replace:async value=>{check();await raw.replace(value);check();}};};
   check();await transport.requireSyncCapabilities();check();

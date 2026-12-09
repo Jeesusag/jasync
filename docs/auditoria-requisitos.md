@@ -22,6 +22,8 @@ Pruebas sintéticas recuperaron la base de borrados y movimientos migrados y con
 
 La migración también rechaza un servidor cuyo cursor precede el diario local o la base en cola y vuelve a comprobarlo antes de sustituirla. Un cursor suficiente no demuestra continuidad completa del historial; faltan reconciliación de divergencias y ensayos físicos.
 
+Los dos ciclos y la migración explícita de archivos comparten una exclusión por bóveda y dispositivo dentro del proceso JavaScript. No cubre procesos separados, ventanas independientes ni todas las acciones manuales; no equivale a un bloqueo del sistema de archivos.
+
 Ante un fallo después de actualizar el índice de una operación ya confirmada, la recuperación reutiliza la base cifrada previamente archivada; si falta, conserva la cola y se detiene. La evidencia es sintética y el flujo sigue sin estar integrado en la interfaz.
 
 | Requisito | Estado y trabajo pendiente |
