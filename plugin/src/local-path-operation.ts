@@ -11,6 +11,7 @@ import type { SyncEngineOptions } from "./sync-engine";
 import { encodeBase64 } from "./base64.ts";
 import { snapshotPending } from "./snapshot-bootstrap.ts";
 import { excludedPath } from "./scan.ts";
+import { pathBaseFingerprint } from "./path-base-fingerprint.ts";
 
 /** Caller supplies a complete loaded-vault listing and exact current bytes. */
 export interface PathOperationSource {
@@ -115,13 +116,13 @@ async function enqueueFolderChange(source:PathOperationSource,catalog:EncryptedC
     entries=live;
   }
   if(!entries.length)throw new Error("No tracked descendants; empty folders are not synchronized");
-  const operations:PendingOperation[]=[],bases:IndexEntry[]=[];
+  const operations:PendingOperation[]=[],bases:Array<{fileId:string;path:string;revision:string;fingerprint:string}>=[];
   let ciphertextChars=0;
   for(const entry of entries){
     const change:ExplicitPathChange=to===null?{type:"delete",path:entry.path}:{type:"move",from:entry.path,to:to+entry.path.slice(from.length)};
     const {operation,base}=await preparePathChange(source,catalog,indexFor,journal,key,vaultId,change,configDir,snapshot,v2);
     ciphertextChars+=operation.ciphertext.length;if(ciphertextChars>40_000_000)throw new Error("Folder move exceeds the encrypted batch size limit");
-    operations.push(operation);bases.push(base);
+    operations.push(operation);bases.push({fileId:base.fileId,path:base.path,revision:base.revision,fingerprint:await pathBaseFingerprint(base.content)});
   }
   // Preparing encrypted operations can take time. Do not queue deletion if
   // any descendant, including an untracked one, reappeared during preparation.
@@ -137,7 +138,7 @@ async function enqueueFolderChange(source:PathOperationSource,catalog:EncryptedC
   // checks. A changed base must not be submitted as an old deletion intent.
   for(let i=0;i<entries.length;i++){
     const entry=entries[i],base=await (await indexFor(entry.fileId)).get();
-    if(!base || base.deleted || base.fileId!==bases[i].fileId || base.path!==bases[i].path || base.revision!==bases[i].revision || base.content!==bases[i].content)throw new Error("Folder operation base changed; review required");
+    if(!base || base.deleted || base.fileId!==bases[i].fileId || base.path!==bases[i].path || base.revision!==bases[i].revision || await pathBaseFingerprint(base.content)!==bases[i].fingerprint)throw new Error("Folder operation base changed; review required");
     if(to!==null){
       const format=entry.path.toLowerCase().endsWith(".md")?"markdown":"attachment";
       if(await source.readContent(to+entry.path.slice(from.length),format)!==base.content)throw new Error("Moved file changed; review required");
