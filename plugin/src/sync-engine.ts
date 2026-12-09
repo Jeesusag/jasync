@@ -1,6 +1,6 @@
 import { requireLegacyOperation } from "./queue.ts";
 import { OperationJournal } from "./queue.ts";
-import { DownloadJournal,Downloader,assertRemoteCutNotBehind } from "./download.ts";
+import { DownloadJournal,Downloader,assertRemoteCutNotBehind,verifyStagedRevision } from "./download.ts";
 import { EncryptedCatalog } from "./catalog.ts";
 import { EncryptedIndex } from "./encrypted-index.ts";
 import { EncryptedApplyIntent } from "./apply-intent.ts";
@@ -120,6 +120,7 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
     check();
     if(cut===null)throw new Error("Initial inventory cut unavailable");
     assertRemoteCutNotBehind(downloads,cut);
+    await verifyStagedRevision(downloads,cursor=>transport.revision(cursor));check();
     return transport.submitConditional(op,cut);
   }},committer);
   const snapshotRaw=await snapshotStorage.read();checkSnapshotCheckpoint(snapshotRaw,downloads.snapshot().cursor,downloadWasAbsent);

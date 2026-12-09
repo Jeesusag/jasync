@@ -132,6 +132,18 @@ test("a rolled-back server cursor cannot receive a queued content edit",async()=
   const out=a.options.storage(`out-${devices[0].replaceAll("-","")}`),pending=await (await OperationJournal.load(out)).pending();
   assert.equal(pending.length,1);assert.equal(pending[0].baseRevision,"2");assert.equal(revisions.length,1);assert.equal(a.vault.files.get("note.md"),"local after rollback");
 });
+test("changed staged server revision blocks upload and keeps both journals",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients;
+  a.vault.files.set("base.md","base");await syncMarkdown(a.options);await syncMarkdown(b.options);
+  b.transport.offline=true;b.vault.files.set("base.md","local edit");await assert.rejects(syncMarkdown(b.options),TransportError);
+  a.vault.files.set("other.md","remote");await syncMarkdown(a.options);assert.equal(revisions.length,2);
+  const suffix=devices[1].replaceAll("-",""),out=b.options.storage(`out-${suffix}`),input=b.options.storage(`in-${suffix}`);
+  const pending=await (await OperationJournal.load(out)).pending(),incoming=await DownloadJournal.load(input),staged={...revisions[1]};
+  await incoming.stage(staged);revisions[1]={...staged,ciphertext:(staged.ciphertext[0]==="A"?"B":"A")+staged.ciphertext.slice(1)};
+  b.transport.offline=false;await assert.rejects(syncMarkdown(b.options),/differs from staged/);
+  assert.deepEqual(await (await OperationJournal.load(out)).pending(),pending);assert.deepEqual((await DownloadJournal.load(input)).snapshot().inflight,staged);
+  assert.equal(revisions.length,2);assert.equal(b.vault.files.get("base.md"),"local edit");
+});
 
 test("snapshot reconstructs latest files, moves and tombstones, resumes failures and catches concurrent changes",async()=>{
   const {clients,revisions}=await setup(),[a,b]=clients;

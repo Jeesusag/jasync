@@ -73,4 +73,6 @@ El transporte versión 1 valida que el cursor confirmado supere la base también
 
 La migración 015 amplía la barrera de cursor a toda nueva revisión versión 2; conserva ediciones históricas y reintentos confirmados. Se probó la actualización desde 014 y el rechazo de un escritor sin condición, además de respaldo/restauración sintéticos. La condición sigue siendo opcional para versión 1 y falta la transición operativa.
 
-Los ciclos detienen envíos condicionados si el cursor del servidor retrocede por debajo del diario de descargas, incluida una revisión preparada. No detectan una historia divergente con cursor igual o mayor; siguen pendientes identidad de historia y recuperación operativa.
+Los ciclos detienen envíos condicionados si el cursor del servidor retrocede por debajo del diario de descargas, incluida una revisión preparada. El cursor por sí solo no detecta una historia divergente con valor igual o mayor; siguen pendientes identidad de historia y recuperación operativa.
+
+Si hay una revisión preparada, los ciclos la contrastan con la revisión individual del servidor antes de enviar y el descargador antes de aplicarla cuando el transporte ofrece esa lectura. Una prueba conserva ambos diarios ante ciphertext diferente. No se verifica así el historial ya confirmado y hay una lectura adicional por revisión; faltan identidad durable, mediciones y recuperación operativa.

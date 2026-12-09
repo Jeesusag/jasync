@@ -77,13 +77,21 @@ export class DownloadJournal<T extends CompatibleRevision=RemoteRevision> {
   }
 }
 
-export interface ChangeSource<T extends CompatibleRevision=RemoteRevision> { changes(after:string):Promise<T[]> }
+export interface ChangeSource<T extends CompatibleRevision=RemoteRevision> { changes(after:string):Promise<T[]>; revision?(cursor:string):Promise<T> }
 /** Do not upload to a server whose observed cursor precedes durable local
  * download progress, including a revision already staged for application. */
 export function assertRemoteCutNotBehind<T extends CompatibleRevision>(journal:DownloadJournal<T>,cut:string):void {
   if(!validCursor(cut))throw new Error("Invalid remote cursor");
   const state=journal.snapshot(),minimum=state.inflight?.cursor??state.cursor;
   if(BigInt(cut)<BigInt(minimum))throw new Error("Server cursor is behind local download journal; recovery required");
+}
+/** A staged revision is durable local evidence. Refuse to apply or upload
+ * when the server no longer returns exactly the same encrypted revision. */
+export async function verifyStagedRevision<T extends CompatibleRevision>(journal:DownloadJournal<T>,read:(cursor:string)=>Promise<T>):Promise<void>{
+  const staged=journal.snapshot().inflight;
+  if(!staged)return;
+  const remote=await read(staged.cursor);
+  if(!validCompatibleRevision(remote) || remote.cursor!==staged.cursor || remote.file_id!==staged.file_id || remote.operation_id!==staged.operation_id || remote.device_id!==staged.device_id || remote.base_revision!==staged.base_revision || remote.kind!==staged.kind || remote.protocol_version!==staged.protocol_version || remote.nonce!==staged.nonce || remote.ciphertext!==staged.ciphertext || (remote.protocol_version===2 && (staged.protocol_version!==2 || remote.payload_format!==staged.payload_format)))throw new Error("Server revision differs from staged download; recovery required");
 }
 export interface RevisionApplier<T extends CompatibleRevision=RemoteRevision> {
   /** Must authenticate before mutation, durably preserve conflicts, and be idempotent across restart. */
@@ -117,6 +125,7 @@ export class Downloader<T extends CompatibleRevision=RemoteRevision> {
           revision=page[0];await this.journal.stage(revision);
         }
         if(!revision)throw new Error("Missing staged revision");
+        if(this.source.revision)await verifyStagedRevision(this.journal,cursor=>this.source.revision!(cursor));
         const revisionCursor=revision.cursor;
         await this.applier.apply(revision);
         await this.journal.commit(revisionCursor);

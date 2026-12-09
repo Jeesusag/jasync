@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DownloadJournal,Downloader,assertRemoteCutNotBehind } from "../src/download.ts";
+import { DownloadJournal,Downloader,assertRemoteCutNotBehind,verifyStagedRevision } from "../src/download.ts";
 
 const revision={cursor:"1",file_id:"40000000-0000-4000-8000-000000000001",operation_id:"30000000-0000-4000-8000-000000000001",device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
 class Storage {data=null; writes=0; failAt=0;async read(){return this.data;}async replace(value){this.writes++;if(this.writes===this.failAt)throw new Error("disk full");this.data=value;}}
@@ -15,6 +15,19 @@ test("a server cut cannot precede committed or staged download progress",async()
   await journal.commit("1");assert.throws(()=>assertRemoteCutNotBehind(journal,"0"),/behind/);
   assert.throws(()=>assertRemoteCutNotBehind(journal,"01"),/Invalid remote cursor/);
   assert.doesNotThrow(()=>assertRemoteCutNotBehind(journal,"2"));
+});
+test("a changed staged revision blocks application and remains available for recovery",async()=>{
+  const storage=new Storage(),journal=await DownloadJournal.load(storage);let altered=true,applied=0;
+  const remote={changes:async cursor=>cursor==="0"?[revision]:[],revision:async()=>altered?{...revision,ciphertext:"AQAAAAAAAAAAAAAAAAAAAA=="}:revision};
+  await assert.rejects(new Downloader(journal,remote,{apply:async()=>{applied++;}}).drain(),/differs from staged/);
+  assert.equal(applied,0);assert.deepEqual((await DownloadJournal.load(storage)).snapshot().inflight,revision);
+  await assert.rejects(verifyStagedRevision(journal,async()=>({...revision,device_id:"20000000-0000-4000-8000-000000000002"})),/differs from staged/);
+  altered=false;assert.equal(await new Downloader(journal,remote,{apply:async()=>{applied++;}}).drain(),1);assert.equal(applied,1);assert.equal(journal.snapshot().cursor,"1");
+});
+test("v2 staged revision verification rejects a changed authenticated format",async()=>{
+  const journal=await DownloadJournal.loadV2(new Storage());await journal.stage(v2);
+  await assert.rejects(verifyStagedRevision(journal,async()=>({...v2,payload_format:3})),/differs from staged/);
+  assert.deepEqual(journal.snapshot().inflight,v2);
 });
 
 test("v2 download journal fences downgrade and retries staged work after a crash",async()=>{
