@@ -45,6 +45,23 @@ test("v2 staged revision verification rejects a changed authenticated format",as
   assert.deepEqual(journal.snapshot().inflight,v2);
 });
 
+test("history changes during application leave the old cursor and staged revision recoverable",async()=>{
+  for(const protocol of [1,2])for(const changed of ["confirmed","staged"]){
+    const storage=new Storage(),journal=protocol===1?await DownloadJournal.load(storage):await DownloadJournal.loadV2(storage);
+    const first=protocol===1?revision:v2,second={...first,cursor:"2",base_revision:"1",operation_id:"30000000-0000-4000-8000-000000000002"};
+    await journal.stage(first);await journal.commit("1");let divergent=false,applied=0;
+    const remote={changes:async cursor=>cursor==="1"?[second]:[],revision:async cursor=>{
+      const item=cursor==="1"?first:second;
+      return divergent && ((changed==="confirmed" && cursor==="1") || (changed==="staged" && cursor==="2"))?{...item,operation_id:crypto.randomUUID()}:item;
+    }};
+    await assert.rejects(new Downloader(journal,remote,{apply:async()=>{applied++;divergent=true;}}).drain(),/differs from (confirmed|staged)/);
+    const reopened=protocol===1?await DownloadJournal.load(storage):await DownloadJournal.loadV2(storage);
+    assert.equal(reopened.snapshot().cursor,"1");assert.deepEqual(reopened.snapshot().inflight,second);
+    divergent=false;assert.equal(await new Downloader(reopened,remote,{apply:async()=>{applied++;}}).drain(),1);
+    assert.equal(reopened.snapshot().cursor,"2");assert.equal(applied,2);
+  }
+});
+
 test("v2 download journal fences downgrade and retries staged work after a crash",async()=>{
   const storage=new Storage(),journal=await DownloadJournal.loadV2(storage);
   assert.equal(JSON.parse(storage.data).protocol,2);

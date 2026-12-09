@@ -160,6 +160,13 @@ export class Downloader<T extends CompatibleRevision=RemoteRevision> {
         if(this.source.revision)await verifyStagedRevision(this.journal,{revision:cursor=>this.source.revision!(cursor),...(this.source.verifyRevision?{verifyRevision:item=>this.source.verifyRevision!(item)}:{})});
         const revisionCursor=revision.cursor;
         await this.applier.apply(revision);
+        // Applying can await storage or user-visible filesystem operations.
+        // If the server was restored during that interval, retain the staged
+        // revision and old checkpoint for recovery instead of advancing it.
+        if(this.source.revision){
+          await verifyConfirmedRevision(this.journal,{revision:cursor=>this.source.revision!(cursor)});
+          await verifyStagedRevision(this.journal,{revision:cursor=>this.source.revision!(cursor),...(this.source.verifyRevision?{verifyRevision:item=>this.source.verifyRevision!(item)}:{})});
+        }
         await this.journal.commit(revisionCursor);
         applied++;
       }
