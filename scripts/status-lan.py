@@ -3,6 +3,7 @@
 import argparse
 import http.client
 import importlib.util
+import ipaddress
 import os
 from pathlib import Path
 import secrets
@@ -14,6 +15,9 @@ ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("jasync_deploy_status", ROOT / "scripts/deploy-lan.py")
 deploy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deploy)
+tls_spec = importlib.util.spec_from_file_location("jasync_status_tls", ROOT / "scripts/enable-lan-tls.py")
+tls = importlib.util.module_from_spec(tls_spec)
+tls_spec.loader.exec_module(tls)
 
 
 def verify_origins(api_port: int, origins: list[str]) -> None:
@@ -38,7 +42,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--private-dir", type=Path, default=Path.home() / ".jasync-lan")
     parser.add_argument("--host", default=deploy.HOST)
+    parser.add_argument("--tls-address", help="dirección IPv4 privada de la ruta HTTPS")
+    parser.add_argument("--tls-port", type=int, help="puerto de la ruta HTTPS")
     args = parser.parse_args()
+    if (args.tls_address is None) != (args.tls_port is None):
+        raise ValueError("indica tanto --tls-address como --tls-port")
+    if args.tls_address is not None:
+        address = ipaddress.ip_address(args.tls_address)
+        networks = tuple(ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+        if address.version != 4 or not any(address in network for network in networks) or not 1 <= args.tls_port <= 65535:
+            raise ValueError("indica una dirección IPv4 privada y un puerto válido")
     if sys.platform != "linux" or os.getuid() == 0:
         raise ValueError("ejecuta el diagnóstico como el propietario no root en Linux")
     requested = args.private_dir.absolute()
@@ -64,9 +77,15 @@ def main() -> None:
         deploy.verify_proxy(state)
         origins = deploy.origin_config.read(private)
         verify_origins(state["api_port"], origins)
+        if args.tls_address is not None:
+            tls.check_https(str(address), args.tls_port, state["host"])
     print("Base y API en ejecución; autenticación y ruta Nginx local verificadas.")
     print(f"Política CORS local comprobada para {len(origins)} origen(es) configurado(s) y un origen no permitido.")
-    print("Esta comprobación no verifica DNS, HTTPS, firewall ni acceso desde dispositivos.")
+    if args.tls_address is not None:
+        print("HTTPS privado responde y el servidor confía en el certificado para el nombre configurado.")
+        print("Esta comprobación no verifica DNS, firewall, WSS ni acceso y confianza desde dispositivos.")
+    else:
+        print("Esta comprobación no verifica DNS, HTTPS, firewall ni acceso desde dispositivos.")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 import importlib.util
 from contextlib import nullcontext
+import io
 import base64
 import json
 import os
@@ -28,6 +29,27 @@ status = load("status_lan", "status-lan.py")
 
 
 class DeployLanTests(unittest.TestCase):
+    def test_status_optional_https_checks_private_route_with_configured_hostname(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            private = Path(tmp) / "private"
+            private.mkdir()
+            (private / "deployment.json").write_text("{}")
+            args = ["status-lan.py", "--private-dir", str(private), "--tls-address", "172.16.17.206", "--tls-port", "19443"]
+            state = {"api_port": 18787, "host": "obsidiansync.example.test"}
+            result = subprocess.CompletedProcess([], 0, stdout="container-id\n")
+            with mock.patch.object(status.sys, "argv", args), mock.patch.object(status.sys, "platform", "linux"), mock.patch.object(status.deploy.os, "getuid", return_value=1000), mock.patch.object(status.deploy, "deployment_lock", return_value=nullcontext()), mock.patch.object(status.deploy, "verify_local_docker"), mock.patch.object(status.deploy, "prepare", return_value=state), mock.patch.object(status.deploy, "verify_project_owner"), mock.patch.object(status.deploy, "verify_existing_volume"), mock.patch.object(status.deploy, "command", return_value=result), mock.patch.object(status.deploy, "read_owner", return_value={"synthetic": True}), mock.patch.object(status.deploy, "verify_owner"), mock.patch.object(status.deploy, "verify_proxy"), mock.patch.object(status.deploy.origin_config, "read", return_value=[]), mock.patch.object(status, "verify_origins"), mock.patch.object(status.tls, "check_https") as check, mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                status.main()
+                check.assert_called_once_with("172.16.17.206", 19443, "obsidiansync.example.test")
+                self.assertIn("no verifica DNS, firewall, WSS", output.getvalue())
+                self.assertIn("desde dispositivos", output.getvalue())
+
+    def test_status_rejects_incomplete_or_non_private_https_target(self):
+        for args in [["--tls-address", "172.16.17.206"], ["--tls-port", "19443"], ["--tls-address", "8.8.8.8", "--tls-port", "19443"], ["--tls-address", "172.16.17.206", "--tls-port", "65536"]]:
+            with self.subTest(args=args), mock.patch.object(status.sys, "argv", ["status-lan.py", *args]), mock.patch.object(status.tls, "check_https") as check:
+                with self.assertRaises(ValueError):
+                    status.main()
+                check.assert_not_called()
+
     def test_status_checks_configured_and_unconfigured_origins_without_credentials(self):
         seen = []
         class Response:
