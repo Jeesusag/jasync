@@ -2,6 +2,7 @@ import importlib.util
 from contextlib import nullcontext
 import base64
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -174,6 +175,18 @@ class DeployLanTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "not initialized"):
                     enable_tls.main()
                 command.assert_not_called()
+
+    def test_tls_rejects_a_caller_supplied_inherited_lock(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(enable_tls.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(enable_tls.sys, "platform", "linux"), mock.patch.object(enable_tls.os, "getuid", return_value=1001):
+            args = ["enable-lan-tls.py", "--address", "172.16.0.20", "--port", "18443", "--certificate", "/test/cert.pem", "--key", "/test/key.pem"]
+            with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(enable_tls.sys, "argv", args), mock.patch.object(enable_tls, "enable") as enable:
+                # Patch the fstat ownership only for this synthetic non-root check.
+                with mock.patch.object(enable_tls.os, "getuid", return_value=os.stat(tmp).st_uid):
+                    with enable_tls.deploy.deployment_lock() as fd:
+                        os.environ["JASYNC_DEPLOY_LOCK_FD"] = str(fd)
+                        with self.assertRaisesRegex(RuntimeError, "already running"):
+                            enable_tls.main()
+                        enable.assert_not_called()
 
 
 if __name__ == "__main__":

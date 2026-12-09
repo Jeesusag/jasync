@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- La activación HTTPS independiente descarta un descriptor de bloqueo suministrado por el entorno y obtiene su propio bloqueo. Una prueba sintética verificó que no ejecuta el instalador cuando otro despliegue lo mantiene; pasaron 29 pruebas Python. La coordinación sigue limitada al mismo usuario y no sustituye la comprobación en el servidor Ubuntu.
+
 - Un inspector experimental de solo lectura autentica una creación de carpeta en cola y su colisión remota, y vuelve a comprobar la cola, cancelación y catálogo antes de devolver sus identidades y rutas. Una prueba simula una cancelación durante la consulta y conserva la operación; otra verificó las dos identidades contra API y PostgreSQL aislados sin cambiar la cola. Pasaron 479 pruebas, tipos, compilación e integración. El resultado remoto es una instantánea que puede cambiar; el inspector aún no está conectado a la interfaz ni resuelve o cancela la colisión, y las carpetas siguen desactivadas.
 
 - Una integración con API y PostgreSQL aislados intercaló creaciones de la misma carpeta desde dos credenciales después de un inventario. El servidor rechazó el cursor obsoleto, el cliente conservó los bytes de la operación local y el reintento detectó la colisión. También pasaron las pruebas de migraciones, almacenamiento, API y administración. La prueba no resuelve la colisión ni activa carpetas, y no sustituye las pruebas en dispositivos físicos.
