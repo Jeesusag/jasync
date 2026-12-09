@@ -6,7 +6,7 @@ import { TransportV2 } from "../src/transport-v2.ts";
 import { RevisionConflictError } from "../src/transport.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { Uploader } from "../src/upload.ts";
-import { DownloadJournal } from "../src/download.ts";
+import { DownloadJournal,Downloader } from "../src/download.ts";
 import { EncryptedFolderIndex } from "../src/encrypted-folder-index.ts";
 import { EncryptedCatalog } from "../src/catalog.ts";
 import { FolderRevisionApplier,previewFolderRevision } from "../src/folder-revision-applier.ts";
@@ -85,6 +85,22 @@ assert.deepEqual(await new Uploader(reopened,guarded,committer(reopened)).flush(
 assert.equal((await (await sendIndex(op.fileId)).get()).revision,"1");
 const revision=await transport.revision("1");
 assert.deepEqual(await transport.changes("0"),[revision]);
+// Keep staged evidence if a digest comparison fails after local application.
+// The server and database remain unchanged; the client-side proxy simulates a
+// divergent comparison while still calling the real HTTP digest endpoint.
+const divergenceStore=empty(),divergenceDownload=await DownloadJournal.loadV2(divergenceStore);let diverge=false,applications=0;
+const divergenceTransport={revision:id=>transport.revision(id),changes:id=>transport.changes(id),verifyRevision:item=>transport.verifyRevision(diverge?{...item,operation_id:crypto.randomUUID()}:item)};
+const divergenceApply={apply:async item=>{assert.deepEqual(await openFolderOperationV2(key,vault,item),payload);applications++;diverge=true;}};
+await assert.rejects(new Downloader(divergenceDownload,divergenceTransport,divergenceApply).drain(),/differs from staged/);
+let divergenceReopened=await DownloadJournal.loadV2(divergenceStore);assert.equal(divergenceReopened.snapshot().cursor,"0");assert.deepEqual(divergenceReopened.snapshot().inflight,revision);
+diverge=false;await new Downloader(divergenceReopened,divergenceTransport,{apply:async item=>{assert.deepEqual(await openFolderOperationV2(key,vault,item),payload);applications++;}}).drain();
+assert.equal(divergenceReopened.snapshot().cursor,"1");assert.equal(applications,2);
+const divergenceSnapshot=empty(),snapshotDownload=await DownloadJournal.loadV2(empty()),snapshotQueue=await OperationJournal.load(empty());diverge=false;applications=0;
+const snapshotTransport={snapshot:(...args)=>transport.snapshot(...args),revision:id=>transport.revision(id),vaultCursor:()=>transport.vaultCursor(),verifyRevision:divergenceTransport.verifyRevision};
+await assert.rejects(bootstrapSnapshotV2(divergenceSnapshot,snapshotDownload,snapshotQueue,snapshotTransport,divergenceApply),/differs from staged/);
+assert.equal(snapshotDownload.snapshot().cursor,"0");assert.deepEqual(snapshotInflightV2(divergenceSnapshot.data),revision);assert.equal(await snapshotQueue.confirmedBase(revision.file_id),"0");
+diverge=false;await bootstrapSnapshotV2(divergenceSnapshot,snapshotDownload,snapshotQueue,snapshotTransport,{apply:async item=>{assert.deepEqual(await openFolderOperationV2(key,vault,item),payload);applications++;}});
+assert.equal(snapshotDownload.snapshot().cursor,"1");assert.equal(applications,2);
 const unrelated=await sealFolderOperationV2(key,vault,device,"ea000000-0000-4000-8000-000000000007","0",{version:4,type:"folder",action:"create",path:"synthetic-other"});
 await reopened.enqueue(unrelated);
 const incoming={data:null,writes:0,failAt:3,async read(){return this.data;},async replace(value){if(++this.writes===this.failAt)throw new Error("synthetic disk failure");this.data=value;}};
