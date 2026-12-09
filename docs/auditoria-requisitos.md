@@ -18,6 +18,8 @@ Si una operación antigua ya fue confirmada, el ciclo experimental puede identif
 
 Existe un coordinador experimental de conversión con intención y reemplazo durable; requiere archivado verificado proporcionado por el llamador y validación completa del contenido. Un adaptador experimental de archivos usa el archivador cifrado real y conserva la base; todavía no está conectado al complemento ni al flujo de transición, y las carpetas antiguas siguen bloqueadas. No se considera completada la migración.
 
+Pruebas sintéticas recuperaron la base de borrados y movimientos migrados y conservaron la operación cuando un evento de ruta llegó durante la cancelación. La barrera depende de serialización externa y no es una transacción con el sistema de archivos.
+
 | Requisito | Estado y trabajo pendiente |
 | --- | --- |
 | RF-01, RF-12 | Parcial: inicialización, invitaciones y credenciales por dispositivo existen. El flujo experimental conserva los datos antes del canje o de su cancelación, y pruebas sintéticas recuperaron respuestas perdidas; los registros pendientes anteriores siguen siendo recuperables si se recibió la respuesta. Faltan la revisión independiente de seguridad, la durabilidad real, la compatibilidad entre versiones y la experiencia entre dispositivos físicos; un servidor inaccesible o antiguo puede impedir confirmar una cancelación. QR es opcional. Véase [ADR 006](adr/006-vinculacion-reintentable.md). |

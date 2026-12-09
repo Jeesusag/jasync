@@ -65,7 +65,7 @@ const migrationJournal=await OperationJournal.load(empty()),migrationDownload=aw
 const migrationOld=await sealPendingEnvelope(key,{vaultId:vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"migration.md","content":"synthetic"}'));
 await migrationJournal.enqueue(migrationOld);let archivedMigration;
 const migrationCommitter={prepare:async item=>{await inspectPendingPayload(key,vault,item,version=>assert.equal(version,1),device);},commit:async()=>{throw new Error("unexpected");}};
-assert.equal(await migrateLegacyOperation({journal:migrationJournal,download:migrationDownload,snapshot:empty(),source:transport,committer:migrationCommitter,archive:async item=>{archivedMigration={...item};},key,vaultId:vault,deviceId:device,operationId:migrationOld.operationId,isActive:()=>true}),"migrated");
+assert.equal(await migrateLegacyOperation({journal:migrationJournal,download:migrationDownload,snapshot:empty(),source:transport,committer:migrationCommitter,guard:async()=>{},archive:async item=>{archivedMigration={...item};},key,vaultId:vault,deviceId:device,operationId:migrationOld.operationId,isActive:()=>true}),"migrated");
 assert.deepEqual(archivedMigration,migrationOld);assert.equal((await migrationJournal.pending())[0].protocolVersion,2);
 const migrationStores=new Map(),migrationSuffix=device.replaceAll("-","");
 const migrationStorage=name=>{if(!migrationStores.has(name))migrationStores.set(name,empty());return migrationStores.get(name);};
