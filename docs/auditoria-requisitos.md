@@ -68,3 +68,5 @@ El ciclo versión 1 comprueba ahora destinos de movimientos y restauraciones y c
 Los ciclos versión 1 y 2 condicionan también las ediciones de contenido y recuperan reintentos con acuse perdido en pruebas sintéticas. El servidor aún acepta ciertas escrituras sin condición y consultar el corte puede transferir una revisión completa; faltan obligatoriedad compatible y mediciones.
 
 Una consulta autenticada compacta evita transferir revisiones para leer el cursor en ediciones y borrados cuando el servidor la implementa; existe compatibilidad por snapshot solo ante 404. Los inventarios de destinos siguen completos y faltan mediciones en dispositivos reales.
+
+El transporte versión 1 valida que el cursor confirmado supere la base también cuando utiliza huellas compactas; la cola conserva su propia comprobación. Se probó que respuestas iguales o anteriores dejan la operación pendiente.

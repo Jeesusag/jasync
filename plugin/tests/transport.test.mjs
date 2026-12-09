@@ -58,6 +58,17 @@ test("ambiguous revision acknowledgements never confirm queued operations",async
   response={status:200,text:' { "cursor" : "1" }\n'};
   assert.equal((await uploader.flush()).sent,1);assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[]);
 });
+test("compact acknowledgements cannot confirm a cursor at or behind the operation base",async()=>{
+  const edited={...op,baseRevision:"2"},storage={data:null,async read(){return this.data;},async replace(value){this.data=value;}};
+  const journal=await OperationJournal.load(storage);await journal.advanceBase(edited.fileId,"2");await journal.enqueue(edited);let cursor="1",reads=0;
+  const transport=new Transport("https://example.test",vault,token,async request=>{
+    if(request.url.endsWith("/capabilities"))return {status:200,text:'{"version":1,"revision_protocol":1,"snapshot":1,"operation_cancellation":1,"revision_digest":1}'};
+    if(request.method==="POST")return {status:200,text:JSON.stringify({cursor})};
+    reads++;return {status:200,text:JSON.stringify({cursor,digest:"A".repeat(43)+"="})};
+  },false,device);
+  await transport.requireSyncCapabilities();const uploader=new Uploader(journal,transport);
+  for(cursor of ["1","2"]){await assert.rejects(uploader.flush(),/Invalid server response/);assert.equal(reads,0);assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[edited]);}
+});
 test("readback errors or a different confirmed revision preserve the queued ciphertext",async()=>{
   const storage={data:null,async read(){return this.data;},async replace(value){this.data=value;}};
   const journal=await OperationJournal.load(storage);await journal.enqueue(op);let readback=confirmed,fail=false,posts=[];

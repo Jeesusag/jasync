@@ -202,12 +202,14 @@ export class Transport {
   }
   private async submitWithCursor(op:PendingOperation,expectedCursor?:string):Promise<string>{
     requireLegacyOperation(op);
+    if(!validCursor(op.baseRevision))throw new Error("Invalid queued operation base");
     const body = JSON.stringify({operation_id:op.operationId,file_id:op.fileId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
     let result:unknown;
     try{result=await this.call("POST","operations",body,false,true,false,expectedCursor);}
     catch(error){if(error instanceof TransportError && error.status===409)throw new RevisionConflictError();throw error;}
     if (!result || typeof result !== "object" || !validCursor((result as {cursor?: unknown}).cursor) || (result as {cursor:string}).cursor === "0") throw new Error("Invalid server response");
     const cursor=(result as {cursor:string}).cursor;
+    if(BigInt(cursor)<=BigInt(op.baseRevision))throw new Error("Invalid server response");
     if(this.digestAvailable && this.device!==undefined){
       let response:unknown;
       try{response=await this.call("GET",`revisions/${cursor}/digest`,undefined,false,false,true);}
