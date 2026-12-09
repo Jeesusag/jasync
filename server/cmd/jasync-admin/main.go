@@ -112,6 +112,30 @@ func initialize(ctx context.Context, db store.Store, output string) error {
 	return nil
 }
 
+func recoverVault(ctx context.Context, db store.Store, output, vault string) error {
+	device, err := newUUID()
+	if err != nil {
+		return err
+	}
+	token := make([]byte, 32)
+	if _, err = rand.Read(token); err != nil {
+		return err
+	}
+	defer clear(token)
+	data := struct {
+		Vault  string `json:"vault_id"`
+		Device string `json:"device_id"`
+		Token  string `json:"token"`
+	}{vault, device, base64.RawURLEncoding.EncodeToString(token)}
+	if err = writeSecretFile(output, data); err != nil {
+		return errors.New("cannot write new recovery credential file")
+	}
+	if err = db.RecoverVaultAccess(ctx, vault, device, token); err != nil {
+		return errors.New("access recovery failed or is uncertain; credential file remains for inspection")
+	}
+	return nil
+}
+
 func invite(ctx context.Context, db store.Store, output, vault, device string) error {
 	if !strings.HasSuffix(output, ".jasync-secret.json") || vault == "" || device == "" {
 		return errors.New("output must end in .jasync-secret.json; vault and issuer are required")
@@ -144,12 +168,13 @@ func invite(ctx context.Context, db store.Store, output, vault, device string) e
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: jasync-admin migrate|grant-api|init|invite|devices|revoke [options]")
+		return errors.New("usage: jasync-admin migrate|grant-api|init|invite|devices|revoke|disable-vault|recover-vault [options]")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	output := flags.String("out", "", "new credential file")
 	vault := flags.String("vault", "", "vault UUID")
+	confirmVault := flags.String("confirm-vault", "", "repeat vault UUID for access changes")
 	device := flags.String("issuer", "", "authorized issuer UUID")
 	target := flags.String("device", "", "device UUID to revoke")
 	role := flags.String("role", "", "existing API database login role")
@@ -159,11 +184,14 @@ func run(args []string) error {
 	if flags.NArg() != 0 {
 		return errors.New("unexpected argument")
 	}
-	if args[0] != "init" && args[0] != "invite" && args[0] != "migrate" && args[0] != "devices" && args[0] != "revoke" && args[0] != "grant-api" {
+	if args[0] != "init" && args[0] != "invite" && args[0] != "migrate" && args[0] != "devices" && args[0] != "revoke" && args[0] != "grant-api" && args[0] != "disable-vault" && args[0] != "recover-vault" {
 		return errors.New("unknown command")
 	}
 	if args[0] != "grant-api" && *role != "" {
 		return errors.New("role is only accepted by grant-api")
+	}
+	if args[0] != "disable-vault" && args[0] != "recover-vault" && *confirmVault != "" {
+		return errors.New("confirm-vault is only accepted for vault access changes")
 	}
 	switch args[0] {
 	case "grant-api":
@@ -189,6 +217,10 @@ func run(args []string) error {
 	case "revoke":
 		if !uuidPattern.MatchString(*vault) || !uuidPattern.MatchString(*target) || *output != "" || *device != "" {
 			return errors.New("revoke requires a vault and device UUID")
+		}
+	case "disable-vault", "recover-vault":
+		if !uuidPattern.MatchString(*vault) || *confirmVault != *vault || *device != "" || *target != "" || (args[0] == "disable-vault" && *output != "") || (args[0] == "recover-vault" && !strings.HasSuffix(*output, ".jasync-secret.json")) {
+			return errors.New("vault access change requires matching vault UUIDs and, for recovery, a new secret output file")
 		}
 	}
 	url, err := config.Secret("JASYNC_DATABASE_URL")
@@ -220,6 +252,15 @@ func run(args []string) error {
 	}
 	if args[0] == "init" {
 		return initialize(ctx, db, *output)
+	}
+	if args[0] == "disable-vault" {
+		if err := db.DisableVaultAccess(ctx, *vault); err != nil {
+			return errors.New("vault access change failed or is uncertain; inspect before retrying")
+		}
+		return nil
+	}
+	if args[0] == "recover-vault" {
+		return recoverVault(ctx, db, *output, *vault)
 	}
 	if args[0] == "devices" {
 		devices, err := listDevices(ctx, pool, *vault)

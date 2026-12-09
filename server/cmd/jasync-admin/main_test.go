@@ -146,6 +146,51 @@ func TestInitializeTwoIndependentVaults(t *testing.T) {
 			t.Fatalf("independent invitation: %v", err)
 		}
 	}
+	t.Setenv("JASYNC_DATABASE_URL", url)
+	if err = run([]string{"disable-vault", "-vault", records[0].Vault, "-confirm-vault", records[1].Vault}); err == nil {
+		t.Fatal("mismatched confirmation accepted")
+	}
+	if _, err = db.Authenticate(ctx, records[0].Vault, secrets[0]); err != nil {
+		t.Fatal("invalid confirmation changed access")
+	}
+	if err = run([]string{"disable-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Authenticate(ctx, records[0].Vault, secrets[0]); err == nil {
+		t.Fatal("old credential still active")
+	}
+	if _, err = db.Authenticate(ctx, records[1].Vault, secrets[1]); err != nil {
+		t.Fatal("other vault affected")
+	}
+	output := filepath.Join(t.TempDir(), "recovered.jasync-secret.json")
+	if err = run([]string{"recover-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault, "-out", output}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recovered struct {
+		Vault  string `json:"vault_id"`
+		Device string `json:"device_id"`
+		Token  string `json:"token"`
+	}
+	if err = json.Unmarshal(raw, &recovered); err != nil {
+		t.Fatal(err)
+	}
+	secret, err := base64.RawURLEncoding.DecodeString(recovered.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.Authenticate(ctx, recovered.Vault, secret); err != nil || got != recovered.Device || recovered.Vault != records[0].Vault {
+		t.Fatalf("recovered credential: %v", err)
+	}
+	if err = run([]string{"recover-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault, "-out", output}); err == nil {
+		t.Fatal("existing recovery credential overwritten")
+	}
+	if after, err := os.ReadFile(output); err != nil || string(after) != string(raw) {
+		t.Fatal("recovery credential changed")
+	}
 }
 
 func TestMigrateCommand(t *testing.T) {
