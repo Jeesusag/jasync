@@ -69,6 +69,17 @@ test("detailed status reports whether automatic sync is paused",async()=>{
   }finally{s.restore();}
 });
 
+test("status command keeps a safe error visible when local storage fails",async()=>{
+  const s=await setup();try{
+    s.plugin.showSyncStatus=async()=>{throw new Error("private journal contents");};
+    globalThis.__jasyncLastModal=null;s.plugin.commands.get("show-sync-status").callback();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(globalThis.__jasyncLastModal.title,"Estado de Jasync");
+    assert.match(globalThis.__jasyncLastModal.lines[0],/No se pudo leer el estado local/);
+    assert.doesNotMatch(globalThis.__jasyncLastModal.lines[0],/private journal contents/);
+  }finally{s.restore();}
+});
+
 test("origin diagnostic displays a local hint without contacting the server",async()=>{
   const s=await setup();try{
     window.location={origin:"null",protocol:"capacitor:",host:"localhost"};

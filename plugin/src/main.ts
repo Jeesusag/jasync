@@ -150,7 +150,7 @@ export default class JasyncPlugin extends Plugin {
     this.addSettingTab(new PairingSettings(this.app,this));
     this.renderStatus();
     this.addCommand({id:"show-sync-status",name:"Mostrar estado de sincronización",callback:()=>{
-      void this.showSyncStatus().catch(()=>new Notice("Jasync: no se pudo leer el estado local; no se han descartado cambios.",10000));
+      void this.showSyncStatus().catch(()=>this.showStatusReadError());
     }});
     this.addCommand({id:"show-runtime-origin",name:"Mostrar diagnóstico de origen de conexión",callback:()=>{
       const modal=new Modal(this.app);modal.titleEl.setText("Diagnóstico de origen");
@@ -429,7 +429,7 @@ export default class JasyncPlugin extends Plugin {
     this.addCommand({
       id: "check-journal",
       name: "Comprobar diario experimental",
-      callback: () => {void this.showSyncStatus().catch(()=>new Notice("Jasync: no se puede abrir el diario local.",10000));}
+      callback: () => {void this.showSyncStatus().catch(()=>this.showStatusReadError());}
     });
     this.addCommand({
       id: "write-journal-probe",
@@ -603,6 +603,12 @@ export default class JasyncPlugin extends Plugin {
 
   private unsynchronizedEmptyFolders():number{
     return this.app.vault.getAllLoadedFiles().filter(file=>file instanceof TFolder && file.path!=="/" && file.path!=="" && file.children.length===0 && !excludedPath(file.path,this.app.vault.configDir)).length;
+  }
+
+  private showStatusReadError():void{
+    if(!this.alive)return;
+    const modal=new Modal(this.app);modal.titleEl.setText("Estado de Jasync");
+    modal.contentEl.createEl("p",{text:"No se pudo leer el estado local. No se han descartado cambios. Conserva los archivos y revisa el almacenamiento antes de reintentar."});modal.open();
   }
 
   private async showSyncStatus():Promise<void>{
