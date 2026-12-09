@@ -12,7 +12,7 @@ import { LocalConflict } from "./apply-markdown.ts";
 import type { SyncEngineOptions } from "./sync-engine";
 import type { PendingOperation } from "./queue";
 import type { RemoteRevision } from "./transport";
-import { encodeBase64 as b64 } from "./base64.ts";
+import { encodeBase64 as b64,equalsBase64 } from "./base64.ts";
 import { preserveLocalSnapshot,preserveOperation } from "./preserved-operation.ts";
 import { claimVaultOperation } from "./vault-operation-lease.ts";
 
@@ -46,7 +46,7 @@ async function runCopyRemoteAttachmentForReview(options:SyncEngineOptions):Promi
   const payload=await decryptAttachment(await options.deviceKey(revision.device_id,"content"),options.vaultId,revision,options.configDir);
   const key=await options.deviceKey(options.deviceId,"intent"),intents=new EncryptedApplyIntent(options.storage(`int-${suffix}-${revision.file_id.replace(/-/g,"")}`),key,options.vaultId,revision.file_id,options.configDir);
   const intent=await intents.get();
-  if(intent && (intent.revision!==revision.cursor || intent.baseRevision!==revision.base_revision || intent.path!==payload.path || intent.desired!==b64(payload.bytes)))throw new Error("No supported authenticated attachment revision");
+  if(intent && (intent.revision!==revision.cursor || intent.baseRevision!==revision.base_revision || intent.path!==payload.path || !equalsBase64(payload.bytes,intent.desired)))throw new Error("No supported authenticated attachment revision");
   // A first-create collision is rejected before an intent is written. It is
   // still safe to export its authenticated remote bytes for manual review.
   if(!intent && (revision.base_revision!=="0" || !binary.vault.allPaths().includes(payload.path)))throw new Error("No supported authenticated attachment revision");
@@ -97,7 +97,7 @@ async function runPrepareQueuedAttachmentForReview(options:SyncEngineOptions):Pr
   try{await applier.apply(revision);}catch(error){
     if(!(error instanceof LocalConflict))throw error;
     const intent=await (await intentFor(revision.file_id)).get();
-    if(!intent || intent.revision!==revision.cursor || intent.path!==remote.path || intent.desired!==b64(remote.bytes))throw error;
+    if(!intent || intent.revision!==revision.cursor || intent.path!==remote.path || !equalsBase64(remote.bytes,intent.desired))throw error;
   }
   return {copy,path:remote.path,queuedCopy};
 }
@@ -148,9 +148,9 @@ async function runPreserveAttachmentConflict(options:SyncEngineOptions):Promise<
   const payload=await decryptAttachment(await options.deviceKey(revision.device_id,"content"),options.vaultId,revision,options.configDir);
   const key=await options.deviceKey(options.deviceId,"intent"),intents=new EncryptedApplyIntent(options.storage(`int-${suffix}-${revision.file_id.replace(/-/g,"")}`),key,options.vaultId,revision.file_id,options.configDir);
   const intent=await intents.get();
-  if(!intent || intent.expected===null || intent.revision!==revision.cursor || intent.baseRevision!==revision.base_revision || intent.path!==payload.path || intent.desired!==b64(payload.bytes))throw new Error("No supported authenticated conflict");
+  if(!intent || intent.expected===null || intent.revision!==revision.cursor || intent.baseRevision!==revision.base_revision || intent.path!==payload.path || !equalsBase64(payload.bytes,intent.desired))throw new Error("No supported authenticated conflict");
   check();const local=await binary.source.readBinary(intent.path);check();
-  if(b64(local)===intent.expected || equal(local,payload.bytes))throw new Error("No local conflict to preserve");
+  if(equalsBase64(local,intent.expected) || equal(local,payload.bytes))throw new Error("No local conflict to preserve");
   const operationId=crypto.randomUUID(),copy=`jasync-conflict-${operationId}.bin`,target=collisionKey(copy,options.configDir);
   if(binary.vault.allPaths().some(path=>{try{return collisionKey(path.normalize("NFC"),options.configDir)===target;}catch{return false;}}))throw new Error("Conflict copy destination exists");
   await binary.vault.createBinary(copy,local);check();

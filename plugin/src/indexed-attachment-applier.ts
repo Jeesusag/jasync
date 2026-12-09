@@ -2,8 +2,7 @@ import { decryptAttachment } from "./attachment-payload.ts";
 import { collisionKey } from "./paths.ts";
 import { LocalConflict } from "./apply-markdown.ts";
 import { validateIndexEntry } from "./encrypted-index.ts";
-import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
-import { maxAttachmentBytes } from "./attachment-payload.ts";
+import { encodeBase64 as b64,equalsBase64 } from "./base64.ts";
 import type { EncryptedIndex } from "./encrypted-index";
 import type { EncryptedApplyIntent } from "./apply-intent";
 import type { EncryptedCatalog } from "./catalog";
@@ -15,7 +14,6 @@ export interface BinaryVault {
   createBinary(path:string,bytes:Uint8Array<ArrayBuffer>):Promise<void>;
   processBinary(path:string,fn:(bytes:Uint8Array<ArrayBuffer>)=>Uint8Array<ArrayBuffer>):Promise<void>;
 }
-function unb64(value:string):Uint8Array<ArrayBuffer>{try{return decodeBase64(value,maxAttachmentBytes,true);}catch{throw new Error("Invalid binary base");}}
 
 /** Authenticated, write-ahead binary application; the vault owns atomic comparison. */
 export class IndexedAttachmentApplier {
@@ -60,10 +58,9 @@ export class IndexedAttachmentApplier {
     }else if(pending.expected!==(base?.content??null))throw new LocalConflict("Apply base differs");
     if(!base && !this.vault.allPaths().includes(payload.path))await this.vault.createBinary(payload.path,payload.bytes);
     else await this.vault.processBinary(payload.path,current=>{
-      const actual=b64(current);
-      if(actual===desired)return current;
-      if(!base || actual!==base.content)throw new LocalConflict("File changed locally");
-      return unb64(desired);
+      if(equalsBase64(current,desired))return current;
+      if(!base || !equalsBase64(current,base.content))throw new LocalConflict("File changed locally");
+      return payload.bytes;
     });
     await index.put({fileId:revision.file_id,revision:revision.cursor,path:payload.path,content:desired},base?.revision??null);
     await this.catalog.adopt(revision.file_id,payload.path);

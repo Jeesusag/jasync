@@ -1,7 +1,7 @@
 import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { decryptAttachment,maxAttachmentBytes } from "./attachment-payload.ts";
 import { openPathOperation } from "./path-operation.ts";
-import { decodeBase64,encodeBase64 } from "./base64.ts";
+import { decodeBase64,encodeBase64,equalsBase64 } from "./base64.ts";
 import { collisionKey,validatePath } from "./paths.ts";
 import { excludedPath } from "./scan.ts";
 import { LocalConflict } from "./apply-markdown.ts";
@@ -82,7 +82,7 @@ export class SnapshotApplier {
       }else{
         const bytes=decodeBase64(material.content,maxAttachmentBytes,true),binary=this.binary!;
         if(!exists)await binary.createBinary(material.path,bytes);
-        else await binary.processBinary(material.path,current=>{if(encodeBase64(current)!==material.content)throw new LocalConflict("Snapshot file changed locally");return current;});
+        else await binary.processBinary(material.path,current=>{if(!equalsBase64(current,material.content))throw new LocalConflict("Snapshot file changed locally");return current;});
       }
     }
     await index.put(desired,null);await this.catalog.adopt(revision.file_id,material.path);
