@@ -27,3 +27,12 @@ test("oversized recovery fields are rejected before base64 decoding or key deriv
     assert.equal(calls,3);
   }finally{globalThis.atob=original;}
 });
+
+test("randomness failure clears partially generated recovery secrets",async()=>{
+  const vault="10000000-0000-4000-8000-000000000001",original=crypto.getRandomValues,seen=[];
+  try{
+    crypto.getRandomValues=function(buffer){seen.push(buffer);buffer.fill(0xa5);if(seen.length===4)throw new Error("synthetic randomness failure");return buffer;};
+    await assert.rejects(createRecovery(vault),/synthetic randomness failure/);
+    assert.equal(seen.length,4);assert.deepEqual([...seen[0]],Array(32).fill(0));assert.deepEqual([...seen[1]],Array(32).fill(0));
+  }finally{crypto.getRandomValues=original;}
+});

@@ -1,6 +1,6 @@
 import { argon2idAsync } from "@noble/hashes/argon2.js";
 
-/** Experimental format; not yet integrated into the Obsidian UI or key lifecycle. */
+/** Experimental recovery format; key rotation is not implemented. */
 export type RecoveryEnvelope = {
   version: 1;
   vaultId: string;
@@ -36,11 +36,12 @@ async function wrappingKey(code: Uint8Array<ArrayBuffer>, salt: Uint8Array<Array
 /** Generate a 256-bit recovery code and a distinct 256-bit random vault key. */
 export async function createRecovery(vaultId: string): Promise<{code:string; masterKey:Uint8Array<ArrayBuffer>; envelope:RecoveryEnvelope}> {
   if (!uuid.test(vaultId)) throw new Error("Invalid vault ID");
-  const codeBytes = crypto.getRandomValues(new Uint8Array(32));
-  const masterKey = crypto.getRandomValues(new Uint8Array(32));
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const codeBytes = new Uint8Array(32), masterKey = new Uint8Array(32);
   try {
+    crypto.getRandomValues(codeBytes);
+    crypto.getRandomValues(masterKey);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const nonce = crypto.getRandomValues(new Uint8Array(12));
     const key = await wrappingKey(codeBytes,salt);
     const saltText = encode(salt);
     const ciphertext = await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,additionalData:aad(vaultId,saltText),tagLength:128},key,masterKey);
