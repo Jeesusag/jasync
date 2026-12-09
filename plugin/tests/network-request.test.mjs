@@ -12,6 +12,22 @@ test("a shorter request timeout aborts the in-flight fetch",async()=>{
     await assert.rejects(strictRequester({...request,timeoutMs:0}),/Invalid request timeout/);
   }finally{globalThis.fetch=original;}
 });
+test("deadline completes even when fetch ignores abort and disposes a late response",async()=>{
+  const original=globalThis.fetch;let resolveFetch,aborted=false,cancelled=false;
+  try{
+    globalThis.fetch=async(_url,options)=>{options.signal.addEventListener("abort",()=>{aborted=true;});return new Promise(resolve=>{resolveFetch=resolve;});};
+    await assert.rejects(strictRequester({...request,timeoutMs:5}),NetworkError);assert.equal(aborted,true);
+    resolveFetch({status:200,body:{cancel:async()=>{cancelled=true;}}});await new Promise(resolve=>setTimeout(resolve,0));assert.equal(cancelled,true);
+  }finally{globalThis.fetch=original;}
+});
+test("deadline completes while a response body read ignores cancellation",async()=>{
+  const original=globalThis.fetch;let resolveRead,cancelled=false,released=false;
+  try{
+    globalThis.fetch=async()=>({status:200,body:{getReader:()=>({read:()=>new Promise(resolve=>{resolveRead=resolve;}),cancel:()=>{cancelled=true;return new Promise(()=>{});},releaseLock:()=>{released=true;}})}});
+    await assert.rejects(strictRequester({...request,timeoutMs:5}),NetworkError);assert.equal(cancelled,true);
+    resolveRead({done:true});await new Promise(resolve=>setTimeout(resolve,0));assert.equal(released,true);
+  }finally{globalThis.fetch=original;}
+});
 test("fetch connectivity and timeout failures are classified without leaking details",async()=>{
   const original=globalThis.fetch;
   try{
