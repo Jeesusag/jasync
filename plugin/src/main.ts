@@ -16,6 +16,7 @@ import type { SyncEngineOptions } from "./sync-engine";
 import { preserveLocalConflict } from "./resolve-conflict";
 import { retryableSyncError,syncFailureStatus } from "./retry";
 import { LocalScanReviewError,localScanIssueLabel,localScanReviewMessage } from "./local-scan-review";
+import { readSyncTime,recordSyncTime } from "./sync-time";
 import { listNoteHistory,restoreLocalMarkdown } from "./restore-local";
 import { excludedPath } from "./scan";
 import { GuardedBinaryVault } from "./guarded-binary-vault";
@@ -77,6 +78,7 @@ export default class JasyncPlugin extends Plugin {
   private autoTimerGeneration=0;
   private statusItem:HTMLElement|null=null;
   private lastSyncAt:Date|null=null;
+  private syncTimeFault=false;
   private statusMessage="Sin sincronizar";
   private localScanReview:{error:LocalScanReviewError;active:()=>boolean}|null=null;
   private observedMoves:ObservedPathEvent[]=[];
@@ -426,7 +428,7 @@ export default class JasyncPlugin extends Plugin {
     if(!this.settingsReady || this.settingsFault)throw new Error("La configuración requiere revisión");
     if(!this.linker)throw new Error("Plugin is unavailable");
     await this.linker.link(server,code,allowLoopback);
-    this.lockedGuard=null;
+    this.lockedGuard=null;this.lastSyncAt=null;this.syncTimeFault=false;
     this.renderStatus();
   }
 
@@ -434,7 +436,7 @@ export default class JasyncPlugin extends Plugin {
   async recoverPendingPairing(expected:RetryPairingView):Promise<boolean>{
     if(!this.settingsReady || this.settingsFault)throw new Error("La configuración requiere revisión");
     if(!this.linker)throw new Error("Plugin is unavailable");
-    const link=await this.linker.recoverPending(expected);if(link){this.lockedGuard=null;this.renderStatus();}return link!==null;
+    const link=await this.linker.recoverPending(expected);if(link){this.lockedGuard=null;this.lastSyncAt=null;this.syncTimeFault=false;this.renderStatus();}return link!==null;
   }
   async cancelPendingPairing(expected:RetryPairingView):Promise<void>{
     if(!this.linker)throw new Error("Plugin is unavailable");
@@ -489,7 +491,19 @@ export default class JasyncPlugin extends Plugin {
       if(this.observedFault)throw new Error("El diario de rutas requiere recuperación");
       await syncMarkdown(this.syncOptions());
       if(this.settingsFault)throw new Error("La configuración requiere revisión y recarga");
-      this.autoPaused=this.observedBlocked;this.lastSyncAt=new Date();
+      this.autoPaused=this.observedBlocked;const finishedAt=new Date();
+      try{
+        const storage=new ObsidianJournalStorage(this.app.vault.adapter,`${this.app.vault.configDir}/plugins/jasync`,`last-sync-${link.deviceId.replace(/-/g,"")}`);
+        await recordSyncTime(storage,link.vaultId,link.deviceId,finishedAt.getTime());
+        if(!sessionActive() || this.deviceLink!==link)throw new Error("Sync session closed");
+        this.syncTimeFault=false;
+      }catch{
+        if(!sessionActive() || this.deviceLink!==link)throw new Error("Sync session closed");
+        if(!this.syncTimeFault)new Notice("Jasync: el ciclo terminó, pero no se pudo guardar su hora. Revisa el almacenamiento local.",12000);
+        this.syncTimeFault=true;
+      }
+      if(!sessionActive() || this.deviceLink!==link)throw new Error("Sync session closed");
+      this.lastSyncAt=finishedAt;
       const emptyFolders=this.unsynchronizedEmptyFolders();
       this.statusMessage=this.observedMoves.length?"Cambios de ruta pendientes":emptyFolders?`${emptyFolders} carpeta(s) vacía(s) sin sincronizar`:"Ciclo de prueba completado";
     }catch(error){this.localScanReview=error instanceof LocalScanReviewError && sessionActive() && this.deviceLink===link?{error,active:()=>this.alive && this.deviceLink===link && sessionActive()}:null;this.statusMessage=syncFailureStatus(error);throw error;}
@@ -549,7 +563,12 @@ export default class JasyncPlugin extends Plugin {
     const pending=await (await OperationJournal.load(new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix))).pending();
     const unsupported=this.app.vault.getFiles().filter(file=>!excludedPath(file.path,this.app.vault.configDir) && !file.path.toLowerCase().endsWith(".md")).length;
     const emptyFolders=this.unsynchronizedEmptyFolders();
-    const when=this.lastSyncAt?this.lastSyncAt.toLocaleString():"sin confirmación en esta sesión";
+    let when=this.lastSyncAt?.toLocaleString()??"sin registro";
+    if(!this.lastSyncAt){
+      try{const recorded=await readSyncTime(new ObsidianJournalStorage(this.app.vault.adapter,directory,`last-sync-${this.deviceLink.deviceId.replace(/-/g,"")}`),this.deviceLink.vaultId,this.deviceLink.deviceId);if(recorded!==null)when=`${new Date(recorded).toLocaleString()} (último registro)`;}
+      catch{when="registro de hora no disponible";this.syncTimeFault=true;}
+    }
+    if(this.syncTimeFault)when+="; revisar almacenamiento de hora";
     const attachmentStatus=this.attachmentsEnabled?`${unsupported} adjunto(s) detectado(s); los reemplazos remotos requieren revisión.`:`${unsupported} archivo(s) no Markdown no se sincronizan.`;
     new Notice(`Jasync: ${pending.length} operación(es) en cola; puede haber cambios aún no explorados. ${attachmentStatus} ${emptyFolders} carpeta(s) vacía(s) no se sincronizan. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."}`,12000);
   }

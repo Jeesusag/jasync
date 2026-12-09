@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
+import { ObsidianJournalStorage } from "../src/obsidian-storage.ts";
+import { recordSyncTime } from "../src/sync-time.ts";
 
 const stub=`
 export class TFile {constructor(path){this.path=path;}}
@@ -44,6 +46,16 @@ test("status reports unsupported empty folders without counting excluded or none
     const Folder=globalThis.__jasyncTestFolder,File=globalThis.__jasyncTestFile;
     s.plugin.app.vault.getAllLoadedFiles=()=>[new Folder("/"),new Folder(""),new Folder("empty"),new Folder("parent",[new Folder("parent/empty")]),new Folder("parent/empty"),new Folder(".obsidian/private"),new File("note.md")];
     await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/2 carpeta\(s\) vacía\(s\) no se sincronizan/);
+  }finally{s.restore();}
+});
+
+test("status displays the previous recorded cycle after reopening",async()=>{
+  const s=await setup();try{
+    const link=s.plugin.deviceLink,storage=new ObsidianJournalStorage(s.plugin.app.vault.adapter,".obsidian/plugins/jasync",`last-sync-${link.deviceId.replaceAll("-","")}`);
+    await recordSyncTime(storage,link.vaultId,link.deviceId,1700000000000);
+    await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/último registro/);
+    const slot=[...s.files.keys()].find(path=>path.includes("last-sync-") && path.endsWith("-a.json"));s.files.set(slot,"invalid");
+    await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/registro de hora no disponible/);
   }finally{s.restore();}
 });
 

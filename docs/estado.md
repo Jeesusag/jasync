@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- El complemento conserva de forma independiente la hora local de un ciclo completado y la muestra después de reabrir; limita escrituras a una por minuto salvo cambios del reloj y avisa si no puede guardar o leer el registro. No usa esa hora para avanzar el protocolo. Pasaron 484 pruebas, tipos y compilación; el reloj puede ser incorrecto y la durabilidad y presentación real aún no se han validado en dispositivos.
+
 - La lectura HTTP agrupa fragmentos pequeños para limitar referencias retenidas, manteniendo el límite de bytes y la decodificación UTF-8. Una prueba reconstruyó una respuesta sintética entregada byte a byte; pasaron 482 pruebas, tipos y compilación. El texto completo sigue en memoria y el consumo real en móviles aún no se ha medido.
 
 - Las respuestas HTTP se decodifican por fragmentos sin concatenar primero todos los bytes en otra copia completa. Las pruebas conservan el límite en bytes y cubren UTF-8 dividido, datos inválidos y respuestas demasiado grandes; pasaron 481 pruebas, tipos y compilación. El texto completo sigue en memoria y falta medir consumo en móviles.
