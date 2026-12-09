@@ -12,7 +12,7 @@ export interface NotificationTransport { eventTicket():Promise<string>;eventURL(
 
 /** WebSocket hints never replace REST reconciliation and carry no file data. */
 export class LiveNotifications {
-  private running=false;private generation=0;private failures=0;private socket:NotificationSocket|null=null;private timer:number|null=null;private retryGeneration=0;private handshakeTimer:number|null=null;private handshakeGeneration=0;
+  private running=false;private generation=0;private failures=0;private socket:NotificationSocket|null=null;private timer:number|null=null;private retryGeneration=0;private handshakeTimer:number|null=null;private handshakeGeneration=0;private idleTimer:number|null=null;private idleGeneration=0;
   private readonly transport:NotificationTransport;private readonly create:(url:string)=>NotificationSocket;
   private readonly hint:()=>void;private readonly fatal:()=>void;
   private readonly setTimer:(fn:()=>void,delay:number)=>number;private readonly clearTimer:(id:number)=>void;private readonly random:()=>number;
@@ -25,10 +25,12 @@ export class LiveNotifications {
     this.running=false;this.generation++;this.retryGeneration++;
     if(this.timer!==null){this.clearTimer(this.timer);this.timer=null;}
     this.clearHandshake();
+    this.clearIdle();
     const socket=this.socket;this.socket=null;
     if(socket){socket.onopen=null;socket.onmessage=null;socket.onerror=null;socket.onclose=null;try{socket.close();}catch{/* Already closed. */}}
   }
   private clearHandshake():void{this.handshakeGeneration++;if(this.handshakeTimer!==null){this.clearTimer(this.handshakeTimer);this.handshakeTimer=null;}}
+  private clearIdle():void{this.idleGeneration++;if(this.idleTimer!==null){this.clearTimer(this.idleTimer);this.idleTimer=null;}}
   private retry(generation:number):void{
     if(!this.running || generation!==this.generation || this.timer!==null || this.socket!==null)return;
     const base=Math.min(60000,1000*2**Math.min(this.failures++,6));
@@ -46,9 +48,16 @@ export class LiveNotifications {
       const socket=this.create(this.transport.eventURL());this.socket=socket;
       const retire=(code?:number,reason?:string)=>{
         ticket=null;if(this.socket!==socket)return;
-        this.clearHandshake();this.socket=null;
+        this.clearHandshake();this.clearIdle();this.socket=null;
         try{socket.close(code,reason);}catch{/* Retry even if close fails. */}
         this.retry(generation);
+      };
+      let ready=false;
+      const armIdle=()=>{
+        this.clearIdle();const idleGeneration=this.idleGeneration,timer=this.setTimer(()=>{
+          if(this.idleGeneration!==idleGeneration || this.idleTimer!==timer)return;
+          this.idleTimer=null;if(this.running && generation===this.generation && this.socket===socket)retire();
+        },300000);this.idleTimer=timer;
       };
       const handshakeGeneration=++this.handshakeGeneration,timer=this.setTimer(()=>{
         if(this.handshakeGeneration!==handshakeGeneration || this.handshakeTimer!==timer)return;
@@ -67,11 +76,12 @@ export class LiveNotifications {
         if(typeof event.data!=="string" || event.data.length>128){retire(1008,"invalid notification");return;}
         let value:unknown;try{value=JSON.parse(event.data);}catch{retire(1008,"invalid notification");return;}
         if(!value || typeof value!=="object" || Array.isArray(value) || Object.keys(value).join(",")!=="type" || !["ready","changed"].includes((value as {type?:string}).type??"")){retire(1008,"invalid notification");return;}
-        if((value as {type:string}).type==="ready"){this.clearHandshake();this.failures=0;}
+        if((value as {type:string}).type==="ready"){this.clearHandshake();this.failures=0;ready=true;}
+        if(ready)armIdle();
         this.hint();
       };
       socket.onerror=()=>retire();
-      socket.onclose=()=>{ticket=null;if(this.socket!==socket)return;this.clearHandshake();this.socket=null;this.retry(generation);};
+      socket.onclose=()=>{ticket=null;if(this.socket!==socket)return;this.clearHandshake();this.clearIdle();this.socket=null;this.retry(generation);};
     }catch(error){
       if(!this.running || generation!==this.generation)return;
       if(error instanceof TransportError && (error.status===401 || error.status===403)){this.stop();this.fatal();return;}

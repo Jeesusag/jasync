@@ -52,3 +52,13 @@ test("handshake timeout and socket failures retry even if close never emits an e
     live.stop();
   }
 });
+test("an idle ready socket is renewed, and old idle timers cannot close a newer socket",async()=>{
+  const callbacks=[],sockets=[];let hints=0;
+  const live=new LiveNotifications({eventTicket:async()=>"ticket",eventURL:()=>"wss://example.test/events"},()=>{const socket=new Socket();socket.close=()=>{socket.closed=true;};sockets.push(socket);return socket;},()=>hints++,()=>assert.fail("unexpected fatal"),(fn,delay)=>{callbacks.push({fn,delay});return callbacks.length;},()=>{},()=>0.5);
+  live.start();await tick();sockets[0].onopen({});sockets[0].onmessage({data:'{"type":"ready"}'});
+  assert.equal(callbacks[1].delay,300000);sockets[0].onmessage({data:'{"type":"changed"}'});assert.equal(callbacks[2].delay,300000);
+  callbacks[1].fn();assert.equal(sockets[0].closed,false);callbacks[2].fn();assert.equal(sockets[0].closed,true);assert.equal(callbacks[3].delay,1000);
+  callbacks[3].fn();await tick();sockets[1].onopen({});sockets[1].onmessage({data:'{"type":"ready"}'});
+  callbacks[2].fn();assert.equal(sockets[1].closed,false);assert.equal(hints,3);
+  const last=callbacks.at(-1);live.stop();last.fn();await tick();assert.equal(sockets.length,2);
+});
