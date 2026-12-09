@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- Un inspector experimental de solo lectura autentica una creación de carpeta en cola y su colisión remota, y vuelve a comprobar la cola, cancelación y catálogo antes de devolver sus identidades y rutas. Una prueba simula una cancelación durante la consulta y conserva la operación. Pasaron 479 pruebas, tipos y compilación. El resultado remoto es una instantánea que puede cambiar; el inspector aún no está conectado a la interfaz ni resuelve o cancela la colisión, y las carpetas siguen desactivadas.
+
 - Una integración con API y PostgreSQL aislados intercaló creaciones de la misma carpeta desde dos credenciales después de un inventario. El servidor rechazó el cursor obsoleto, el cliente conservó los bytes de la operación local y el reintento detectó la colisión. También pasaron las pruebas de migraciones, almacenamiento, API y administración. La prueba no resuelve la colisión ni activa carpetas, y no sustituye las pruebas en dispositivos físicos.
 
 - Una prueba del motor experimental versión 2 simuló que otro dispositivo crea una carpeta con la misma ruta después del inventario. Al rechazarse el cursor obsoleto, conserva la operación local, la carpeta y la revisión remota preparada sin avanzar el diario; un reintento detecta la colisión. Pasaron 479 pruebas del complemento. La prueba usa transporte simulado, no activa carpetas ni demuestra resolución automática o comportamiento físico.

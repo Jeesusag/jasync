@@ -30,6 +30,7 @@ import { preserveLocalConflict } from "../src/resolve-conflict.ts";
 import { copyRemoteAttachmentForReview,prepareQueuedAttachmentForReview,preserveAttachmentConflict } from "../src/resolve-attachment-conflict.ts";
 import { preparePathReview } from "../src/review-path-operation.ts";
 import { enqueueReviewedFolderOperation } from "../src/local-folder-operation.ts";
+import { inspectFolderCreationCollision } from "../src/folder-collision-review.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001",suffix=device.replaceAll("-","");
 class Storage{data=null;async read(){return this.data;}async replace(value){this.data=value;}}
@@ -87,6 +88,14 @@ test("concurrent folder creation keeps the losing operation for review",async()=
   assert.equal(f.folders.has("shared"),true);
   await assert.rejects(syncV2(f.options),/colisión inicial/);
   assert.equal(f.revisions.length,1);assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[local]);
+  const reopened=await OperationJournal.load(f.storage(`out-${suffix}`));
+  const review=await inspectFolderCreationCollision({vaultId:vault,deviceId:device,path:"shared",catalog,journal:reopened,contentKey:key,transport:f.transport,keyFor:id=>f.key(id,"content"),isActive:()=>true});
+  assert.deepEqual(review,{localId:local.fileId,localPath:"shared",operationId:local.operationId,remoteId:remote.fileId,remotePath:"shared",remoteKind:"folder",remoteCursor:"1"});
+  assert.deepEqual(await reopened.pending(),[local]);assert.equal(f.revisions.length,1);
+  const snapshot=f.transport.snapshot;let fenced=false;
+  const changing={...f.transport,snapshot:async(...args)=>{if(!fenced){fenced=true;await reopened.beginCancellation(local.operationId);}return snapshot(...args);}};
+  await assert.rejects(inspectFolderCreationCollision({vaultId:vault,deviceId:device,path:"shared",catalog,journal:reopened,contentKey:key,transport:changing,keyFor:id=>f.key(id,"content"),isActive:()=>true}),/changed during review/);
+  assert.deepEqual(await reopened.pending(),[local]);assert.equal((await reopened.cancellation()).operation.operationId,local.operationId);
 });
 
 test("separate engine and migration calls cannot concurrently open the same device journals",async()=>{
