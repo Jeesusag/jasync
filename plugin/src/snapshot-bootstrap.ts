@@ -1,12 +1,14 @@
 import { validRemoteRevision } from "./transport.ts";
 import { validCompatibleRevision } from "./transport-v2.ts";
 import { parseUniqueJson } from "./unique-json.ts";
-import type { SnapshotPage,RemoteRevision } from "./transport";
-import type { CompatibleRevision,CompatibleSnapshot } from "./transport-v2";
+import { sameEncryptedRevision } from "./revision-identity.ts";
+import type { RemoteRevision } from "./transport";
+import type { CompatibleRevision } from "./transport-v2";
 import type { AtomicStorage,OperationJournal } from "./queue";
 import type { DownloadJournal,RevisionApplier } from "./download";
 
 type State<T extends CompatibleRevision>={version:1;cut:string;after:string;inflight:T|null;done:boolean;finished:boolean};
+type SnapshotSource<T extends CompatibleRevision>={snapshot(cut?:string,after?:string):Promise<{cut:string;items:T[];nextAfter:string}>;revision?(cursor:string):Promise<T>;verifyRevision?(revision:T):Promise<void>;vaultCursor?():Promise<string>};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const cursor=/^(0|[1-9][0-9]{0,18})$/;
 function validCut(value:unknown):value is string{return typeof value==="string" && cursor.test(value) && BigInt(value)<=9223372036854775807n;}
@@ -42,14 +44,14 @@ export function checkSnapshotCheckpointV2(raw:string|null,cursorValue:string,dow
 }
 
 /** The cursor is advanced only after each staged encrypted item is durable. */
-export async function bootstrapSnapshot(storage:AtomicStorage,download:DownloadJournal,outgoing:OperationJournal,source:{snapshot(cut?:string,after?:string):Promise<SnapshotPage>},applier:RevisionApplier):Promise<void>{
+export async function bootstrapSnapshot(storage:AtomicStorage,download:DownloadJournal,outgoing:OperationJournal,source:SnapshotSource<RemoteRevision>,applier:RevisionApplier):Promise<void>{
   return bootstrap(storage,download,outgoing,source,applier,false);
 }
 /** Only call after verifying the irreversible server protocol transition. */
-export async function bootstrapSnapshotV2(storage:AtomicStorage,download:DownloadJournal<CompatibleRevision>,outgoing:OperationJournal,source:{snapshot(cut?:string,after?:string):Promise<CompatibleSnapshot>},applier:RevisionApplier<CompatibleRevision>):Promise<void>{
+export async function bootstrapSnapshotV2(storage:AtomicStorage,download:DownloadJournal<CompatibleRevision>,outgoing:OperationJournal,source:SnapshotSource<CompatibleRevision>,applier:RevisionApplier<CompatibleRevision>):Promise<void>{
   return bootstrap(storage,download,outgoing,source,applier,true);
 }
-async function bootstrap<T extends CompatibleRevision>(storage:AtomicStorage,download:DownloadJournal<T>,outgoing:OperationJournal,source:{snapshot(cut?:string,after?:string):Promise<{cut:string;items:T[];nextAfter:string}>},applier:RevisionApplier<T>,allowV2:boolean):Promise<void>{
+async function bootstrap<T extends CompatibleRevision>(storage:AtomicStorage,download:DownloadJournal<T>,outgoing:OperationJournal,source:SnapshotSource<T>,applier:RevisionApplier<T>,allowV2:boolean):Promise<void>{
   if(download.protocolVersion()!==(allowV2?2:1))throw new Error("Snapshot protocol differs from download journal");
   download.claim();
   try{
@@ -57,6 +59,7 @@ async function bootstrap<T extends CompatibleRevision>(storage:AtomicStorage,dow
     let state=parsed?.state as State<T>|undefined;
     const initial=download.snapshot();
     const persist=async(next:State<T>)=>{await storage.replace(JSON.stringify(allowV2?{...next,version:2,protocol:2}:next));state=next;};
+    const checkCut=async(cut:string)=>{if(source.vaultCursor){const current=await source.vaultCursor();if(!validCut(current) || BigInt(current)<BigInt(cut))throw new Error("Server cursor is behind snapshot; recovery required");}};
     if(state?.finished){
       if(allowV2 && BigInt(initial.cursor)<BigInt(state.cut))throw new Error("Snapshot download checkpoint is missing or rolled back");
       if(allowV2 && !parsed?.v2)await persist(state);
@@ -64,6 +67,7 @@ async function bootstrap<T extends CompatibleRevision>(storage:AtomicStorage,dow
     }
     if(initial.cursor!=="0" || initial.inflight){
       if(!state || !state.done || initial.inflight || initial.cursor!==state.cut)throw new Error("Incomplete snapshot conflicts with download journal");
+      await checkCut(state.cut);
       await persist({...state,finished:true});return;
     }
     if((await outgoing.pending()).length)throw new Error("Local operation pending during snapshot");
@@ -76,7 +80,10 @@ async function bootstrap<T extends CompatibleRevision>(storage:AtomicStorage,dow
     }
     while(state && !state.done){
       if(state.inflight){
-        const revision=state.inflight;await applier.apply(revision);await outgoing.advanceBase(revision.file_id,revision.cursor);
+        const revision=state.inflight;
+        if(source.verifyRevision)await source.verifyRevision(revision);
+        else if(source.revision){const remote=await source.revision(revision.cursor);if(!(allowV2?validCompatibleRevision(remote):validRemoteRevision(remote)) || !sameEncryptedRevision(remote,revision))throw new Error("Server revision differs from staged snapshot; recovery required");}
+        await applier.apply(revision);await outgoing.advanceBase(revision.file_id,revision.cursor);
         await persist({...state,after:revision.file_id,inflight:null});
       }else{
         const page=await source.snapshot(state.cut,state.after || undefined);
@@ -85,6 +92,7 @@ async function bootstrap<T extends CompatibleRevision>(storage:AtomicStorage,dow
       }
     }
     if(!state || !state.done)throw new Error("Snapshot incomplete");
+    await checkCut(state.cut);
     await download.completeSnapshot(state.cut);
     await persist({...state,finished:true});
   }finally{download.release();}

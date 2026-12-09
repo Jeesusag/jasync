@@ -78,3 +78,5 @@ Los ciclos detienen envíos condicionados si el cursor del servidor retrocede po
 Si hay una revisión preparada, los ciclos la contrastan con la revisión individual del servidor antes de enviar y el descargador antes de aplicarla cuando el transporte ofrece esa lectura. Una prueba conserva ambos diarios ante ciphertext diferente. No se verifica así el historial ya confirmado y hay una lectura adicional por revisión; faltan identidad durable, mediciones y recuperación operativa.
 
 La comparación puede utilizar la huella compacta del servidor y conserva una lectura completa como alternativa cuando no existe el endpoint. Esto reduce transferencia, pero no elimina la solicitud ni verifica el historial confirmado; faltan mediciones y recuperación operativa.
+
+El snapshot contrasta la revisión preparada y comprueba el cursor antes de completar su diario cuando el transporte ofrece esas lecturas. Se probaron una revisión diferente, retroceso del servidor y recuperación del checkpoint final; faltan identidad durable de páginas ya aplicadas y ensayo físico.

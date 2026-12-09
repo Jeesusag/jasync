@@ -9,6 +9,39 @@ class Storage{data=null;writes=0;failAt=0;async read(){return this.data;}async r
 const source={snapshot:async(cut,after)=>after?{cut,items:[],nextAfter:""}:{cut:"3",items:[revision],nextAfter:revision.file_id}};
 const v2={...revision,protocol_version:2,payload_format:4};
 
+test("snapshot retains a staged item when the server returns different bytes",async()=>{
+  const snapshot=new Storage(),incoming=new Storage(),outgoing=new Storage();let changed=true,applied=0;
+  const current={...source,revision:async()=>changed?{...revision,ciphertext:"AQAAAAAAAAAAAAAAAAAAAA=="}:revision,vaultCursor:async()=>"3"};
+  const journal=await DownloadJournal.load(incoming),queue=await OperationJournal.load(outgoing);
+  await assert.rejects(bootstrapSnapshot(snapshot,journal,queue,current,{apply:async()=>{applied++;}}),/differs from staged snapshot/);
+  assert.equal(applied,0);assert.deepEqual(JSON.parse(snapshot.data).inflight,revision);assert.equal(journal.snapshot().cursor,"0");
+  changed=false;await bootstrapSnapshot(snapshot,journal,queue,current,{apply:async()=>{applied++;}});assert.equal(applied,1);assert.equal(journal.snapshot().cursor,"3");
+});
+test("snapshot does not advance its cut after a server rollback",async()=>{
+  const snapshot=new Storage(),incoming=new Storage(),outgoing=new Storage();let currentCut="2",applied=0;
+  const current={...source,revision:async()=>revision,vaultCursor:async()=>currentCut};
+  const journal=await DownloadJournal.load(incoming),queue=await OperationJournal.load(outgoing);
+  await assert.rejects(bootstrapSnapshot(snapshot,journal,queue,current,{apply:async()=>{applied++;}}),/behind snapshot/);
+  assert.equal(journal.snapshot().cursor,"0");assert.equal(snapshotPending(snapshot.data),true);assert.equal(applied,1);
+  currentCut="3";await bootstrapSnapshot(snapshot,journal,queue,current,{apply:async()=>{applied++;}});assert.equal(applied,1);assert.equal(journal.snapshot().cursor,"3");
+});
+test("snapshot final checkpoint remains pending if server rolls back after cursor commit",async()=>{
+  const snapshot=new Storage(),incoming=new Storage(),outgoing=new Storage();snapshot.failAt=4;let currentCut="3",applied=0;
+  const current={...source,revision:async()=>revision,vaultCursor:async()=>currentCut},queue=await OperationJournal.load(outgoing);
+  await assert.rejects(bootstrapSnapshot(snapshot,await DownloadJournal.load(incoming),queue,current,{apply:async()=>{applied++;}}),/disk full/);
+  assert.equal((await DownloadJournal.load(incoming)).snapshot().cursor,"3");snapshot.failAt=0;currentCut="2";
+  await assert.rejects(bootstrapSnapshot(snapshot,await DownloadJournal.load(incoming),queue,current,{apply:async()=>{applied++;}}),/behind snapshot/);
+  assert.equal(snapshotPending(snapshot.data),true);assert.equal(applied,1);
+  currentCut="3";await bootstrapSnapshot(snapshot,await DownloadJournal.load(incoming),queue,current,{apply:async()=>{applied++;}});
+  assert.equal(applied,1);assert.equal(snapshotPending(snapshot.data),false);
+});
+test("v2 snapshot retains its item when compact verification fails",async()=>{
+  const snapshot=new Storage(),journal=await DownloadJournal.loadV2(new Storage()),queue=await OperationJournal.load(new Storage());let applied=0;
+  const current={snapshot:async()=>({cut:"3",items:[v2],nextAfter:v2.file_id}),verifyRevision:async()=>{throw new Error("different digest");}};
+  await assert.rejects(bootstrapSnapshotV2(snapshot,journal,queue,current,{apply:async()=>{applied++;}}),/different digest/);
+  assert.equal(applied,0);assert.deepEqual(snapshotInflightV2(snapshot.data),v2);assert.equal(journal.snapshot().cursor,"0");
+});
+
 test("v2 snapshot retains its staged revision and rejects older readers",async()=>{
   const snapshot=new Storage(),incoming=new Storage(),outgoing=new Storage();snapshot.failAt=2;
   const sourceV2={snapshot:async(cut,after)=>after?{cut,items:[],nextAfter:""}:{cut:"3",items:[v2],nextAfter:v2.file_id}};
