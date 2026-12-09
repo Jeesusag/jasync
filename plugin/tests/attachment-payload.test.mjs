@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeAttachment, decryptAttachment, encodeAttachment, maxAttachmentBytes } from "../src/attachment-payload.ts";
+import { decodeAttachment, decryptAttachment, encodeAttachment, inspectAttachmentPath, maxAttachmentBytes } from "../src/attachment-payload.ts";
 import { open, seal } from "../src/crypto.ts";
 
 const context={vaultId:"10000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",operationId:"30000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
@@ -33,4 +33,11 @@ test("rejects oversize, excluded, malformed and noncanonical payloads",()=>{
   assert.throws(()=>decodeAttachment(payload({version:2,type:"attachment",path:"../x.pdf",content:""})));
   assert.throws(()=>decodeAttachment(payload({version:2,type:"attachment",path:"x.pdf",content:"",extra:true})));
   assert.throws(()=>decodeAttachment(new TextEncoder().encode('{"version":2,"type":"attachment","path":"a.pdf","path":"b.pdf","content":""}')));
+});
+test("authenticated attachment path inspection validates encoding without decoding bytes",()=>{
+  const payload=content=>new TextEncoder().encode(JSON.stringify({version:2,type:"attachment",path:"synthetic.bin",content}));
+  for(const content of ["","AA==","AAE=","AAEC"])assert.equal(inspectAttachmentPath(payload(content)),"synthetic.bin");
+  for(const content of ["AA","AB==","A===","AA=A","AB C"])assert.throws(()=>inspectAttachmentPath(payload(content)));
+  const tooLarge="A".repeat(Math.ceil(maxAttachmentBytes/3)*4);
+  assert.throws(()=>inspectAttachmentPath(payload(tooLarge)),/encoding/);
 });

@@ -1,5 +1,5 @@
 import { decodeMarkdownPayload } from "./apply-revision.ts";
-import { decodeAttachment } from "./attachment-payload.ts";
+import { inspectAttachmentPath } from "./attachment-payload.ts";
 import { openPathOperation,openPathOperationV2 } from "./path-operation.ts";
 import { openCompatibleFolderOperation } from "./folder-operation.ts";
 import { previewFolderRevision } from "./folder-revision-applier.ts";
@@ -49,7 +49,7 @@ export async function assertPendingPathsDisjoint(options:Options,input:Compatibl
     try{
       const inspected=await inspectPendingPayload(options.contentKey,options.vaultId,op,(version,plain)=>{
         if(version===1){if(op.kind!=="put")throw new Error("Unsupported operation");const value=decodeMarkdownPayload(plain);if(excludedPath(value.path,config) || !value.path.toLowerCase().endsWith(".md"))throw new Error("Unsupported path");collisionKey(value.path,config);return {version,paths:[value.path]};}
-        if(version===2){if(op.kind!=="put")throw new Error("Unsupported operation");const value=decodeAttachment(plain,config);value.bytes.fill(0);return {version,paths:[value.path]};}
+        if(version===2){if(op.kind!=="put")throw new Error("Unsupported operation");return {version,paths:[inspectAttachmentPath(plain,config)]};}
         return {version};
       },options.deviceId);check();
       if(inspected.version===4){if(local.protocol_version===2 && local.payload_format!==4)throw new Error("Folder format differs");const value=await openCompatibleFolderOperation(options.contentKey,options.vaultId,local as RemoteRevision|FolderRevisionV2,config);paths=[value.path,...(value.action==="move"?[value.from]:[])];}

@@ -3,7 +3,7 @@ import { validatePath } from "./paths.ts";
 import { open,openV2 } from "./crypto.ts";
 import { validCompatibleRevision } from "./transport-v2.ts";
 import type { CompatibleRevision } from "./transport-v2";
-import { decodeBase64,encodeBase64 } from "./base64.ts";
+import { decodeBase64,encodeBase64,isCanonicalBase64 } from "./base64.ts";
 import { parseFlatJson } from "./flat-json.ts";
 
 // The API limits the complete encrypted plaintext to 25 MiB. Base64 expands
@@ -28,7 +28,7 @@ export function encodeAttachment(path: string, bytes: Uint8Array, configDir = ".
 }
 
 /** Parse only after the caller has authenticated and decrypted the envelope. */
-export function decodeAttachment(plain: Uint8Array, configDir = ".obsidian"): {path: string; bytes: Uint8Array<ArrayBuffer>} {
+function parseAttachment(plain:Uint8Array,configDir:string,validateEncoding:boolean):{path:string;content:string}{
   if (plain.byteLength > maxPlaintextBytes) throw new Error("Encoded attachment exceeds size limit");
   let value: unknown;
   try { value=parseFlatJson(new TextDecoder("utf-8", {fatal: true}).decode(plain)); }
@@ -37,6 +37,21 @@ export function decodeAttachment(plain: Uint8Array, configDir = ".obsidian"): {p
   const payload = value as Record<string, unknown>;
   if (Object.keys(payload).sort().join(",") !== "content,path,type,version" || payload.version !== 2 || payload.type !== "attachment" || typeof payload.path !== "string" || typeof payload.content !== "string" || payload.content.length > Math.ceil(maxAttachmentBytes / 3) * 4) throw new Error("Invalid attachment payload");
   validateAttachmentPath(payload.path, configDir);
+  if(validateEncoding && payload.content!==""){
+    if(!isCanonicalBase64(payload.content))throw new Error("Invalid attachment encoding");
+    const padding=payload.content.endsWith("==")?2:payload.content.endsWith("=")?1:0;
+    if(payload.content.length/4*3-padding>maxAttachmentBytes)throw new Error("Invalid attachment encoding");
+  }
+  return {path:payload.path,content:payload.content};
+}
+
+/** Inspect a fully authenticated attachment without allocating its decoded bytes. */
+export function inspectAttachmentPath(plain:Uint8Array,configDir=".obsidian"):string{
+  return parseAttachment(plain,configDir,true).path;
+}
+
+export function decodeAttachment(plain: Uint8Array, configDir = ".obsidian"): {path: string; bytes: Uint8Array<ArrayBuffer>} {
+  const payload=parseAttachment(plain,configDir,false);
   let bytes:Uint8Array<ArrayBuffer>;
   try{bytes=decodeBase64(payload.content,maxAttachmentBytes,true);}catch{throw new Error("Invalid attachment encoding");}
   return {path: payload.path, bytes};

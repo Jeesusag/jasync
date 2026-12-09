@@ -56,3 +56,5 @@ La migración 014 añade una comprobación de cursor bajo bloqueo de bóveda en 
 Un respaldo y restauración sintéticos del esquema 014 a una base separada conservaron la revisión versión 2 y permitieron reintentarla. No se ensayaron recuperación criptográfica completa ni cambio del servicio real.
 
 La preparación de notas y adjuntos comprueba la base local antes del envío; las pruebas conservan la cola si desaparece o cambia y cubren recuperación tras confirmar el índice. No demuestra exclusión entre procesos ni durabilidad física.
+
+La revisión experimental de rutas evita decodificar una copia binaria completa del adjunto pendiente, pero aún procesa el contenido cifrado completo. Faltan mediciones de memoria y tiempo en móviles.
