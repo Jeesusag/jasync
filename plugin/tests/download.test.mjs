@@ -46,7 +46,7 @@ test("v2 staged revision verification rejects a changed authenticated format",as
 });
 
 test("history changes during application leave the old cursor and staged revision recoverable",async()=>{
-  for(const protocol of [1,2])for(const changed of ["confirmed","staged"]){
+  for(const protocol of [1,2])for(const changed of ["confirmed","staged"])for(const compact of [false,true]){
     const storage=new Storage(),journal=protocol===1?await DownloadJournal.load(storage):await DownloadJournal.loadV2(storage);
     const first=protocol===1?revision:v2,second={...first,cursor:"2",base_revision:"1",operation_id:"30000000-0000-4000-8000-000000000002"};
     await journal.stage(first);await journal.commit("1");let divergent=false,applied=0;
@@ -54,12 +54,22 @@ test("history changes during application leave the old cursor and staged revisio
       const item=cursor==="1"?first:second;
       return divergent && ((changed==="confirmed" && cursor==="1") || (changed==="staged" && cursor==="2"))?{...item,operation_id:crypto.randomUUID()}:item;
     }};
+    if(compact)remote.verifyRevision=async item=>{if(JSON.stringify(await remote.revision(item.cursor))!==JSON.stringify(item))throw new Error(`differs from ${item.cursor==="1"?"confirmed":"staged"}`);};
     await assert.rejects(new Downloader(journal,remote,{apply:async()=>{applied++;divergent=true;}}).drain(),/differs from (confirmed|staged)/);
     const reopened=protocol===1?await DownloadJournal.load(storage):await DownloadJournal.loadV2(storage);
     assert.equal(reopened.snapshot().cursor,"1");assert.deepEqual(reopened.snapshot().inflight,second);
     divergent=false;assert.equal(await new Downloader(reopened,remote,{apply:async()=>{applied++;}}).drain(),1);
     assert.equal(reopened.snapshot().cursor,"2");assert.equal(applied,2);
   }
+});
+
+test("one verified confirmed revision is reused with compact checks through a batch",async()=>{
+  const storage=new Storage(),journal=await DownloadJournal.load(storage);
+  const first=revision,second={...first,cursor:"2",base_revision:"1",operation_id:"30000000-0000-4000-8000-000000000002"},third={...second,cursor:"3",base_revision:"2",operation_id:"30000000-0000-4000-8000-000000000003"};
+  await journal.stage(first);await journal.commit("1");const all=new Map([first,second,third].map(item=>[item.cursor,item])),full=[],compact=[];
+  const remote={revision:async cursor=>{full.push(cursor);return all.get(cursor);},changes:async cursor=>cursor==="1"?[{...second}]:cursor==="2"?[{...third}]:[],verifyRevision:async item=>{compact.push(item.cursor);assert.deepEqual(item,all.get(item.cursor));}};
+  assert.equal(await new Downloader(journal,remote,{apply:async item=>{item.operation_id=crypto.randomUUID();}}).drain(),2);
+  assert.deepEqual(full,["1"]);assert.deepEqual(compact,["2","1","2","3","2","3"]);assert.equal(journal.snapshot().cursor,"3");
 });
 
 test("v2 download journal fences downgrade and retries staged work after a crash",async()=>{

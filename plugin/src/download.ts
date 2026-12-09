@@ -114,10 +114,11 @@ export async function verifyStagedRevision<T extends CompatibleRevision>(journal
   if(!validCompatibleRevision(remote) || !sameEncryptedRevision(remote,staged))throw new Error("Server revision differs from staged download; recovery required");
 }
 /** A legacy journal or a snapshot checkpoint without an anchor remains unverified. */
-export async function verifyConfirmedRevision<T extends CompatibleRevision>(journal:DownloadJournal<T>,source:{revision(cursor:string):Promise<T>}):Promise<void>{
-  const anchor=journal.confirmedAnchor();if(!anchor)return;
+export async function verifyConfirmedRevision<T extends CompatibleRevision>(journal:DownloadJournal<T>,source:{revision(cursor:string):Promise<T>}):Promise<T|null>{
+  const anchor=journal.confirmedAnchor();if(!anchor)return null;
   const remote=await source.revision(anchor.cursor);
   if(!validCompatibleRevision(remote) || remote.cursor!==anchor.cursor || await revisionAnchor(remote)!==anchor.digest)throw new Error("Server revision differs from confirmed download; recovery required");
+  return {...remote};
 }
 /** Manual review can mutate local state outside the regular sync cycle. */
 export async function verifyReviewRevision<T extends CompatibleRevision>(journal:DownloadJournal<T>,source:{revision(cursor:string):Promise<T>;verifyRevision?(revision:T):Promise<void>}):Promise<void>{
@@ -145,7 +146,8 @@ export class Downloader<T extends CompatibleRevision=RemoteRevision> {
   private async run(limit:number):Promise<number>{
     this.journal.claim();
     try {
-      if(this.source.revision)await verifyConfirmedRevision(this.journal,{revision:cursor=>this.source.revision!(cursor)});
+      let confirmed:T|null=null;
+      if(this.source.revision)confirmed=await verifyConfirmedRevision(this.journal,{revision:cursor=>this.source.revision!(cursor)});
       let applied=0;
       while(applied<limit){
         const state=this.journal.snapshot();
@@ -164,10 +166,14 @@ export class Downloader<T extends CompatibleRevision=RemoteRevision> {
         // If the server was restored during that interval, retain the staged
         // revision and old checkpoint for recovery instead of advancing it.
         if(this.source.revision){
-          await verifyConfirmedRevision(this.journal,{revision:cursor=>this.source.revision!(cursor)});
+          if(confirmed && this.source.verifyRevision)await this.source.verifyRevision({...confirmed});
+          else await verifyConfirmedRevision(this.journal,{revision:cursor=>this.source.revision!(cursor)});
           await verifyStagedRevision(this.journal,{revision:cursor=>this.source.revision!(cursor),...(this.source.verifyRevision?{verifyRevision:item=>this.source.verifyRevision!(item)}:{})});
         }
+        const committed=this.journal.snapshot().inflight;
+        if(!committed || committed.cursor!==revisionCursor)throw new Error("Staged revision changed during application");
         await this.journal.commit(revisionCursor);
+        confirmed=committed;
         applied++;
       }
       return applied;
