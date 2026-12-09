@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { syncMarkdown } from "../src/sync-engine.ts";
-import { copyRemoteAttachmentForReview,prepareQueuedAttachmentForReview,preserveAttachmentConflict } from "../src/resolve-attachment-conflict.ts";
+import { copyRemoteAttachmentForReview,prepareQueuedAttachmentForReview,previewQueuedAttachmentForReview,preserveAttachmentConflict } from "../src/resolve-attachment-conflict.ts";
 import { RevisionConflictError,TransportError } from "../src/transport.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { DownloadJournal } from "../src/download.ts";
@@ -279,6 +279,13 @@ test("portable binary adapter exchanges new files and blocks remote replacement"
   assert.equal(await outgoing.read(),originalOut);assert.equal(await incomingBefore.read(),originalIn);
   await assert.rejects(syncWithConflictCopies(clients[1].options,()=>assert.fail("not a Markdown conflict")),error=>error instanceof AttachmentReviewPrepared && error.copy===queuedReview.copy && error.queuedCopy===queuedReview.queuedCopy);
   assert.equal(await outgoing.read(),originalOut);assert.equal(await incomingBefore.read(),originalIn);
+  const preview=await previewQueuedAttachmentForReview(clients[1].options);
+  assert.equal(preview.copy,queuedReview.copy);assert.equal(preview.queuedCopy,queuedReview.queuedCopy);
+  for(const field of ["remoteOperationId","pendingOperationId","cursor"]){
+    await assert.rejects(prepareQueuedAttachmentForReview(clients[1].options,{...preview,[field]:field==="cursor"?"999":crypto.randomUUID()}),/review changed/);
+    assert.equal(await outgoing.read(),originalOut);assert.equal(await incomingBefore.read(),originalIn);
+    assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(5));
+  }
   // Reset only the synthetic review copies to exercise the separate manual
   // recovery and failure cases below; the journals remain untouched.
   clients[1].vault.files.delete(queuedReview.queuedCopy);clients[1].vault.files.delete(queuedReview.copy);
@@ -305,7 +312,7 @@ test("portable binary adapter exchanges new files and blocks remote replacement"
   const afterFailure=new Set(clients[1].vault.files.keys());assert.equal(afterFailure.size,beforeReview.size);
   assert.equal((await (await OperationJournal.load(outgoing)).pending()).length,1);
   outgoing.fail=false;
-  const staged=await prepareQueuedAttachmentForReview(clients[1].options);
+  const staged=await prepareQueuedAttachmentForReview(clients[1].options,preview);
   assert.equal(clients[1].vault.files.size,afterFailure.size);
   assert.deepEqual(clients[1].vault.files.get(staged.queuedCopy),Uint8Array.of(3));
   assert.deepEqual(clients[1].vault.files.get(staged.copy),Uint8Array.of(4));

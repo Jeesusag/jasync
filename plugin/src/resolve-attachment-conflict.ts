@@ -59,11 +59,12 @@ async function runCopyRemoteAttachmentForReview(options:SyncEngineOptions):Promi
 
 /** Prepare both authenticated versions without changing the pending queue,
  * local original, application intent, index or download cursor. */
-export async function previewQueuedAttachmentForReview(options:SyncEngineOptions):Promise<{copy:string;path:string;queuedCopy:string}|null>{
+export type QueuedAttachmentReview={copy:string;path:string;queuedCopy:string;remoteOperationId:string;pendingOperationId:string;cursor:string};
+export async function previewQueuedAttachmentForReview(options:SyncEngineOptions):Promise<QueuedAttachmentReview|null>{
   const release=claimVaultOperation(options.vaultId,options.deviceId);
   try{return await runPreviewQueuedAttachmentForReview(options);}finally{release();}
 }
-async function runPreviewQueuedAttachmentForReview(options:SyncEngineOptions):Promise<{copy:string;path:string;queuedCopy:string}|null>{
+async function runPreviewQueuedAttachmentForReview(options:SyncEngineOptions):Promise<QueuedAttachmentReview|null>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   check();const binary=options.binary;if(!binary?.reviewOnly)throw new Error("Review-only binary adapter required");
   const suffix=options.deviceId.replace(/-/g,""),download=await DownloadJournal.load(options.storage(`in-${suffix}`));
@@ -92,21 +93,22 @@ async function runPreviewQueuedAttachmentForReview(options:SyncEngineOptions):Pr
   const remaining=(await current.pending()).find(op=>op.operationId===pending.operationId);
   if(!remaining || JSON.stringify(remaining)!==JSON.stringify(pending))throw new Error("Queued operation changed during review");
   if(!equal(await binary.source.readBinary(queuedCopy),queued.bytes) || !equal(await binary.source.readBinary(copy),remote.bytes))throw new Error("Review copy verification failed");
-  check();return {copy,path:remote.path,queuedCopy};
+  check();return {copy,path:remote.path,queuedCopy,remoteOperationId:revision.operation_id,pendingOperationId:pending.operationId,cursor:revision.cursor};
 }
 
 /** Preserve a queued edit and stage its competing remote version for review. */
-export async function prepareQueuedAttachmentForReview(options:SyncEngineOptions):Promise<{copy:string;path:string;queuedCopy:string}>{
+export async function prepareQueuedAttachmentForReview(options:SyncEngineOptions,expected?:Pick<QueuedAttachmentReview,"remoteOperationId"|"pendingOperationId"|"cursor">):Promise<{copy:string;path:string;queuedCopy:string}>{
   const release=claimVaultOperation(options.vaultId,options.deviceId);
-  try{return await runPrepareQueuedAttachmentForReview(options);}finally{release();}
+  try{return await runPrepareQueuedAttachmentForReview(options,expected);}finally{release();}
 }
-async function runPrepareQueuedAttachmentForReview(options:SyncEngineOptions):Promise<{copy:string;path:string;queuedCopy:string}>{
+async function runPrepareQueuedAttachmentForReview(options:SyncEngineOptions,expected?:Pick<QueuedAttachmentReview,"remoteOperationId"|"pendingOperationId"|"cursor">):Promise<{copy:string;path:string;queuedCopy:string}>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   check();const binary=options.binary;if(!binary?.reviewOnly)throw new Error("Review-only binary adapter required");
   const suffix=options.deviceId.replace(/-/g,""),download=await DownloadJournal.load(options.storage(`in-${suffix}`));
   const revision=download.snapshot().inflight;if(!revision)throw new Error("No pending remote revision");
   await verifyManualHistory(options,download);check();
   const journal=await OperationJournal.load(options.storage(`out-${suffix}`)),pending=(await journal.pending()).find(op=>op.fileId===revision.file_id);
+  if(expected && (!pending || revision.operation_id!==expected.remoteOperationId || revision.cursor!==expected.cursor || pending.operationId!==expected.pendingOperationId))throw new Error("Attachment review changed; prepare it again");
   if(!pending || pending.baseRevision==="0" || revision.base_revision!==pending.baseRevision || BigInt(revision.cursor)<=BigInt(pending.baseRevision) || revision.operation_id===pending.operationId)throw new Error("Queued conflict cannot be resolved safely");
   requireLegacyOperation(pending);
   const queued=await decryptAttachment(await options.deviceKey(options.deviceId,"content"),options.vaultId,{cursor:(BigInt(pending.baseRevision)+1n).toString(),file_id:pending.fileId,operation_id:pending.operationId,device_id:options.deviceId,base_revision:pending.baseRevision,kind:pending.kind,protocol_version:pending.protocolVersion,nonce:pending.nonce,ciphertext:pending.ciphertext},options.configDir);

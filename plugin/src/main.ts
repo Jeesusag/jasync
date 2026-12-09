@@ -22,7 +22,7 @@ import { probeKeyAgreement,probeSignatures } from "./key-agreement-probe";
 import { listNoteHistory,restoreLocalMarkdown } from "./restore-local";
 import { excludedPath } from "./scan";
 import { AttachmentReviewPrepared,GuardedBinaryVault } from "./guarded-binary-vault";
-import { copyRemoteAttachmentForReview,prepareQueuedAttachmentForReview } from "./resolve-attachment-conflict";
+import { copyRemoteAttachmentForReview,prepareQueuedAttachmentForReview,previewQueuedAttachmentForReview } from "./resolve-attachment-conflict";
 import { prepareHistoricalAttachment } from "./restore-attachment";
 import { enqueueExplicitPathChange,recordObservedDelete,recordObservedFolderChange,recordObservedMove } from "./local-path-operation";
 import type { ExplicitPathChange } from "./local-path-operation";
@@ -328,18 +328,38 @@ export default class JasyncPlugin extends Plugin {
     this.addCommand({id:"review-attachment-experimental",name:"Preparar adjunto remoto para revisión",callback:()=>{
       if(!this.attachmentsEnabled){new Notice("Jasync: activa primero los adjuntos experimentales.");return;}
       if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
-      this.syncRunning=true;
+      const link=this.deviceLink;this.syncRunning=true;
       void (async()=>{
         const options=this.syncOptions(),suffix=options.deviceId.replace(/-/g,"");
         const incoming=await DownloadJournal.load(options.storage(`in-${suffix}`));
         const revision=incoming.snapshot().inflight;
         const outgoing=await OperationJournal.load(options.storage(`out-${suffix}`));
-        if(revision && (await outgoing.pending()).some(op=>op.fileId===revision.file_id))return prepareQueuedAttachmentForReview(options);
-        return copyRemoteAttachmentForReview(options);
+        if(revision && (await outgoing.pending()).some(op=>op.fileId===revision.file_id)){
+          const review=await previewQueuedAttachmentForReview(options);
+          if(!review)throw new Error("Este conflicto requiere otra revisión");
+          return {kind:"queued" as const,review,link,active:options.isActive};
+        }
+        return {kind:"remote" as const,review:await copyRemoteAttachmentForReview(options),link,active:options.isActive};
       })().then(result=>{
+        if(this.deviceLink!==result.link || !result.active())throw new Error("La sesión cambió; prepara de nuevo la revisión");
         const modal=new Modal(this.app);modal.titleEl.setText("Revisar adjunto remoto");
-        const queued="queuedCopy" in result?` También se conservó la operación pendiente en ${result.queuedCopy}.`:"";
-        modal.contentEl.createEl("p",{text:`Se creó ${result.copy} sin modificar ${result.path}.${queued} Conserva la versión local y compara ambas. Para una actualización remota, puedes reemplazar manualmente ${result.path} con la copia; para una colisión inicial, conserva el archivo local en otra ruta y deja libre ${result.path}. Después vuelve a sincronizar. La copia remota queda en la bóveda.`});modal.open();
+        if(result.kind==="queued"){
+          const review=result.review;
+          modal.contentEl.createEl("p",{text:`Se prepararon ${review.queuedCopy} (edición en cola) y ${review.copy} (versión remota). El archivo ${review.path} y la cola siguen intactos. Conserva también cualquier edición posterior y compara las tres versiones.`});
+          modal.contentEl.createEl("p",{text:"Si confirmas, Jasync conservará la operación cifrada y retirará esa edición de la cola sin enviarla; la revisión remota seguirá pendiente. Después podrás reemplazar manualmente el archivo original con la copia remota y volver a sincronizar."});
+          const status=modal.contentEl.createEl("p");
+          new Setting(modal.contentEl).addButton(button=>button.setButtonText("Conservar y retirar de la cola").onClick(()=>{
+            if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || this.deviceLink!==result.link || !result.active()){status.setText("La sesión ya no está lista; prepara de nuevo la revisión.");return;}
+            this.syncRunning=true;button.setDisabled(true);
+            void (async()=>prepareQueuedAttachmentForReview(this.syncOptions(),review))().then(()=>{
+              status.setText("Operación conservada y retirada de la cola. Conserva las copias, coloca la versión remota en la ruta original y vuelve a sincronizar.");
+            }).catch((error:unknown)=>{status.setText(`No se confirmó el resultado; conserva las copias y revisa la cola antes de reintentar. ${error instanceof Error?error.message:"Error desconocido"}`);button.setDisabled(false);}).finally(()=>{this.syncRunning=false;});
+          }));
+        }else{
+          const review=result.review;
+          modal.contentEl.createEl("p",{text:`Se creó ${review.copy} sin modificar ${review.path}. Conserva la versión local y compara ambas. Para una actualización remota, puedes reemplazar manualmente ${review.path} con la copia; para una colisión inicial, conserva el archivo local en otra ruta y deja libre ${review.path}. Después vuelve a sincronizar. La copia remota queda en la bóveda.`});
+        }
+        modal.open();
       }).catch((error:unknown)=>new Notice(`Jasync: no se preparó la revisión. ${error instanceof Error?error.message:"Error desconocido"}`,12000)).finally(()=>{this.syncRunning=false;});
     }});
     this.addCommand({id:"record-path-change-experimental",name:"Registrar movimiento o borrado de prueba",callback:()=>{
