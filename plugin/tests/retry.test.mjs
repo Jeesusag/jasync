@@ -19,6 +19,7 @@ test("connection status names possible causes without asserting the TLS failure"
   assert.match(syncFailureStatus(new NetworkError()),/red, TLS o CORS/);
   assert.match(syncFailureStatus(new TransportError(503)),/temporalmente/);
   assert.equal(syncFailureStatus(new LocalConflict("private path")),"Conflicto requiere revisión");
+  assert.equal(syncFailureStatus(new LocalConflict("File changed locally")),"Archivo cambió localmente; requiere revisión");
   assert.equal(syncFailureStatus(new LocalConflict("Original path requires review")),"Cambio de ruta remoto requiere revisión");
   assert.equal(syncFailureStatus(new LocalConflict("Move destination requires review")),"Cambio de ruta remoto requiere revisión");
   assert.equal(syncFailureStatus(new LocalScanReviewError("files")),"Archivos requieren revisión");

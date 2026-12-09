@@ -20,6 +20,7 @@ export function syncFailureStatus(error:unknown):string{
   if(retryableSyncError(error))return "Servidor temporalmente no disponible";
   if(error instanceof LocalScanReviewError)return "Archivos requieren revisión";
   if(error instanceof LocalConflict){
+    if(error.message==="File changed locally")return "Archivo cambió localmente; requiere revisión";
     if(error.message==="Original path requires review" || error.message==="Move destination requires review")return "Cambio de ruta remoto requiere revisión";
     return "Conflicto requiere revisión";
   }

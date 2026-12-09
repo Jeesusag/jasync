@@ -237,7 +237,7 @@ export default class JasyncPlugin extends Plugin {
       modal.titleEl.setText("Sincronización experimental");
       modal.contentEl.createEl("p",{text:this.attachmentsEnabled?"Se enviarán notas y adjuntos de prueba. Los adjuntos nuevos pueden recibirse; los reemplazos remotos se detienen para revisión. Los cambios de ruta remotos requieren revisión manual.":"Esta prueba enviará notas Markdown nuevas o modificadas y puede aplicar cambios recibidos. Usa solo una bóveda de prueba. Los cambios de ruta remotos requieren revisión manual; los adjuntos requieren activación experimental."});
       new Setting(modal.contentEl).addButton(button=>button.setButtonText("Sincronizar bóveda de prueba").setCta().onClick(()=>{
-        modal.close();void this.syncTestVault().then(()=>new Notice(this.observedMoves.length?"Jasync: ciclo ejecutado; quedan cambios de ruta pendientes.":"Jasync: ciclo de prueba completado.",10000)).catch((error:unknown)=>new Notice(`Jasync: sincronización detenida. ${localScanReviewMessage(error)??(error instanceof Error?error.message:"Error desconocido")}`,12000));
+        modal.close();void this.syncTestVault().then(()=>new Notice(this.observedMoves.length?"Jasync: ciclo ejecutado; quedan cambios de ruta pendientes.":"Jasync: ciclo de prueba completado.",10000)).catch((error:unknown)=>new Notice(`Jasync: sincronización detenida. ${localScanReviewMessage(error)??(error instanceof LocalConflict && error.message==="File changed locally"?"El archivo cambió localmente y requiere revisión. Conserva ambas versiones.":error instanceof Error?error.message:"Error desconocido")}`,12000));
       })).addButton(button=>button.setButtonText("Cancelar").onClick(()=>modal.close()));
       modal.open();
     }});
