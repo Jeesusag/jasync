@@ -32,6 +32,7 @@ jobs:
       - run: sh ./scripts/test-compose.sh
       - run: sh ./scripts/test-private-secrets.sh
       - run: sh ./scripts/test-nginx-proxy.sh
+      - run: sh ./scripts/test-nginx-tls.sh
       - run: python3 ./scripts/test-deploy-lan.py
   server:
     runs-on: ubuntu-latest

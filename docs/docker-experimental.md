@@ -28,6 +28,17 @@ La configuración Nginx creada escucha solo en `127.0.0.1` en un puerto libre po
 
 `python3 scripts/test-deploy-lan.py` ensaya el primer despliegue y una actualización con datos sintéticos, verifica que no se recree la base y que se conserven la identidad y los respaldos; la instalación de Nginx se simula. `sh scripts/test-nginx-proxy.sh` valida por separado una ruta Nginx sintética en un contenedor sin red. Estas pruebas pasaron en Docker Desktop para macOS; no demuestran compatibilidad con la configuración Nginx, el daemon Docker o la red del servidor Ubuntu elegido.
 
+Cuando el despliegue local esté comprobado y se disponga de un certificado público válido con su cadena y clave, se puede preparar HTTPS en una sola dirección IPv4 privada de la máquina, sin usar 443 ni 8443:
+
+```sh
+python3 scripts/enable-lan-tls.py --address 192.168.1.20 --port 18443 \
+  --certificate /ruta/privada/fullchain.pem --key /ruta/privada/privkey.pem
+```
+
+Sustituir la IP, el puerto y las rutas por los valores reales. El comando exige un puerto disponible desde 2000, verifica con OpenSSL la cadena confiable, el nombre, la vigencia y que la clave corresponda, y prueba HTTPS con validación de certificado desde el servidor. No imprime la clave ni reemplaza un archivo Nginx distinto. El proceso requiere `sudo` para leer la clave e instalar y recargar Nginx. Una recarga puede aplicar otros cambios pendientes de Nginx. Si falla después de instalar la ruta, esta podría estar activa: conservar y revisar su estado antes de reintentar. La selección de una IP privada **no impide por sí sola** que reglas de NAT o firewall la expongan; comprobarlas antes. El DNS local debe resolver el subdominio a esa IP y aún hay que configurar y comprobar los orígenes efectivos de los clientes, CORS, TLS y WSS en los dispositivos. La renovación del certificado no está automatizada por este comando; tras renovarlo, verificar y recargar Nginx de forma controlada.
+
+Las pruebas locales usan un certificado sintético en contenedores sin red y validan el nombre sin desactivar la comprobación TLS. No demuestran que el certificado real, el firewall o los clientes móviles funcionen en la red elegida.
+
 La verificación automatizada en Windows usa `./scripts/test-compose.ps1`: proyectos aleatorios, secretos sintéticos temporales, PostgreSQL en memoria, puerto dinámico de loopback y limpieza del proyecto. El script no prueba la persistencia del volumen de Compose, un reinicio de la base, una actualización ni recuperación ante fallos. `./scripts/test-backup-restore.ps1` comprueba un dump de datos sintéticos en dos proyectos separados, no un procedimiento operativo de producción. No ejecutar `down -v` sobre instalaciones con datos.
 
 En Linux o macOS, `sh ./scripts/test-compose.sh` crea un proyecto aleatorio y un volumen dedicados a la prueba, verifica la migración, reinicia la base y la API y comprueba que un identificador sintético persiste. También verifica el usuario de la API y que la base no publique un puerto. Al finalizar elimina exclusivamente los contenedores, red y volumen de ese proyecto temporal; deja la imagen de compilación local. El script usa credenciales sintéticas desechables, no verifica una actualización ni sustituye un ensayo con respaldos. No utilizar sus archivos temporales como secretos de una instalación.

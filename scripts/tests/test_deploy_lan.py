@@ -18,6 +18,8 @@ def load(name, file):
 
 deploy = load("deploy_lan", "deploy-lan.py")
 nginx = load("install_loopback_nginx", "install-loopback-nginx.py")
+tls = load("install_lan_tls", "install-lan-tls.py")
+enable_tls = load("enable_lan_tls", "enable-lan-tls.py")
 
 
 class DeployLanTests(unittest.TestCase):
@@ -82,6 +84,53 @@ class DeployLanTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "incomplete"):
                 deploy.read_owner(private)
             self.assertEqual(path.read_text(), "{}")
+
+    def test_tls_route_rejects_public_addresses_reserved_ports_and_injection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            certificate, key = Path(tmp) / "cert.pem", Path(tmp) / "key.pem"
+            certificate.touch(); key.touch()
+            args = ("sync.example.test", "192.168.1.20", 18443, 18788, str(certificate), str(key))
+            tls.validate(*args)
+            rendered = tls.render(*args)
+            self.assertIn("listen 192.168.1.20:18443 ssl;", rendered)
+            self.assertNotIn("listen 0.0.0.0", rendered)
+            for address in ("8.8.8.8", "127.0.0.1", "::1", "192.168.1.20;return 200"):
+                with self.assertRaises(ValueError):
+                    tls.validate(args[0], address, *args[2:])
+            with self.assertRaises(ValueError):
+                tls.validate(args[0], args[1], 8443, *args[3:])
+            with self.assertRaises(ValueError):
+                tls.validate(args[0], args[1], args[2], args[3], str(certificate) + ";bad", str(key))
+
+    def test_certificate_checks_reject_wrong_hostname_or_private_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ca, ca_key, cert, key, csr, wrong, extensions = (root / name for name in ("ca.pem", "ca.key", "server.pem", "server.key", "server.csr", "wrong.key", "ext.cnf"))
+            quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "check": True}
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(ca_key), "-out", str(ca), "-days", "2", "-subj", "/CN=Jasync synthetic test CA"], **quiet)
+            subprocess.run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out", str(csr), "-subj", "/CN=sync.example.test"], **quiet)
+            extensions.write_text("subjectAltName=DNS:sync.example.test\n")
+            subprocess.run(["openssl", "x509", "-req", "-in", str(csr), "-CA", str(ca), "-CAkey", str(ca_key), "-CAcreateserial", "-out", str(cert), "-days", "2", "-extfile", str(extensions)], **quiet)
+            subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(wrong)], **quiet)
+            actual = subprocess.run
+            def use_test_ca(command, **kwargs):
+                if command[:2] == ["openssl", "verify"]:
+                    command = command[:2] + ["-CAfile", str(ca)] + command[2:]
+                return actual(command, **kwargs)
+            with mock.patch.object(tls.subprocess, "run", side_effect=use_test_ca):
+                tls.verify_certificate("sync.example.test", str(cert), str(key))
+                with self.assertRaisesRegex(RuntimeError, "verification failed"):
+                    tls.verify_certificate("wrong.example.test", str(cert), str(key))
+                with self.assertRaisesRegex(RuntimeError, "verification failed"):
+                    tls.verify_certificate("sync.example.test", str(cert), str(wrong))
+
+    def test_enabling_tls_refuses_uninitialized_deployment_before_sudo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = ["enable-lan-tls.py", "--private-dir", str(Path(tmp) / "missing"), "--address", "192.168.1.20", "--port", "18443", "--certificate", "/test/cert.pem", "--key", "/test/key.pem"]
+            with mock.patch.object(enable_tls.sys, "platform", "linux"), mock.patch.object(enable_tls.sys, "argv", args), mock.patch.object(enable_tls.os, "getuid", return_value=1001), mock.patch.object(enable_tls.deploy, "command") as command:
+                with self.assertRaisesRegex(RuntimeError, "not initialized"):
+                    enable_tls.main()
+                command.assert_not_called()
 
 
 if __name__ == "__main__":
