@@ -80,6 +80,19 @@ test("ambiguous and edited move destinations are rejected without enqueueing",as
   await assert.rejects(s.enqueue({type:"move",from:"old.md",to:"new.md"}),/collision/);
   assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[s.entry]);
 });
+test("single path operations recheck paths and content before enqueueing",async()=>{
+  for(const protocol of [1,2]){
+    const moved=await setup();let reads=0;
+    moved.source.readContent=async()=>++reads===1?"base":"later edit";
+    const options=protocol===2?{deviceId:device}:undefined;
+    await assert.rejects(enqueuePathChange(moved.source,moved.catalog,async()=>moved.index,moved.journal,moved.content,vault,{type:"move",from:"old.md",to:"new.md"},".obsidian",options),/changed/);
+    assert.deepEqual(await moved.journal.pending(),[]);assert.deepEqual(await moved.catalog.list(),[moved.entry]);
+    const deleted=await setup();let scans=0;
+    deleted.source.listPaths=async()=>++scans===1?[]:["old.md"];
+    await assert.rejects(enqueuePathChange(deleted.source,deleted.catalog,async()=>deleted.index,deleted.journal,deleted.content,vault,{type:"delete",path:"old.md"},".obsidian",options),/still exists/);
+    assert.deepEqual(await deleted.journal.pending(),[]);assert.deepEqual(await deleted.catalog.list(),[deleted.entry]);
+  }
+});
 test("excluded path changes stop before reading file contents or queuing operations",async()=>{
   const s=await setup();let reads=0,scans=0;
   s.source.readContent=async()=>{reads++;throw new Error("unexpected read");};

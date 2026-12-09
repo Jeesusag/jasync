@@ -19,6 +19,7 @@ export interface PathOperationSource {
 }
 export type ExplicitPathChange={type:"move";from:string;to:string}|{type:"delete";path:string};
 type FolderSnapshot={entries:CatalogEntry[];byPath:Map<string,CatalogEntry>;byKey:Map<string,CatalogEntry>;paths:string[];pathsByKey:Map<string,string[]>;pendingIds:Set<string>};
+type PreparedPathChange={operation:PendingOperation;verify:()=>Promise<void>};
 
 async function folderSnapshot(source:PathOperationSource,catalog:EncryptedCatalog,journal:OperationJournal,configDir:string):Promise<FolderSnapshot>{
   const entries=await catalog.list(),paths=await source.listPaths(),pending=await journal.pending();
@@ -31,12 +32,12 @@ async function folderSnapshot(source:PathOperationSource,catalog:EncryptedCatalo
 
 /** Enqueue only an explicit user/event operation; never infer one from absence. */
 export async function enqueuePathChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,change:ExplicitPathChange,configDir=".obsidian",v2?:{deviceId:string}):Promise<PendingOperation>{
-  const operation=await preparePathChange(source,catalog,indexFor,journal,key,vaultId,{...change},configDir,undefined,v2===undefined?undefined:{deviceId:v2.deviceId});
-  await journal.enqueue(operation);
-  return operation;
+  const prepared=await preparePathChange(source,catalog,indexFor,journal,key,vaultId,{...change},configDir,undefined,v2===undefined?undefined:{deviceId:v2.deviceId});
+  await prepared.verify();await journal.enqueue(prepared.operation);
+  return prepared.operation;
 }
 
-async function preparePathChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,change:ExplicitPathChange,configDir:string,snapshot?:FolderSnapshot,v2?:{deviceId:string}):Promise<PendingOperation>{
+async function preparePathChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,change:ExplicitPathChange,configDir:string,snapshot?:FolderSnapshot,v2?:{deviceId:string}):Promise<PreparedPathChange>{
   const from=change.type==="move"?change.from:change.path,target=collisionKey(from,configDir);
   if(excludedPath(from,configDir) || (change.type==="move" && excludedPath(change.to,configDir)))throw new Error("Excluded path");
   const entries=snapshot?.entries??await catalog.list(),entry=snapshot?snapshot.byPath.get(from):entries.find(item=>item.path===from);
@@ -63,7 +64,22 @@ async function preparePathChange(source:PathOperationSource,catalog:EncryptedCat
     if(await source.readContent(change.to,format)!==base.content)throw new Error("Moved file changed; review required");
     operation=await sealPathOperation(key,vaultId,entry.fileId,base.revision,{version:3,type:"move",from,path:change.to,format,content:base.content},configDir,v2);
   }else operation=await sealPathOperation(key,vaultId,entry.fileId,base.revision,{version:3,type:"delete",path:from},configDir,v2);
-  return operation;
+  const verify=async()=>{
+    const current=(await catalog.list()).find(item=>item.fileId===entry.fileId),pending=await journal.pending(),latest=await (await indexFor(entry.fileId)).get();
+    if(!current || current.path!==from || current.kind!==entry.kind || pending.some(item=>item.fileId===entry.fileId) || !latest || latest.fileId!==base.fileId || latest.path!==base.path || latest.revision!==base.revision || latest.content!==base.content || !!latest.deleted!==!!base.deleted)throw new Error("Path operation base changed; review required");
+    if(change.type==="move")await catalog.checkRelocation(entry.fileId,from,change.to);
+    const now=await source.listPaths();if(now.length>10000)throw new Error("Vault scan limit exceeded");let matches=0;
+    for(const path of now){
+      let candidate:string;try{candidate=collisionKey(path.normalize("NFC"),configDir);}catch{continue;}
+      if(candidate===target && !(change.type==="move" && destination===target && path===change.to))throw new Error("Original path still exists or collides");
+      if(change.type==="move" && candidate===destination){if(path!==change.to)throw new Error("Move destination collision");matches++;}
+    }
+    if(change.type==="move"){
+      if(matches!==1)throw new Error("Move destination unavailable or ambiguous");
+      if(await source.readContent(change.to,from.toLowerCase().endsWith(".md")?"markdown":"attachment")!==base.content)throw new Error("Moved file changed; review required");
+    }
+  };
+  return {operation,verify};
 }
 
 /** Group tracked descendants into one durable journal write after a confirmed folder move. */
@@ -103,7 +119,7 @@ async function enqueueFolderChange(source:PathOperationSource,catalog:EncryptedC
   let ciphertextChars=0;
   for(const entry of entries){
     const change:ExplicitPathChange=to===null?{type:"delete",path:entry.path}:{type:"move",from:entry.path,to:to+entry.path.slice(from.length)};
-    const operation=await preparePathChange(source,catalog,indexFor,journal,key,vaultId,change,configDir,snapshot,v2);
+    const {operation}=await preparePathChange(source,catalog,indexFor,journal,key,vaultId,change,configDir,snapshot,v2);
     ciphertextChars+=operation.ciphertext.length;if(ciphertextChars>40_000_000)throw new Error("Folder move exceeds the encrypted batch size limit");
     operations.push(operation);
   }
