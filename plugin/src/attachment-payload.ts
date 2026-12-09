@@ -69,7 +69,44 @@ export function inspectAttachmentPath(plain:Uint8Array,configDir=".obsidian"):st
   return parseAttachment(plain,configDir,true).path;
 }
 
+// Fast path for the exact wire layout written by encodeAttachment. Other valid
+// JSON layouts still use the compatibility parser below. The decrypted input
+// must already be authenticated; no full-size JSON or Base64 string is built.
+function decodeCanonicalAttachment(plain:Uint8Array,configDir:string):{path:string;bytes:Uint8Array<ArrayBuffer>}|null{
+  const prefix=encoder.encode('{"version":2,"type":"attachment","path":');
+  if(plain.length<prefix.length+15 || prefix.some((byte,i)=>plain[i]!==byte) || plain[prefix.length]!==0x22)return null;
+  const start=prefix.length;let end=start+1;
+  while(end<plain.length && end-start<=24578){
+    if(plain[end]===0x5c){end+=2;continue;}
+    if(plain[end++]===0x22)break;
+  }
+  if(end>plain.length || plain[end-1]!==0x22)return null;
+  const marker=encoder.encode(',"content":"');
+  if(marker.some((byte,i)=>plain[end+i]!==byte) || plain.length<end+marker.length+2 || plain[plain.length-2]!==0x22 || plain[plain.length-1]!==0x7d)return null;
+  let path:unknown;
+  try{path=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain.subarray(start,end)));}catch{throw new Error("Invalid attachment payload");}
+  if(typeof path!=="string")throw new Error("Invalid attachment payload");validateAttachmentPath(path,configDir);
+  const contentStart=end+marker.length,contentLength=plain.length-contentStart-2;
+  // JSON escapes are accepted by the historical parser, even though our
+  // encoder never emits them in Base64 content.
+  if(plain.subarray(contentStart,plain.length-2).includes(0x5c))return null;
+  if(contentLength%4!==0 || contentLength>Math.ceil(maxAttachmentBytes/3)*4)throw new Error("Invalid attachment encoding");
+  const padding=contentLength && plain[plain.length-3]===0x3d?(plain[plain.length-4]===0x3d?2:1):0;
+  const length=contentLength/4*3-padding;if(length>maxAttachmentBytes)throw new Error("Invalid attachment encoding");
+  const bytes=new Uint8Array(length),decoder=new TextDecoder("utf-8",{fatal:true}),chunk=32768;let offset=0,complete=false;
+  try{
+    for(let i=0;i<contentLength;i+=chunk){
+      const last=i+chunk>=contentLength,part=decoder.decode(plain.subarray(contentStart+i,contentStart+Math.min(i+chunk,contentLength)));
+      if(!last && part.includes("="))throw new Error("Invalid attachment encoding");
+      const decoded=decodeBase64(part,chunk/4*3,true);try{bytes.set(decoded,offset);offset+=decoded.length;}finally{decoded.fill(0);}
+    }
+    if(offset!==length)throw new Error("Invalid attachment encoding");complete=true;return {path,bytes};
+  }catch{throw new Error("Invalid attachment encoding");}finally{if(!complete)bytes.fill(0);}
+}
+
 export function decodeAttachment(plain: Uint8Array, configDir = ".obsidian"): {path: string; bytes: Uint8Array<ArrayBuffer>} {
+  if(plain.byteLength>maxPlaintextBytes)throw new Error("Encoded attachment exceeds size limit");
+  const canonical=decodeCanonicalAttachment(plain,configDir);if(canonical)return canonical;
   const payload=parseAttachment(plain,configDir,false);
   let bytes:Uint8Array<ArrayBuffer>;
   try{bytes=decodeBase64(payload.content,maxAttachmentBytes,true);}catch{throw new Error("Invalid attachment encoding");}

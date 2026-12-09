@@ -84,3 +84,17 @@ test("authenticated attachment path inspection validates encoding without decodi
   const tooLarge="A".repeat(Math.ceil(maxAttachmentBytes/3)*4);
   assert.throws(()=>inspectAttachmentPath(payload(tooLarge)),/encoding/);
 });
+
+test("chunked attachment decoding retains historical JSON compatibility and rejects malformed chunks",()=>{
+  const encode=text=>new TextEncoder().encode(text);
+  for(const text of ['{"content":"AAE=","path":"x.bin","type":"attachment","version":2}','{"version":2,"type":"attachment","path":"x.bin","content":"\\u0041AE="}']){
+    const decoded=decodeAttachment(encode(text));assert.equal(decoded.path,"x.bin");assert.deepEqual(decoded.bytes,Uint8Array.of(0,1));
+  }
+  const make=content=>encode(`{"version":2,"type":"attachment","path":"x.bin","content":"${content}"}`);
+  for(const content of ["AB==","AA=A","AA==AAAA","A".repeat(32764)+"AA==AAAA","A".repeat(32768)+"AB=="])assert.throws(()=>decodeAttachment(make(content)));
+  const invalid=make("AAAA");invalid[invalid.length-3]=0xff;assert.throws(()=>decodeAttachment(invalid));
+  for(const length of [0,1,2,24575,24576,24577,49153]){
+    const bytes=Uint8Array.from({length},(_,i)=>(i*73+19)&255),encoded=encodeAttachment("á/😀.bin",bytes);
+    assert.deepEqual(decodeAttachment(encoded),{path:"á/😀.bin",bytes});
+  }
+});
