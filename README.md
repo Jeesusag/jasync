@@ -14,6 +14,19 @@ Para ejecutar el servidor de prueba local: `go run ./cmd/jasync` desde `server/`
 
 La capa experimental de PostgreSQL y la API se han probado en una base efímera con clientes sintéticos. `go run ./cmd/jasync-api` habilita la API experimental solo en loopback con `JASYNC_DATABASE_URL`, una base previamente inicializada y un rol PostgreSQL restringido como se describe en `docs/docker-experimental.md`; su contrato está en `docs/api/experimental.md`. El Compose experimental también está limitado al host local. Falta completar la sincronización automática, resolución de conflictos, borrados y adjuntos, durabilidad, seguridad de red y copias de seguridad operativas. Se requieren pruebas con dispositivos reales y revisión de seguridad.
 
+### Despliegue local de prueba en Ubuntu
+
+Con Docker Compose, Python 3, Git, `sudo` y Nginx ya instalados, desde un clon limpio en la rama `main`:
+
+```sh
+git pull --ff-only origin main
+sh scripts/deploy-lan.sh
+```
+
+El script actualiza solo por avance rápido, crea el proyecto aislado `jasync-lan` y sus archivos privados en `~/.jasync-lan`, levanta PostgreSQL y la API, crea una identidad inicial si no existe y configura una ruta Nginx **solo en loopback**, con puertos libres distintos de 443. Selecciona por defecto `obsidiansync.hospitalmoscati.com`; otro nombre puede indicarse con `--host`. No reemplaza una configuración Nginx distinta ni adopta un proyecto o volumen ajeno. Antes de cada migración detiene solo su API y guarda un respaldo privado; PostgreSQL no se recrea automáticamente. Comprueba la API y la ruta local. Si algo falla, conserva datos y credenciales para revisión: la API puede quedar detenida; no borrar la carpeta ni el volumen para reintentar.
+
+**Todavía no habilita HTTPS ni acceso desde otros dispositivos.** Para conectar clientes se necesitarán el certificado válido, la resolución DNS privada y una configuración TLS revisada. No habilitar HTTP en la LAN ni usar bóvedas reales. Los respaldos locales incluyen datos sensibles y no sustituyen una copia externa ni una restauración comprobada. El montaje de secretos y la actualización aún deben probarse en el servidor elegido; detalles y límites en [Docker experimental](docs/docker-experimental.md).
+
 ## Complemento experimental
 
 Con Node 24, en `plugin/`, ejecutar `npm ci`, `npm test`, `npm run typecheck` y `npm run package`. El paquete local se prepara en `dist/jasync/`, con versiones de manifiesto y paquete coincidentes y `SHA256SUMS`. Desde ese directorio, verificarlo con `shasum -a 256 -c SHA256SUMS` en macOS o `sha256sum -c SHA256SUMS` en Linux. Estos hashes detectan cambios respecto al archivo de sumas, pero no autentican su procedencia. Para instalarlo en una bóveda de prueba, copiar `main.js`, `manifest.json` y `THIRD_PARTY_LICENSES.txt` en `.obsidian/plugins/jasync/`. El ciclo experimental requiere dispositivo vinculado y clave desbloqueada; admite ejecución manual y una opción automática que se activa expresamente. Existen comandos experimentales para conflictos, historial y restauración. Los adjuntos tienen una opción desactivada por defecto: reciben archivos nuevos y detienen los reemplazos remotos para revisión manual. Los eventos de renombrado y borrado de archivos y carpetas intentan registrar cambios mientras la bóveda está lista y la clave desbloqueada; también existe registro manual. Los cambios de ruta remotos requieren revisión manual. Un comando registra movimientos y borrados explícitos de los archivos rastreados de una carpeta en un lote de hasta 100 archivos y 40 millones de caracteres cifrados; no sincroniza carpetas vacías. Se requiere actualizar todos los dispositivos y probar solo con datos sintéticos. Los nuevos flujos se probaron con clientes sintéticos, no en la interfaz real de Obsidian. La API de almacenamiento no garantiza fsync ni atomicidad ante apagón; un archivo perdido puede ocultar un retroceso. No se ha probado en iOS.
