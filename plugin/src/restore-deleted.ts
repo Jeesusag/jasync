@@ -58,7 +58,7 @@ async function runPrepareDeletedRestore(options:SyncEngineOptions,path:string,cu
     if(!exists)await binary.vault.createBinary(copy,bytes);
     if(b64(await binary.source.readBinary(copy))!==value.content)throw new Error("Restore copy verification failed");
   }
-  await verifyManualHistory(options,incoming);await verifyHistoricalMaterial(options,cursor,value.historyAnchor);
+  await verifyManualHistory(options,incoming);await verifyHistoricalMaterial(options,cursor,value.historyAnchor,value.historyDigest);
   if(!options.isActive())throw new Error("Sync session closed");return copy;
 }
 
@@ -79,6 +79,6 @@ async function runEnqueueDeletedRestore(options:SyncEngineOptions,path:string,cu
   if(local!==value.content)throw new Error("Restore destination differs from selected revision");
   const keyForWrite=await options.deviceKey(options.deviceId,"content");
   const op=await sealPathOperation(keyForWrite,options.vaultId,entry.fileId,base.revision,{version:3,type:"restore",path,format:value.format,content:value.content},options.configDir);
-  await verifyManualHistory(options,incoming);await verifyHistoricalMaterial(options,cursor,value.historyAnchor);
+  await verifyManualHistory(options,incoming);await verifyHistoricalMaterial(options,cursor,value.historyAnchor,value.historyDigest);
   if(!options.isActive())throw new Error("Sync session closed");await journal.enqueue(op);
 }

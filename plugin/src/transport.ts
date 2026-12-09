@@ -327,6 +327,18 @@ export class Transport {
     if(!validRemoteRevision(result) || result.cursor!==id)throw new Error("Invalid server response");
     return result;
   }
+  /** Compare a previously computed digest; 404 permits full-revision fallback. */
+  async verifyStoredRevisionDigest(id:string,expected:string):Promise<boolean>{
+    if(!validCursor(id) || id==="0" || !/^[A-Za-z0-9+/]{43}=$/.test(expected) || !isCanonicalBase64(expected))throw new Error("Invalid revision digest");
+    let value:unknown;
+    try{value=await this.call("GET",`revisions/${id}/digest`,undefined,false,false,true);}
+    catch(error){if(error instanceof TransportError && error.status===404)return false;throw error;}
+    if(!value || typeof value!=="object" || Array.isArray(value) || Object.keys(value).sort().join(",")!=="cursor,digest")throw new Error("Invalid server response");
+    const result=value as Record<string,unknown>;
+    if(result.cursor!==id || typeof result.digest!=="string" || !/^[A-Za-z0-9+/]{43}=$/.test(result.digest) || !isCanonicalBase64(result.digest))throw new Error("Invalid server response");
+    if(result.digest!==expected)throw new Error("Historical revision changed; recovery required");
+    return true;
+  }
   /** Verify a staged revision with a compact digest where advertised. */
   async verifyRevision(input:RemoteRevision):Promise<void>{
     const revision={...input};if(!validRemoteRevision(revision))throw new Error("Invalid staged revision");

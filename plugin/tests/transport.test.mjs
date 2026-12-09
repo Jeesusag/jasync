@@ -50,6 +50,18 @@ test("legacy staged revisions use a compact digest and reject different history"
   mode="changed";await assert.rejects(t.verifyRevision(confirmed),/differs from staged/);
   mode="missing";calls=[];await t.verifyRevision(confirmed);assert.equal(calls.length,2);
 });
+test("stored revision digest uses compact verification and only falls back on 404",async()=>{
+  const expected=await operationDigest(vault,device,op);let mode="ok",requests=0;
+  const t=new Transport("https://example.test",vault,token,async request=>{requests++;assert.ok(request.url.endsWith("/revisions/1/digest"));
+    if(mode==="missing")return {status:404,text:""};if(mode==="error")return {status:503,text:""};
+    return {status:200,text:JSON.stringify({cursor:"1",digest:mode==="invalid"?"A".repeat(44):mode==="changed"?"A".repeat(43)+"=":expected})};});
+  assert.equal(await t.verifyStoredRevisionDigest("1",expected),true);
+  mode="changed";await assert.rejects(t.verifyStoredRevisionDigest("1",expected),/Historical revision changed/);
+  mode="invalid";await assert.rejects(t.verifyStoredRevisionDigest("1",expected),/Invalid server response/);
+  mode="missing";assert.equal(await t.verifyStoredRevisionDigest("1",expected),false);
+  mode="error";await assert.rejects(t.verifyStoredRevisionDigest("1",expected));assert.equal(requests,5);
+  await assert.rejects(t.verifyStoredRevisionDigest("1","A".repeat(44)),/Invalid revision digest/);assert.equal(requests,5);
+});
 test("ambiguous revision acknowledgements never confirm queued operations",async()=>{
   const storage={data:null,async read(){return this.data;},async replace(value){this.data=value;}};
   const journal=await OperationJournal.load(storage);await journal.enqueue(op);

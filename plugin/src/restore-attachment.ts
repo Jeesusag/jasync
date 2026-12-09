@@ -36,7 +36,7 @@ async function runPrepareHistoricalAttachment(options:SyncEngineOptions,path:str
   }
   check();if(!exists)await binary.vault.createBinary(copy,bytes);check();
   if(!equal(await binary.source.readBinary(copy),bytes))throw new Error("History copy verification failed");
-  await verifyManualHistory(options,incoming);await verifyHistoricalMaterial(options,cursor,data.historyAnchor);
+  await verifyManualHistory(options,incoming);await verifyHistoricalMaterial(options,cursor,data.historyAnchor,data.historyDigest);
   check();return copy;
 }
 
@@ -75,7 +75,7 @@ async function runRestoreLocalAttachment(options:SyncEngineOptions,path:string,c
   if(!equal(await binary.source.readBinary(copy),local))throw new Error("Backup verification failed");
   await preserveLocalSnapshot(options,entry.fileId,base.revision,operationId,path,local);check();
   if(!equal(await binary.source.readBinary(copy),local))throw new Error("Backup verification failed");
-  await verifyManualHistory(options,incoming);await verifyHistoricalMaterial(options,cursor,data.historyAnchor);await verifyHistoricalMaterial(options,base.revision,current.historyAnchor);check();
+  await verifyManualHistory(options,incoming);await verifyHistoricalMaterial(options,cursor,data.historyAnchor,data.historyDigest);await verifyHistoricalMaterial(options,base.revision,current.historyAnchor,current.historyDigest);check();
   const finalLatest=await options.transport.history(entry.fileId);if(finalLatest.length!==1 || finalLatest[0].cursor!==base.revision)throw new Error("Download current changes before restoring");
   check();await binary.vault.processBinary(path,current=>{check();if(!equal(current,local))throw new Error("Attachment changed during restore");return historical;});
   return copy;

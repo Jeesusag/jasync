@@ -58,7 +58,7 @@ async function runRestoreLocalMarkdown(options:SyncEngineOptions,path:string,cur
   if(await options.source.readText(copy)!==local)throw new Error("Backup verification failed");
   await preserveLocalSnapshot(options,entry.fileId,base.revision,operationId,path,local);check();
   if(await options.source.readText(copy)!==local)throw new Error("Backup verification failed");
-  await verifyManualHistory(options,incoming);await verifyHistoricalMaterial(options,cursor,data.historyAnchor);await verifyHistoricalMaterial(options,base.revision,current.historyAnchor);check();
+  await verifyManualHistory(options,incoming);await verifyHistoricalMaterial(options,cursor,data.historyAnchor,data.historyDigest);await verifyHistoricalMaterial(options,base.revision,current.historyAnchor,current.historyDigest);check();
   const finalLatest=await options.transport.history(entry.fileId);if(finalLatest.length!==1 || finalLatest[0].cursor!==base.revision)throw new Error("Download current changes before restoring");
   check();await options.vault.processText(path,current=>{check();if(current!==local)throw new Error("Note changed during restore");return data.content;});
   return copy;
