@@ -75,6 +75,12 @@ test("a path removed or colliding during batch preparation prevents the group fr
     assert.equal(listings,2);assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
   }
 });
+test("a catalog identity created during batch preparation blocks the whole group",async()=>{
+  const s=await setup(),paths=["a.md","b.md"],other=crypto.randomUUID();s.source.list=async()=>paths;
+  let inserted=false;s.source.readText=async()=>{if(!inserted){inserted=true;await s.catalog.adopt(other,"a.md");}return "synthetic";};
+  await assert.rejects(enqueueNewMarkdownBatch(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,paths,true),/collision/);
+  assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[{fileId:other,path:"a.md"}]);
+});
 test("new oversized notes and move destinations do not enter the journal",async()=>{
   const s=await setup(),path="界".repeat(85)+".md";s.source.list=async()=>[path];
   await assert.rejects(enqueueLocalMarkdown(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,path,true),/UTF-8 byte limit/);
