@@ -20,7 +20,8 @@ import { IndexedPathApplier } from "./indexed-path-applier.ts";
 import { encodeBase64 } from "./base64.ts";
 import { bootstrapSnapshot,checkSnapshotCheckpoint,snapshotPending } from "./snapshot-bootstrap.ts";
 import { SnapshotApplier } from "./snapshot-applier.ts";
-import { checkInitialQueuedPaths } from "./preflight-initial.ts";
+import { checkInitialQueuedPaths,checkQueuedTarget } from "./preflight-initial.ts";
+import { pendingOperationVersion } from "./pending-operation-version.ts";
 import { recoverCancellation } from "./cancellation-recovery.ts";
 import { ObservedPathJournal } from "./observed-path-journal.ts";
 import { LockedPathGuard } from "./locked-path-guard.ts";
@@ -106,9 +107,18 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
   }};
   const downloader=new Downloader(downloads,transport,new CoordinatedApplier(routing,journal,committer,deviceId));
   const uploader=new Uploader(journal,{submit:async op=>{
-    if(op.baseRevision!=="0")return transport.submit(op);
+    requireLegacyOperation(op);
+    const version=op.baseRevision==="0"?null:await pendingOperationVersion(contentKey,vaultId,op);check();
+    if(op.baseRevision!=="0" && version!==3)return transport.submit(op);
     if(typeof transport.snapshot!=="function" || typeof transport.submitConditional!=="function")throw new Error("Conditional initial inventory is unavailable");
-    const cut=await checkInitialQueuedPaths(vaultId,configDir,[op],catalog,transport,id=>options.deviceKey(id,"content"),check);check();
+    let cut:string|null;
+    if(op.baseRevision==="0")cut=await checkInitialQueuedPaths(vaultId,configDir,[op],catalog,transport,id=>options.deviceKey(id,"content"),check);
+    else{
+      const revision={cursor:(BigInt(op.baseRevision)+1n).toString(),file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
+      const change=await openPathOperation(contentKey,vaultId,revision,configDir);check();
+      cut=change.type==="delete"?(await transport.snapshot()).cut:await checkQueuedTarget(vaultId,configDir,{id:op.fileId,path:change.path},catalog,transport,id=>options.deviceKey(id,"content"),check);
+    }
+    check();
     if(cut===null)throw new Error("Initial inventory cut unavailable");
     return transport.submitConditional(op,cut);
   }},committer);

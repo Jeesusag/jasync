@@ -61,4 +61,6 @@ La revisión experimental de rutas evita decodificar una copia binaria completa 
 
 El ciclo versión 1 comprueba el inventario para creaciones pendientes también en bóvedas ya establecidas. Una prueba sintética cubrió creación simultánea durante desconexión y ausencia de inventario; permanece la carrera entre consulta y envío, que requiere protección transaccional y compatibilidad de clientes.
 
-El cliente versión 1 condiciona ahora cada creación al corte de inventario y exige el anuncio del servidor. Una integración HTTP/PostgreSQL con dos dispositivos sintéticos intercaló una creación y conservó la cola. La condición aún es opcional para otros clientes, no cubre movimientos versión 1 y requiere una transición compatible y pruebas reales.
+El cliente versión 1 condiciona ahora cada creación al corte de inventario y exige el anuncio del servidor. Una integración HTTP/PostgreSQL con dos dispositivos sintéticos intercaló una creación y conservó la cola. La condición aún es opcional para otros clientes y requiere una transición compatible y pruebas reales.
+
+El ciclo versión 1 comprueba ahora destinos de movimientos y restauraciones y condiciona también borrados explícitos. Una prueba sintética intercaló una creación en un destino de movimiento; faltan obligatoriedad para todos los escritores, auditoría y mediciones reales de rendimiento.

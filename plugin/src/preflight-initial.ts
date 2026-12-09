@@ -35,8 +35,8 @@ async function localCreations(pending:PendingOperation[],catalog:EncryptedCatalo
 
 /** Check queued first-use creations against a stable authenticated inventory. */
 type InitialCollision={localFileId:string;revision:RemoteRevision;material:SnapshotMaterial};
-async function inventoryInitial(vaultId:string,configDir:string,pending:PendingOperation[],catalog:EncryptedCatalog,transport:Transport,keyFor:(id:string)=>Promise<CryptoKey>,check:()=>void):Promise<{collision:InitialCollision|null;cut:string|null}>{
-  const {local,sorted}=await localCreations(pending,catalog,configDir,check);if(!local.size)return {collision:null,cut:null};
+async function inventoryInitial(vaultId:string,configDir:string,pending:PendingOperation[],catalog:EncryptedCatalog,transport:Transport,keyFor:(id:string)=>Promise<CryptoKey>,check:()=>void,target?:{id:string;path:string}):Promise<{collision:InitialCollision|null;cut:string|null}>{
+  const {local,sorted}=target?{local:new Map([[collisionKey(target.path,configDir),{id:target.id,folder:false}]]),sorted:[collisionKey(target.path,configDir)]}:await localCreations(pending,catalog,configDir,check);if(!local.size)return {collision:null,cut:null};
   let cut:string|undefined,after:string|undefined,count=0;
   for(;;){
     check();const page=await transport.snapshot(cut,after);check();
@@ -57,6 +57,13 @@ export async function findInitialQueuedCollision(vaultId:string,configDir:string
 export async function checkInitialQueuedPaths(vaultId:string,configDir:string,pending:PendingOperation[],catalog:EncryptedCatalog,transport:Transport,keyFor:(id:string)=>Promise<CryptoKey>,check:()=>void):Promise<string|null>{
   const {collision,cut}=await inventoryInitial(vaultId,configDir,pending,catalog,transport,keyFor,check);
   if(collision)throw new LocalConflict(`La ruta ${collision.material.path} ya existe en el servidor. Se conservó la cola; esta colisión inicial requiere recuperación manual.`);
+  return cut;
+}
+/** Check an authenticated v1 file move or restoration destination. */
+export async function checkQueuedTarget(vaultId:string,configDir:string,target:{id:string;path:string},catalog:EncryptedCatalog,transport:Transport,keyFor:(id:string)=>Promise<CryptoKey>,check:()=>void):Promise<string>{
+  const {collision,cut}=await inventoryInitial(vaultId,configDir,[],catalog,transport,keyFor,check,target);
+  if(collision)throw new LocalConflict(`La ruta ${collision.material.path} entra en conflicto con el destino. Se conservó la cola; requiere recuperación manual.`);
+  if(cut===null)throw new Error("Target inventory cut unavailable");
   return cut;
 }
 

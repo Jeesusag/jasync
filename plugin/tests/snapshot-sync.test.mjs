@@ -102,6 +102,18 @@ test("a competing creation after inventory preserves the local queued creation",
   assert.equal(pending.length,1);assert.equal(b.vault.files.get("race.md"),"local race");assert.notEqual(pending[0].operationId,revisions[0].operation_id);
 });
 
+test("a competing creation at a move destination preserves the queued move",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients;
+  a.vault.files.set("old.md","original");await syncMarkdown(a.options);await syncMarkdown(b.options);
+  b.vault.files.delete("old.md");b.vault.files.set("new.md","original");
+  await enqueueExplicitPathChange(b.options,{type:"move",from:"old.md",to:"new.md"});
+  const out=b.options.storage(`out-${devices[1].replaceAll("-","")}`),pending=await (await OperationJournal.load(out)).pending();assert.equal(pending.length,1);
+  const conditional=b.transport.submitConditional;let attemptedCut;
+  b.transport.submitConditional=async(op,cut)=>{attemptedCut=cut;a.vault.files.set("new.md","competing");await syncMarkdown(a.options);return conditional(op,cut);};
+  await assert.rejects(syncMarkdown(b.options));assert.equal(attemptedCut,"1");assert.equal(revisions.length,2);
+  assert.deepEqual(await (await OperationJournal.load(out)).pending(),pending);assert.equal(b.vault.files.get("new.md"),"original");
+});
+
 test("snapshot reconstructs latest files, moves and tombstones, resumes failures and catches concurrent changes",async()=>{
   const {clients,revisions}=await setup(),[a,b]=clients;
   a.vault.files.set("old.md","old");a.vault.files.set("deleted.md","preserve base");a.vault.files.set("binary.bin",Uint8Array.of(0,128,255));
