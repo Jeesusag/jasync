@@ -110,6 +110,63 @@ class BackupRestoreTests(unittest.TestCase):
             self.assertFalse(destination.exists())
             self.assertEqual(list(Path(folder).iterdir()), [])
 
+    def test_replaced_temporary_archive_is_not_published_or_deleted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            destination = Path(folder) / "backup.dump"
+            saved = Path(folder) / "saved-original"
+            def replace(command, **kwargs):
+                if "pg_dump" in command:
+                    output = kwargs["stdout"]
+                    output.write(b"PGDMPsynthetic")
+                    temporary = Path(output.name) if isinstance(output.name, str) else next(Path(folder).glob(".jasync-partial-*"))
+                    os.rename(temporary, saved)
+                    temporary.write_bytes(b"unrelated synthetic file")
+                return mock.Mock(returncode=0)
+            with mock.patch.object(sys, "argv", ["backup", "--output", str(destination)]), mock.patch.object(backup.subprocess, "run", side_effect=replace):
+                with self.assertRaisesRegex(RuntimeError, "temporary archive was replaced"):
+                    backup.main()
+            self.assertFalse(destination.exists())
+            self.assertEqual(saved.read_bytes(), b"PGDMPsynthetic")
+            self.assertEqual(next(Path(folder).glob(".jasync-partial-*")).read_bytes(), b"unrelated synthetic file")
+
+    def test_backup_reports_and_preserves_ambiguous_publication(self):
+        with tempfile.TemporaryDirectory() as folder:
+            destination = Path(folder) / "backup.dump"
+            saved = Path(folder) / "saved-original"
+            def dump(command, **kwargs):
+                if "pg_dump" in command:
+                    kwargs["stdout"].write(b"PGDMPsynthetic")
+                return mock.Mock(returncode=0)
+            real_link = os.link
+            def replace_before_link(source, target):
+                os.rename(source, saved)
+                Path(source).write_bytes(b"unrelated synthetic file")
+                real_link(source, target)
+            with mock.patch.object(sys, "argv", ["backup", "--output", str(destination)]), mock.patch.object(backup.subprocess, "run", side_effect=dump), mock.patch.object(backup.os, "link", side_effect=replace_before_link), contextlib.redirect_stdout(io.StringIO()) as output:
+                with self.assertRaisesRegex(RuntimeError, "published archive could not be verified"):
+                    backup.main()
+                self.assertNotIn("Backup created", output.getvalue())
+            self.assertEqual(destination.read_bytes(), b"unrelated synthetic file")
+            self.assertEqual(saved.read_bytes(), b"PGDMPsynthetic")
+            self.assertEqual(next(Path(folder).glob(".jasync-partial-*")).read_bytes(), b"unrelated synthetic file")
+
+    def test_backup_detects_content_change_during_publication(self):
+        with tempfile.TemporaryDirectory() as folder:
+            destination = Path(folder) / "backup.dump"
+            def dump(command, **kwargs):
+                if "pg_dump" in command:
+                    kwargs["stdout"].write(b"PGDMPsynthetic")
+                return mock.Mock(returncode=0)
+            real_link = os.link
+            def mutate_after_link(source, target):
+                real_link(source, target)
+                Path(source).write_bytes(b"PGDMPchanged")
+            with mock.patch.object(sys, "argv", ["backup", "--output", str(destination)]), mock.patch.object(backup.subprocess, "run", side_effect=dump), mock.patch.object(backup.os, "link", side_effect=mutate_after_link), contextlib.redirect_stdout(io.StringIO()) as output:
+                with self.assertRaisesRegex(RuntimeError, "published archive could not be verified"):
+                    backup.main()
+                self.assertNotIn("Backup created", output.getvalue())
+            self.assertEqual(destination.read_bytes(), b"PGDMPchanged")
+
     def test_restore_passes_complete_archive_to_child_process(self):
         with tempfile.TemporaryDirectory() as folder:
             archive = Path(folder) / "backup.dump"

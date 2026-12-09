@@ -38,6 +38,14 @@ def main() -> None:
     if not compose.is_file():
         raise ValueError("Compose file is unavailable")
     fd, temporary = tempfile.mkstemp(prefix=".jasync-partial-", dir=destination.parent)
+    initial = os.fstat(fd)
+    identity = (initial.st_dev, initial.st_ino)
+    def same_file(path) -> bool:
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            return False
+        return (info.st_dev, info.st_ino) == identity
     try:
         with os.fdopen(fd, "w+b") as output:
             result = subprocess.run(["docker", "compose", "-p", args.project, "-f", str(compose), "exec", "-T", "db", "pg_dump", "-U", args.database_user, "-d", args.database, "--format=custom", "--no-owner", "--no-privileges"], stdout=output, stderr=subprocess.PIPE, check=False)
@@ -48,6 +56,9 @@ def main() -> None:
         # Validate the archive table of contents before publishing it. This
         # catches malformed/truncated metadata but is not a restore test.
         with open(temporary, "rb", buffering=0) as check:
+            info = os.fstat(check.fileno())
+            if (info.st_dev, info.st_ino) != identity:
+                raise RuntimeError("temporary archive was replaced; no backup was published")
             if check.read(5) != b"PGDMP":
                 raise RuntimeError("invalid PostgreSQL archive")
             expected_hash = archive_hash(check)
@@ -57,12 +68,19 @@ def main() -> None:
                 raise RuntimeError(f"archive inspection failed with exit status {listed.returncode}; no backup was published")
             if archive_hash(check) != expected_hash:
                 raise RuntimeError("archive changed during inspection; no backup was published")
-        # Linking in the same directory is atomic and fails if the destination
-        # appears concurrently. It never follows or overwrites that destination.
-        os.link(temporary, destination)
+            if not same_file(temporary):
+                raise RuntimeError("temporary archive was replaced; no backup was published")
+            # Linking in the same directory fails if the destination exists.
+            # Verify the link and bytes against the still-open inspected file;
+            # if publication is ambiguous, leave the destination for review.
+            os.link(temporary, destination)
+            if not same_file(destination) or not same_file(temporary) or archive_hash(check) != expected_hash:
+                raise RuntimeError("published archive could not be verified; preserve it for inspection and do not use it")
         print(f"Backup created: {destination}")
     finally:
-        os.unlink(temporary)
+        # Do not remove a different file substituted at the temporary path.
+        if same_file(temporary):
+            os.unlink(temporary)
 
 
 if __name__ == "__main__":

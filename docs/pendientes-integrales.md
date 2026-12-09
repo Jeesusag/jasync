@@ -44,6 +44,7 @@ Corte: 9 de diciembre de 2026, repositorio `45891c6` antes de esta actualizació
 - Validar despliegue reproducible en Ubuntu con servicios, volúmenes, redes y puertos aislados; preservar el Nginx y los servicios existentes. Registrar versión realmente desplegada, migraciones, configuración y compatibilidad de clientes sin recopilar secretos.
 - Probar actualización y reversión seguras, reinicio de servidor y servicios, arranque automático, persistencia, migraciones, roles, salud y diagnóstico. Verificar recuperación tras caídas, apagón, falta de espacio y conexiones interrumpidas.
 - Programar y comprobar respaldos protegidos, copia externa y restauración en un proyecto o servidor aislado; verificar revisiones y descifrado con claves de prueba. Documentar y ensayar recuperación ante desastres, sin sustituir ni eliminar la base activa o volúmenes ajenos.
+- El respaldo Python verifica la identidad del temporal y del enlace publicado, además del contenido, y conserva para inspección una publicación ambigua. Se probaron sustituciones simuladas y una restauración en PostgreSQL desechable; siguen pendientes los ensayos en Ubuntu y no se garantiza protección atómica frente a procesos con escritura en el directorio.
 - Revisar renovación y recarga de TLS, DNS privado, firewall y acceso real; no inferir que los servicios ajenos siguen intactos solo porque Jasync responde.
 
 ## 6. Rendimiento y capacidad
