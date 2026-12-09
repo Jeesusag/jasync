@@ -110,6 +110,18 @@ def main():
             status_argv = ["status-lan.py", "--private-dir", str(private)]
             with mock.patch.object(status.deploy, "PROJECT", project), mock.patch.object(status.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(status.deploy, "verify_proxy"), mock.patch.object(status.sys, "platform", "linux"), mock.patch.object(status.sys, "argv", status_argv):
                 status.main()
+            # Restart only this random synthetic project; the persistent volume
+            # must retain the owner credential, encrypted revision and marker.
+            command(compose + ["stop", "api", "db"], env=env)
+            command(compose + ["up", "-d", "--no-deps", "--no-recreate", "--wait", "db"], env=env)
+            command(compose + ["up", "-d", "--no-deps", "--no-recreate", "--wait", "api"], env=env)
+            restarted = command(compose + ["ps", "-q", "db"], env=env, capture_output=True, text=True).stdout.strip()
+            if restarted != before or credential.read_bytes() != original:
+                raise RuntimeError("restart changed the database container or owner credential")
+            deploy.verify_owner(owner, json.loads((private / "deployment.json").read_text()))
+            count = command(compose + ["exec", "-T", "db", "psql", "-U", "jasync", "-d", "jasync", "-Atc", "SELECT count(*) FROM vaults WHERE id='10000000-0000-4000-8000-000000000099'"], env=env, capture_output=True, text=True).stdout.strip()
+            if count != "1":
+                raise RuntimeError("restart lost synthetic database content")
             existing_backups = set((private / "backups").glob("*.dump"))
             backup_argv = ["backup-lan.py", "--private-dir", str(private)]
             api_before = command(compose + ["ps", "-q", "api"], env=env, capture_output=True, text=True).stdout.strip()

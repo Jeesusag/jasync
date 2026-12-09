@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- Una prueba Docker detuvo y arrancó solo la API y PostgreSQL de un proyecto LAN desechable; verificó la misma credencial, un registro persistente y después recuperó y descifró una revisión desde su respaldo. No recreó la base durante el ensayo. No equivale a reiniciar Ubuntu ni a una prueba de apagón físico o recuperación del servidor real.
+
 - El comando local «Mostrar diagnóstico de origen de conexión» presenta una pista del entorno sin consultar el servidor ni incluir rutas o credenciales. La cabecera `Origin` real puede diferir, especialmente con esquemas móviles u orígenes opacos: no se configura CORS automáticamente. Pasaron 486 pruebas, tipos y compilación con interfaz simulada; falta comprobar el diagnóstico y la cabecera en dispositivos físicos.
 
 - Medición sintética local en macOS ARM64 con Node 26.13.0: cinco ejecuciones después de calentamiento dieron una mediana de 0,86 ms para comprobar 8 MiB ASCII por fragmentos frente a 0,27 ms codificando todo, y 2,52 ms frente a 2,71 ms para 6 MiB UTF-8 mixtos. Solo mide la comprobación de tamaño en un proceso de escritorio con recolección entre muestras; no mide memoria máxima, ciclo completo, Obsidian ni móviles y no fija tamaños oficialmente soportados.
