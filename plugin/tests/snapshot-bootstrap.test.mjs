@@ -42,13 +42,13 @@ test("snapshot does not confirm a cut revision omitted from the inventory",async
   await assert.rejects(bootstrapSnapshot(snapshot,journal,queue,incomplete,{apply:async()=>{}}),/cut revision missing/);
   assert.equal(journal.snapshot().cursor,"0");assert.equal(snapshotPending(snapshot.data),true);
 });
-test("snapshot retains its cut evidence if the server changes after application",async()=>{
-  const snapshot=new Storage(),journal=await DownloadJournal.load(new Storage()),queue=await OperationJournal.load(new Storage());let changed=false;
+test("snapshot retains its staged item if the server changes after application",async()=>{
+  const snapshot=new Storage(),journal=await DownloadJournal.load(new Storage()),queue=await OperationJournal.load(new Storage());let changed=false,applications=0;
   const current={...source,revision:async()=>changed?{...revision,operation_id:crypto.randomUUID()}:revision};
-  await assert.rejects(bootstrapSnapshot(snapshot,journal,queue,current,{apply:async()=>{changed=true;}}),/differs from snapshot cut/);
-  assert.equal(journal.snapshot().cursor,"0");assert.equal(typeof JSON.parse(snapshot.data).cut_anchor,"string");
-  changed=false;await bootstrapSnapshot(snapshot,journal,queue,current,{apply:async()=>{throw new Error("already applied");}});
-  assert.equal(journal.confirmedAnchor().cursor,"3");
+  await assert.rejects(bootstrapSnapshot(snapshot,journal,queue,current,{apply:async()=>{applications++;changed=true;}}),/differs from staged snapshot/);
+  assert.equal(journal.snapshot().cursor,"0");assert.deepEqual(JSON.parse(snapshot.data).inflight,revision);
+  changed=false;await bootstrapSnapshot(snapshot,journal,queue,current,{apply:async()=>{applications++;}});
+  assert.equal(journal.confirmedAnchor().cursor,"3");assert.equal(applications,2);
 });
 
 test("snapshot retains a staged item when the server returns different bytes",async()=>{
@@ -58,6 +58,19 @@ test("snapshot retains a staged item when the server returns different bytes",as
   await assert.rejects(bootstrapSnapshot(snapshot,journal,queue,current,{apply:async()=>{applied++;}}),/differs from staged snapshot/);
   assert.equal(applied,0);assert.deepEqual(JSON.parse(snapshot.data).inflight,revision);assert.equal(journal.snapshot().cursor,"0");
   changed=false;await bootstrapSnapshot(snapshot,journal,queue,current,{apply:async()=>{applied++;}});assert.equal(applied,1);assert.equal(journal.snapshot().cursor,"3");
+});
+test("snapshot retains a non-cut page when history changes during application",async()=>{
+  for(const protocol of [1,2])for(const compact of [false,true]){
+    const snapshot=new Storage(),journal=protocol===1?await DownloadJournal.load(new Storage()):await DownloadJournal.loadV2(new Storage()),queue=await OperationJournal.load(new Storage());
+    const first={...(protocol===1?revision:v2),cursor:"2"},last={...(protocol===1?revision:v2),file_id:"40000000-0000-4000-8000-000000000002",operation_id:"30000000-0000-4000-8000-000000000002"};
+    let changed=false,applications=0;const run=protocol===1?bootstrapSnapshot:bootstrapSnapshotV2;
+    const current={snapshot:async(cut,after)=>after===last.file_id?{cut,items:[],nextAfter:""}:after?{cut,items:[{...last}],nextAfter:last.file_id}:{cut:"3",items:[{...first}],nextAfter:first.file_id},revision:async cursor=>{const item=cursor==="2"?first:last;return changed && cursor==="2"?{...item,operation_id:crypto.randomUUID()}:item;}};
+    if(compact)current.verifyRevision=async item=>{if(JSON.stringify(await current.revision(item.cursor))!==JSON.stringify(item))throw new Error("differs from staged snapshot");item.operation_id=crypto.randomUUID();};
+    await assert.rejects(run(snapshot,journal,queue,current,{apply:async item=>{applications++;item.file_id=crypto.randomUUID();changed=true;}}),/differs from staged snapshot/);
+    assert.equal(journal.snapshot().cursor,"0");assert.deepEqual(JSON.parse(snapshot.data).inflight,first);assert.equal(await queue.confirmedBase(first.file_id),"0");
+    changed=false;await run(snapshot,journal,queue,current,{apply:async()=>{applications++;}});
+    assert.equal(journal.snapshot().cursor,"3");assert.equal(applications,3);
+  }
 });
 test("snapshot does not advance its cut after a server rollback",async()=>{
   const snapshot=new Storage(),incoming=new Storage(),outgoing=new Storage();let currentCut="2",applied=0;

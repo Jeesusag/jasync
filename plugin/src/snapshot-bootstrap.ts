@@ -107,10 +107,13 @@ async function bootstrap<T extends CompatibleRevision>(storage:AtomicStorage,dow
     }
     while(state && !state.done){
       if(state.inflight){
-        const revision=state.inflight;
-        if(source.verifyRevision)await source.verifyRevision(revision);
-        else if(source.revision){const remote=await source.revision(revision.cursor);if(!(allowV2?validCompatibleRevision(remote):validRemoteRevision(remote)) || !sameEncryptedRevision(remote,revision))throw new Error("Server revision differs from staged snapshot; recovery required");}
-        await applier.apply(revision);await outgoing.advanceBase(revision.file_id,revision.cursor);
+        const revision={...state.inflight};
+        const verify=async()=>{
+          if(source.verifyRevision)await source.verifyRevision({...revision});
+          else if(source.revision){const remote=await source.revision(revision.cursor);if(!valid(remote) || !sameEncryptedRevision(remote,revision))throw new Error("Server revision differs from staged snapshot; recovery required");}
+        };
+        await verify();await applier.apply({...revision});await verify();
+        await outgoing.advanceBase(revision.file_id,revision.cursor);
         const cutAnchor=revision.cursor===state.cut?await revisionAnchor(revision):state.cut_anchor;
         await persist({...state,after:revision.file_id,inflight:null,...(cutAnchor!==undefined?{cut_anchor:cutAnchor}:{})});
       }else{
