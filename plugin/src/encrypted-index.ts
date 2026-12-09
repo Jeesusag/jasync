@@ -4,6 +4,7 @@ import { importVaultRoot,deriveDeviceKey } from "./key-derivation.ts";
 import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
 import { parseFlatJson } from "./flat-json.ts";
 import { parseUniqueJson } from "./unique-json.ts";
+import { exceedsUtf8Limit,exceedsJsonStringBudget } from "./utf8-limit.ts";
 
 export type IndexEntry={fileId:string;revision:string;path:string;content:string;deleted?:true};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -19,8 +20,9 @@ export function validateIndexEntry(entry:IndexEntry,fileId:string,configDir:stri
   const fields=entry && Object.keys(entry).sort().join(",");
   if(!entry || (fields!=="content,fileId,path,revision" && fields!=="content,deleted,fileId,path,revision") || ("deleted" in entry && entry.deleted!==true) || entry.fileId!==fileId || !uuid.test(fileId) || typeof entry.revision!=="string" || !cursor.test(entry.revision) || BigInt(entry.revision)>9223372036854775807n || typeof entry.path!=="string" || typeof entry.content!=="string")throw new Error("Invalid index entry");
   validatePath(entry.path,configDir);
-  if(enc.encode(entry.content).byteLength>25*1024*1024)throw new Error("Index entry too large");
-  if(enc.encode(JSON.stringify(entry)).byteLength>25*1024*1024+2048)throw new Error("Encoded index entry too large");
+  if(exceedsUtf8Limit(entry.content,25*1024*1024))throw new Error("Index entry too large");
+  const overhead=enc.encode(JSON.stringify({...entry,content:""})).byteLength;
+  if(exceedsJsonStringBudget(entry.content,overhead,25*1024*1024+2048))throw new Error("Encoded index entry too large");
 }
 
 /** Separate per-device index key from the random vault master using HKDF-SHA256. */
