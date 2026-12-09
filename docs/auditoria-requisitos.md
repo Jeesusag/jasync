@@ -6,6 +6,8 @@ Actualización parcial del 9 de diciembre: la resolución manual de notas, adjun
 
 La revisión experimental de carpetas también comprueba la revisión preparada antes de aplicar metadatos; una prueba cubre un cambio de respuesta entre verificaciones. Esto no completa su integración ni elimina las carreras posteriores.
 
+Otra comprobación tras aplicar los metadatos impide confirmar el cursor si se detecta un cambio durante la aplicación; los metadatos ya aplicados no se revierten y el reintento necesita recuperar la revisión original.
+
 | Requisito | Estado y trabajo pendiente |
 | --- | --- |
 | RF-01, RF-12 | Parcial: inicialización, invitaciones y credenciales por dispositivo existen. El flujo experimental conserva los datos antes del canje o de su cancelación, y pruebas sintéticas recuperaron respuestas perdidas; los registros pendientes anteriores siguen siendo recuperables si se recibió la respuesta. Faltan la revisión independiente de seguridad, la durabilidad real, la compatibilidad entre versiones y la experiencia entre dispositivos físicos; un servidor inaccesible o antiguo puede impedir confirmar una cancelación. QR es opcional. Véase [ADR 006](adr/006-vinculacion-reintentable.md). |

@@ -39,6 +39,19 @@ test("folder review stops if the staged server revision changes before applicati
   assert.equal(reads,2);assert.deepEqual(download.snapshot().inflight,revision);assert.equal(download.snapshot().cursor,"0");
   assert.equal(await s.index().get(),null);assert.deepEqual(await outgoing.pending(),[]);
 });
+test("folder review retains its staged revision when the server changes during application",async()=>{
+  const s=await setup(),revision=await s.revision({version:4,type:"folder",action:"create",path:"remote"},"0","1");
+  const download=await DownloadJournal.loadV2(new Storage()),outgoing=await OperationJournal.load(new Storage());
+  await download.stage(revision);s.view.entries=[{path:"remote",kind:"folder"}];
+  const proof=(await previewFolderRevision(s.key,vault,revision)).proof;let changed=false;
+  const source={revision:async()=>changed?{...revision,operation_id:crypto.randomUUID()}:revision};
+  const original=s.applier(),applier={applyReviewed:async(...args)=>{await original.applyReviewed(...args);changed=true;}};
+  await assert.rejects(applyReviewed(download,outgoing,applier,proof,()=>true,s.pathState,source),/differs from staged/);
+  assert.deepEqual(download.snapshot().inflight,revision);assert.equal(download.snapshot().cursor,"0");
+  assert.equal(await outgoing.confirmedBase(folder),"0");assert.equal((await s.index().get()).revision,"1");
+  changed=false;await applyReviewed(download,outgoing,original,proof,()=>true,s.pathState,source);
+  assert.equal(download.snapshot().cursor,"1");assert.equal(await outgoing.confirmedBase(folder),"1");
+});
 test("reviewed empty folder revisions update only metadata and replay safely",async()=>{
   const s=await setup(),applier=s.applier();
   const actions=[{version:4,type:"folder",action:"create",path:"a"},{version:4,type:"folder",action:"move",from:"a",path:"b"},{version:4,type:"folder",action:"delete",path:"b"},{version:4,type:"folder",action:"restore",path:"b"}];

@@ -36,6 +36,9 @@ export async function applyPendingFolderReview(download:DownloadJournal<Compatib
     const base=await outgoing.confirmedBase(revision.file_id);check();
     if(base!==revision.base_revision && base!==revision.cursor)throw new Error("Folder journal base differs");
     await verifyStagedRevision(download,source);check();await applier.applyReviewed(revision,approvedProof);check();await checkPaths();
+    // Application can take time or partially succeed. Never confirm the
+    // cursor if the server changed meanwhile; replay remains possible.
+    await verifyStagedRevision(download,source);check();
     // The outgoing base is replayable; the download cursor advances last.
     await outgoing.advanceBase(revision.file_id,revision.cursor);check();
     await download.commit(revision.cursor);check();
