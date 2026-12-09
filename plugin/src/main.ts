@@ -253,7 +253,8 @@ export default class JasyncPlugin extends Plugin {
       void (async()=>prepareSnapshotReview(this.syncOptions()))().then(result=>{
         const modal=new Modal(this.app);modal.titleEl.setText("Revisar descarga inicial");
         const description=result.deleted?"El servidor registra esta ruta como borrada; la copia contiene la base anterior autenticada.":"La copia contiene la revisión remota autenticada.";
-        modal.contentEl.createEl("p",{text:`${description} Ruta: ${result.path}. Copia: ${result.copy}. El archivo local no se modificó. Conserva el contenido local en otra ruta, deja libre la ruta indicada y vuelve a sincronizar. La copia permanecerá en la bóveda.`});modal.open();
+        const next=result.portable?"Conserva el contenido local en otra ruta, deja libre la ruta indicada y vuelve a sincronizar.":"El nombre remoto puede no ser compatible con este dispositivo. Conserva la copia; la descarga inicial sigue pendiente y requiere una recuperación adicional.";
+        modal.contentEl.createEl("p",{text:`${description} Ruta: ${result.path}. Copia: ${result.copy}. El archivo local no se modificó. ${next} La copia permanecerá en la bóveda.`});modal.open();
       }).catch((error:unknown)=>new Notice(`Jasync: no se preparó la revisión. ${error instanceof Error?error.message:"Error desconocido"}`,12000)).finally(()=>{this.syncRunning=false;});
     }});
     this.addCommand({id:"recover-preserved-operation-experimental",name:"Recuperar operación conservada",callback:()=>{

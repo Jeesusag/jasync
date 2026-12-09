@@ -1,12 +1,12 @@
 import { snapshotInflight } from "./snapshot-bootstrap.ts";
 import { inspectSnapshotRevision } from "./snapshot-applier.ts";
-import { collisionKey } from "./paths.ts";
+import { collisionKey,validateNewPortablePath } from "./paths.ts";
 import { decodeBase64,encodeBase64 } from "./base64.ts";
 import { maxAttachmentBytes } from "./attachment-payload.ts";
 import type { SyncEngineOptions } from "./sync-engine";
 
 /** Copy a staged, authenticated initial revision without replacing local data. */
-export async function prepareSnapshotReview(options:SyncEngineOptions):Promise<{path:string;copy:string;deleted:boolean}>{
+export async function prepareSnapshotReview(options:SyncEngineOptions):Promise<{path:string;copy:string;deleted:boolean;portable:boolean}>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   check();const suffix=options.deviceId.replace(/-/g,"");
   const revision=snapshotInflight(await options.storage(`snap-${suffix}`).read());
@@ -27,5 +27,6 @@ export async function prepareSnapshotReview(options:SyncEngineOptions):Promise<{
     if(!exists)await binary.vault.createBinary(copy,bytes);check();
     if(encodeBase64(await binary.source.readBinary(copy))!==material.content)throw new Error("Review copy verification failed");
   }
-  check();return {path:material.path,copy,deleted:material.deleted};
+  let portable=true;try{validateNewPortablePath(material.path,options.configDir);}catch{portable=false;}
+  check();return {path:material.path,copy,deleted:material.deleted,portable};
 }

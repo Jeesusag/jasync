@@ -293,6 +293,21 @@ test("snapshot does not replace a pre-existing local file and resumes after expl
   await syncMarkdown(b.options);assert.equal(b.vault.files.get("same.md"),"remote");assert.equal(b.vault.files.get("preserved.md"),"local");
 });
 
+test("initial snapshot preserves a legacy oversized name and exports an authenticated copy",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients,path="界".repeat(85)+".md",content="synthetic legacy content";
+  const key=await a.options.deviceKey(devices[0],"content");
+  const op=await sealPendingEnvelope(key,{vaultId,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode(JSON.stringify({version:1,path,content})));
+  await a.transport.submit(op);const suffix=devices[1].replaceAll("-","");
+  await assert.rejects(syncMarkdown(b.options),/nombre remoto puede ser incompatible/);
+  assert.equal((await DownloadJournal.load(b.options.storage(`in-${suffix}`))).snapshot().cursor,"0");
+  assert.equal(b.vault.files.has(path),false);assert.equal(revisions.length,1);
+  const review=await prepareSnapshotReview(b.options);
+  assert.equal(review.portable,false);assert.equal(review.path,path);assert.equal(b.vault.files.get(review.copy),content);
+  assert.deepEqual(await prepareSnapshotReview(b.options),review);
+  await assert.rejects(syncMarkdown(b.options),/nombre remoto puede ser incompatible/);
+  assert.equal((await DownloadJournal.load(b.options.storage(`in-${suffix}`))).snapshot().cursor,"0");
+});
+
 test("initial snapshot review exports the authenticated deleted binary base",async()=>{
   const {clients}=await setup(),[a,b]=clients;
   a.vault.files.set("image.bin",Uint8Array.of(7,0,255));await syncMarkdown(a.options);

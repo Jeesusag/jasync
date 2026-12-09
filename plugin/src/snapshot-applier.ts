@@ -2,7 +2,7 @@ import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { decryptAttachment,maxAttachmentBytes } from "./attachment-payload.ts";
 import { openPathOperation } from "./path-operation.ts";
 import { decodeBase64,encodeBase64,equalsBase64 } from "./base64.ts";
-import { collisionKey,validatePath } from "./paths.ts";
+import { collisionKey,validatePath,validateNewPortablePath } from "./paths.ts";
 import { excludedPath } from "./scan.ts";
 import { LocalConflict } from "./apply-markdown.ts";
 import { validateIndexEntry } from "./encrypted-index.ts";
@@ -62,6 +62,11 @@ export class SnapshotApplier {
       if(entry.revision!==revision.cursor || entry.path!==material.path || entry.content!==material.content || !!entry.deleted!==deleted)throw new LocalConflict("Snapshot index differs");
       if(pending && (pending.revision!==revision.cursor || pending.path!==material.path || pending.baseRevision!=="0" || pending.expected!==null || pending.desired!==material.content))throw new LocalConflict("Snapshot intent differs");
       await this.catalog.adopt(revision.file_id,material.path);if(pending)await intents.clear(revision.cursor);return;
+    }
+    if(!deleted){
+      try{validateNewPortablePath(material.path,this.configDir);}catch{
+        throw new LocalConflict("El nombre remoto puede ser incompatible con este dispositivo. Usa «Revisar colisión de descarga inicial» para conservar una copia; la sincronización queda pendiente.");
+      }
     }
     if(pending && (deleted || pending.revision!==revision.cursor || pending.path!==material.path || pending.baseRevision!=="0" || pending.expected!==null || pending.desired!==material.content))throw new LocalConflict("Another application is pending");
     const targets=material.path.split("/").map((_,i,parts)=>parts.slice(0,i+1).join("/")),keys=new Map(targets.map(path=>[collisionKey(path,this.configDir),path]));
