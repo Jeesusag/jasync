@@ -22,6 +22,20 @@ test("snapshot anchors the applied cut and rejects a different revision after re
     assert.equal(queried,false);assert.equal(reopened.snapshot().cursor,"3");
   }
 });
+test("finished snapshot rejects a missing or different download anchor at the same cursor",async()=>{
+  for(const protocol of [1,2]){
+    const snapshot=new Storage(),incoming=new Storage(),outgoing=new Storage(),item=protocol===1?revision:v2;
+    const journal=protocol===1?await DownloadJournal.load(incoming):await DownloadJournal.loadV2(incoming),queue=await OperationJournal.load(outgoing);
+    const current={snapshot:async(cut,after)=>after?{cut,items:[],nextAfter:""}:{cut:"3",items:[item],nextAfter:item.file_id}};
+    const run=protocol===1?bootstrapSnapshot:bootstrapSnapshotV2,check=protocol===1?checkSnapshotCheckpoint:checkSnapshotCheckpointV2;
+    await run(snapshot,journal,queue,current,{apply:async()=>{}});check(snapshot.data,"3",false,journal.confirmedAnchor());
+    for(const anchor of [null,{cursor:"3",digest:"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}])assert.throws(()=>check(snapshot.data,"3",false,anchor),/anchor differs/);
+    const stored=JSON.parse(incoming.data);delete stored.anchor;incoming.data=JSON.stringify(stored);
+    const reopened=protocol===1?await DownloadJournal.load(incoming):await DownloadJournal.loadV2(incoming);
+    await assert.rejects(run(snapshot,reopened,queue,current,{apply:async()=>{throw new Error("unexpected");}}),/anchor differs/);
+    assert.equal(reopened.snapshot().cursor,"3");
+  }
+});
 test("snapshot does not confirm a cut revision omitted from the inventory",async()=>{
   const snapshot=new Storage(),journal=await DownloadJournal.load(new Storage()),queue=await OperationJournal.load(new Storage()),item={...revision,cursor:"2"};
   const incomplete={snapshot:async(cut,after)=>after?{cut,items:[],nextAfter:""}:{cut:"3",items:[item],nextAfter:item.file_id}};
@@ -79,7 +93,8 @@ test("v2 snapshot retains its staged revision and rejects older readers",async()
   assert.deepEqual(snapshotInflightV2(snapshot.data),v2);assert.equal((await DownloadJournal.loadV2(incoming)).snapshot().cursor,"0");
   snapshot.failAt=0;await bootstrapSnapshotV2(snapshot,await DownloadJournal.loadV2(incoming),await OperationJournal.load(outgoing),sourceV2,applier);
   assert.equal(applications,2);assert.equal(snapshotPendingV2(snapshot.data),false);assert.equal((await DownloadJournal.loadV2(incoming)).snapshot().cursor,"3");
-  assert.throws(()=>checkSnapshotCheckpointV2(snapshot.data,"2",false),/rolled back/);checkSnapshotCheckpointV2(snapshot.data,"3",false);
+  const anchored=(await DownloadJournal.loadV2(incoming)).confirmedAnchor();
+  assert.throws(()=>checkSnapshotCheckpointV2(snapshot.data,"2",false,anchored),/rolled back/);checkSnapshotCheckpointV2(snapshot.data,"3",false,anchored);
   await assert.rejects(bootstrapSnapshotV2(snapshot,await DownloadJournal.loadV2(new Storage()),await OperationJournal.load(outgoing),sourceV2,applier),/rolled back/);
 });
 
@@ -106,9 +121,10 @@ test("snapshot resumes after the cursor commits but the final checkpoint fails",
   assert.equal((await DownloadJournal.load(incoming)).snapshot().cursor,"3");assert.equal(snapshotPending(snapshot.data),true);
   snapshot.failAt=0;await bootstrapSnapshot(snapshot,await DownloadJournal.load(incoming),await OperationJournal.load(outgoing),source,applier);
   assert.equal(applications,1);assert.equal(snapshotPending(snapshot.data),false);
-  assert.throws(()=>checkSnapshotCheckpoint(snapshot.data,"0",true),/missing or rolled back/);
-  assert.throws(()=>checkSnapshotCheckpoint(snapshot.data,"2",false),/missing or rolled back/);
-  checkSnapshotCheckpoint(snapshot.data,"3",false);
+  const anchored=(await DownloadJournal.load(incoming)).confirmedAnchor();
+  assert.throws(()=>checkSnapshotCheckpoint(snapshot.data,"0",true,anchored),/missing or rolled back/);
+  assert.throws(()=>checkSnapshotCheckpoint(snapshot.data,"2",false,anchored),/missing or rolled back/);
+  checkSnapshotCheckpoint(snapshot.data,"3",false,anchored);
 });
 
 test("snapshot rejects corrupted state and invalid initial pages without advancing",async()=>{
@@ -144,8 +160,8 @@ test("an empty snapshot completes after interrupted final checkpoint",async()=>{
   await assert.rejects(bootstrapSnapshot(snapshot,await DownloadJournal.load(incoming),await OperationJournal.load(outgoing),empty,{apply:async()=>{throw new Error("unexpected");}}),/disk full/);
   assert.equal(snapshotPending(snapshot.data),true);snapshot.failAt=0;
   await bootstrapSnapshot(snapshot,await DownloadJournal.load(incoming),await OperationJournal.load(outgoing),empty,{apply:async()=>{throw new Error("unexpected");}});
-  assert.equal(snapshotPending(snapshot.data),false);checkSnapshotCheckpoint(snapshot.data,"0",false);
-  assert.throws(()=>checkSnapshotCheckpoint(snapshot.data,"0",true),/missing or rolled back/);
+  assert.equal(snapshotPending(snapshot.data),false);checkSnapshotCheckpoint(snapshot.data,"0",false,null);
+  assert.throws(()=>checkSnapshotCheckpoint(snapshot.data,"0",true,null),/missing or rolled back/);
 });
 
 test("snapshot owns the download journal until it finishes, including errors",async()=>{

@@ -124,7 +124,7 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
     await verifyStagedRevision(downloads,transport);check();
     return transport.submitConditional(op,cut);
   }},committer);
-  const snapshotRaw=await snapshotStorage.read();checkSnapshotCheckpoint(snapshotRaw,downloads.snapshot().cursor,downloadWasAbsent);
+  const snapshotRaw=await snapshotStorage.read();checkSnapshotCheckpoint(snapshotRaw,downloads.snapshot().cursor,downloadWasAbsent,downloads.confirmedAnchor());
   let snapshotInProgress=snapshotPending(snapshotRaw);
   const initialSnapshot=new SnapshotApplier(safeVault,safeBinary,vaultId,async id=>{check();return options.deviceKey(id,"content");},async cursor=>{check();const result=await transport.revision(cursor);check();return result;},indexFor,intentFor,catalog,configDir);
   const cycle=new SyncCycle({

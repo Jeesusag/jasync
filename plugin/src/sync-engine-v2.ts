@@ -132,7 +132,7 @@ export async function syncV2(options:SyncV2Options):Promise<void>{
     return transport.submitConditional(op,cut);
   }};
   const downloader=new Downloader(downloads,transport,new CoordinatedApplier(route,journal,committer,deviceId)),uploader=new Uploader(journal,conditionalSubmitter,committer);
-  const snapshotRaw=await snapshotStorage.read();checkSnapshotCheckpointV2(snapshotRaw,downloads.snapshot().cursor,wasAbsent);
+  const snapshotRaw=await snapshotStorage.read();checkSnapshotCheckpointV2(snapshotRaw,downloads.snapshot().cursor,wasAbsent,downloads.confirmedAnchor());
   let snapshotInProgress=snapshotPendingV2(snapshotRaw);
   if(snapshotRaw!==null && !snapshotInProgress && downloads.requiresInitialInventory())await downloads.completeInitialInventory();
   const snapshotFiles=new SnapshotApplier(safeVault,safeBinary,vaultId,keyFor,async cursor=>{check();const result=await transport.revision(cursor);check();return result;},indexFor,intentFor,catalog,configDir);

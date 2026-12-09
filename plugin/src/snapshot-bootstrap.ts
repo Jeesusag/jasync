@@ -22,6 +22,7 @@ function parse(raw:string,allowV2=false):{state:State<CompatibleRevision>;v2:boo
   const legacy=keys==="after,cut,done,finished,inflight,version" && s.version===1;
   const current=allowV2 && keys==="after,cut,done,finished,inflight,protocol,version" && s.version===2 && s.protocol===2;
   if("cut_anchor" in s && s.cut_anchor!==null && (typeof s.cut_anchor!=="string" || !/^[A-Za-z0-9+/]{43}=$/.test(s.cut_anchor) || !isCanonicalBase64(s.cut_anchor) || s.cut==="0"))throw new Error("Invalid snapshot journal");
+  if(s.finished===true && s.cut!=="0" && s.cut_anchor===null)throw new Error("Invalid snapshot journal");
   if((!legacy && !current) || !validCut(s.cut) || typeof s.after!=="string" || (s.after!=="" && !uuid.test(s.after)) || typeof s.done!=="boolean" || typeof s.finished!=="boolean" || (s.done && s.inflight!==null) || (s.finished && !s.done))throw new Error("Invalid snapshot journal");
   // A nonzero cut necessarily contains at least one file revision. The
   // initial page is staged before it can be applied, and completing a page
@@ -39,17 +40,23 @@ export function snapshotPending(raw:string|null):boolean{return raw!==null && !p
 export function snapshotInflight(raw:string|null):RemoteRevision|null{
   if(raw===null)return null;const state=parse(raw).state;return state.finished || !state.inflight?null:{...state.inflight} as RemoteRevision;
 }
-export function checkSnapshotCheckpoint(raw:string|null,cursorValue:string,downloadWasAbsent:boolean):void{
+type Anchor={cursor:string;digest:string}|null;
+function assertMatchingAnchor(state:State<CompatibleRevision>,cursorValue:string,anchor:Anchor):void{
+  if(state.cut_anchor && cursorValue===state.cut && (anchor?.cursor!==state.cut || anchor.digest!==state.cut_anchor))throw new Error("Snapshot cut anchor differs from download journal");
+}
+export function checkSnapshotCheckpoint(raw:string|null,cursorValue:string,downloadWasAbsent:boolean,anchor:Anchor):void{
   if(raw===null)return;const state=parse(raw).state;
   if(state.finished && (downloadWasAbsent || BigInt(cursorValue)<BigInt(state.cut)))throw new Error("Snapshot download checkpoint is missing or rolled back");
+  if(state.finished)assertMatchingAnchor(state,cursorValue,anchor);
 }
 export function snapshotPendingV2(raw:string|null):boolean{return raw!==null && !parse(raw,true).state.finished;}
 export function snapshotInflightV2(raw:string|null):CompatibleRevision|null{
   if(raw===null)return null;const state=parse(raw,true).state;return state.finished || !state.inflight?null:{...state.inflight};
 }
-export function checkSnapshotCheckpointV2(raw:string|null,cursorValue:string,downloadWasAbsent:boolean):void{
+export function checkSnapshotCheckpointV2(raw:string|null,cursorValue:string,downloadWasAbsent:boolean,anchor:Anchor):void{
   if(raw===null)return;const state=parse(raw,true).state;
   if(state.finished && (downloadWasAbsent || BigInt(cursorValue)<BigInt(state.cut)))throw new Error("Snapshot download checkpoint is missing or rolled back");
+  if(state.finished)assertMatchingAnchor(state,cursorValue,anchor);
 }
 
 /** The cursor is advanced only after each staged encrypted item is durable. */
@@ -71,11 +78,13 @@ async function bootstrap<T extends CompatibleRevision>(storage:AtomicStorage,dow
     const checkCut=async(cut:string)=>{if(source.vaultCursor){const current=await source.vaultCursor();if(!validCut(current) || BigInt(current)<BigInt(cut))throw new Error("Server cursor is behind snapshot; recovery required");}};
     if(state?.finished){
       if(allowV2 && BigInt(initial.cursor)<BigInt(state.cut))throw new Error("Snapshot download checkpoint is missing or rolled back");
+      assertMatchingAnchor(state,initial.cursor,download.confirmedAnchor());
       if(allowV2 && !parsed?.v2)await persist(state);
       return;
     }
     if(initial.cursor!=="0" || initial.inflight){
       if(!state || !state.done || initial.inflight || initial.cursor!==state.cut)throw new Error("Incomplete snapshot conflicts with download journal");
+      if(state.cut!=="0" && state.cut_anchor===null)throw new Error("Snapshot cut revision missing; recovery required");
       if(state.cut_anchor && download.confirmedAnchor()?.digest!==state.cut_anchor)throw new Error("Snapshot cut anchor differs from download journal");
       await checkCut(state.cut);
       if(source.revision)await verifyConfirmedRevision(download,{revision:cursor=>source.revision!(cursor)});
