@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- Desde la Mac se repitió un preflight HTTPS sin credenciales al servidor LAN: `app://obsidian.md` recibió 204 y `capacitor://localhost` recibió 403. Son solicitudes sintéticas con orígenes propuestos; no identifican la cabecera real del iPhone ni prueban su acceso, y no se modificó la configuración del servidor.
+
 - Se contrastaron las opciones de distribución con la documentación de Obsidian: el directorio permite instalación y actualizaciones desde la aplicación tras revisión, pero sus políticas prohíben que un complemento listado se actualice a sí mismo. Un canal con código privado aún requiere artefactos y ficha públicos. Las condiciones, huecos de licencia y alternativas de prueba están en [ADR 007](adr/007-distribucion-complemento.md); ninguna opción se ha publicado ni probado en iPhone.
 
 - El usuario desconectó Windows de la red con Obsidian abierto, añadió una línea ficticia, reconectó y confirmó que apareció automáticamente en la Mac sin comandos manuales. Es una prueba de reconexión sin edición concurrente; no prueba interrupción del servidor, persistencia ante cierre forzado ni resolución de conflictos.
