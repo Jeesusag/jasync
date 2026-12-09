@@ -11,3 +11,10 @@ export function retryableSyncError(error:unknown):boolean{
   return error instanceof NetworkError ||
     (error instanceof TransportError && (error.status===429 || error.status>=500));
 }
+
+/** Fetch does not distinguish network, certificate, CORS and redirect errors. */
+export function syncFailureStatus(error:unknown):string{
+  if(error instanceof NetworkError)return "Conexión fallida: revisa red, TLS o CORS";
+  if(retryableSyncError(error))return "Servidor temporalmente no disponible";
+  return "Requiere atención";
+}

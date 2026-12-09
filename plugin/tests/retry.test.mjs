@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NetworkError,retryableSyncError } from "../src/retry.ts";
+import { NetworkError,retryableSyncError,syncFailureStatus } from "../src/retry.ts";
 import { CancellationQuotaError,QuotaError,TransportError } from "../src/transport.ts";
 test("only connectivity and temporary server failures retry automatically",()=>{
   assert.equal(retryableSyncError(new NetworkError()),true);
@@ -12,4 +12,9 @@ test("only connectivity and temporary server failures retry automatically",()=>{
   assert.equal(retryableSyncError(new CancellationQuotaError()),false);
   assert.equal(retryableSyncError(new TransportError(409)),false);
   assert.equal(retryableSyncError(new Error("local conflict")),false);
+});
+test("connection status names possible causes without asserting the TLS failure",()=>{
+  assert.match(syncFailureStatus(new NetworkError()),/red, TLS o CORS/);
+  assert.match(syncFailureStatus(new TransportError(503)),/temporalmente/);
+  assert.equal(syncFailureStatus(new Error("private details")),"Requiere atención");
 });

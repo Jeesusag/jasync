@@ -14,7 +14,7 @@ import { runSyntheticProbe } from "./synthetic-probe";
 import { syncMarkdown } from "./sync-engine";
 import type { SyncEngineOptions } from "./sync-engine";
 import { preserveLocalConflict } from "./resolve-conflict";
-import { retryableSyncError } from "./retry";
+import { retryableSyncError,syncFailureStatus } from "./retry";
 import { LocalScanReviewError,localScanIssueLabel,localScanReviewMessage } from "./local-scan-review";
 import { listNoteHistory,restoreLocalMarkdown } from "./restore-local";
 import { excludedPath } from "./scan";
@@ -492,7 +492,7 @@ export default class JasyncPlugin extends Plugin {
       this.autoPaused=this.observedBlocked;this.lastSyncAt=new Date();
       const emptyFolders=this.unsynchronizedEmptyFolders();
       this.statusMessage=this.observedMoves.length?"Cambios de ruta pendientes":emptyFolders?`${emptyFolders} carpeta(s) vacía(s) sin sincronizar`:"Ciclo de prueba completado";
-    }catch(error){this.localScanReview=error instanceof LocalScanReviewError && sessionActive() && this.deviceLink===link?{error,active:()=>this.alive && this.deviceLink===link && sessionActive()}:null;this.statusMessage="Requiere atención";throw error;}
+    }catch(error){this.localScanReview=error instanceof LocalScanReviewError && sessionActive() && this.deviceLink===link?{error,active:()=>this.alive && this.deviceLink===link && sessionActive()}:null;this.statusMessage=syncFailureStatus(error);throw error;}
     finally{this.syncRunning=false;this.renderStatus();}
   }
 

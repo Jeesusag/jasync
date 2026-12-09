@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- El estado del complemento diferencia un fallo de conexión de una respuesta temporal del servidor. Para `fetch` presenta red, TLS y CORS como causas posibles, sin atribuir una causa concreta ni exponer detalles; el reintento conserva su política anterior. Pasaron 480 pruebas, tipos y compilación. Falta comprobar la presentación y la causa real en Android y los demás dispositivos.
+
 - La prueba HTTPS aislada con Nginx y un certificado sintético verificó la respuesta para el nombre correcto y rechazó tanto otro nombre como una autoridad de confianza distinta. No instala certificados en el sistema ni verifica el certificado real, DNS, Android o la red del servidor.
 
 - El usuario ejecutó el despliegue en Ubuntu 24.04 con Docker Compose y Nginx existentes: la salida mostró respaldo, migración, API saludable y configuración Nginx local válida. `status-lan.py` confirmó base y API en ejecución, autenticación y ruta local. No se han verificado todavía HTTPS, DNS, conectividad de clientes ni sincronización en esa instalación; el puerto elegido para HTTPS es 19443. Esta evidencia no prueba recuperación operativa ni uso en producción.
