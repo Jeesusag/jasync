@@ -30,6 +30,10 @@ test("Obsidian adapter rejects a binary moved while reading",async()=>{
   const api={getAbstractFileByPath:()=>file,readBinary:async()=>{file.path="moved.pdf";return Uint8Array.of(1).buffer;}};
   await assert.rejects(new ObsidianMarkdownVault(api).readBinary("a.pdf"),/moved/);
 });
+test("Obsidian adapter rejects an attachment that grows beyond the limit during reading",async()=>{
+  const file=new TFile("a.pdf",1),api={getAbstractFileByPath:()=>file,readBinary:async()=>new ArrayBuffer(16*1024*1024+1)};
+  await assert.rejects(new ObsidianMarkdownVault(api).readBinary("a.pdf"),/size limit/);
+});
 test("folder path adapter includes files and folders and rejects unknown entries",async()=>{
   let items=[new TFolder("/"),new TFolder("empty"),new TFile("empty/file.md")];
   const source=new ObsidianFolderPathSource({getAllLoadedFiles:()=>items});
