@@ -1,4 +1,4 @@
-import { collisionKey,validatePath } from "./paths.ts";
+import { collisionKey,legacyCollisionKey,validatePath } from "./paths.ts";
 import type { AtomicStorage } from "./queue";
 import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
 import { parseFlatJson } from "./flat-json.ts";
@@ -17,13 +17,19 @@ function validate(entries:unknown,configDir:string):asserts entries is CatalogEn
   const ids=new Set<string>(),paths=new Set<string>(),byPath=new Map<string,CatalogEntry>();
   for(const value of entries){
     if(!value||typeof value!=="object"||Array.isArray(value) || (Object.keys(value).sort().join(",")!=="fileId,path" && !(Object.keys(value).sort().join(",")==="fileId,kind,path" && value.kind==="folder")) || typeof value.fileId!=="string" || !uuid.test(value.fileId) || typeof value.path!=="string")throw new Error("Invalid catalog entry");
-    validatePath(value.path,configDir);const key=collisionKey(value.path,configDir);
+    validatePath(value.path,configDir);const key=legacyCollisionKey(value.path,configDir);
     if(ids.has(value.fileId)||paths.has(key))throw new Error("Duplicate catalog entry");ids.add(value.fileId);paths.add(key);byPath.set(key,value as CatalogEntry);
   }
   for(const entry of entries as CatalogEntry[]){
-    const parts=collisionKey(entry.path,configDir).split("/");parts.pop();let parent="";
+    const parts=legacyCollisionKey(entry.path,configDir).split("/");parts.pop();let parent="";
     for(const part of parts){parent=parent?`${parent}/${part}`:part;const ancestor=byPath.get(parent);if(ancestor && ancestor.kind!=="folder")throw new Error("Catalog file blocks descendant");}
   }
+}
+
+function assertFilesystemAliases(entries:readonly CatalogEntry[],configDir:string):void{
+  const paths=new Map<string,CatalogEntry>();
+  for(const entry of entries){const key=collisionKey(entry.path,configDir),previous=paths.get(key);if(previous && previous.path!==entry.path)throw new Error("Catalog path collision");paths.set(key,entry);}
+  for(const entry of entries){const parts=collisionKey(entry.path,configDir).split("/");parts.pop();let parent="";for(const part of parts){parent=parent?`${parent}/${part}`:part;const ancestor=paths.get(parent);if(ancestor && ancestor.kind!=="folder")throw new Error("Catalog file blocks descendant");}}
 }
 
 /** Encrypted path-to-ID mapping. One runtime must own this store per vault. */
@@ -46,7 +52,7 @@ export class EncryptedCatalog {
   }
   list():Promise<CatalogEntry[]>{return this.run(()=>this.read());}
   private async write(entries:CatalogEntry[]):Promise<void>{
-    validate(entries,this.configDir);const plain=encoder.encode(JSON.stringify(entries));
+    validate(entries,this.configDir);assertFilesystemAliases(entries,this.configDir);const plain=encoder.encode(JSON.stringify(entries));
     try{
       if(plain.byteLength>maxBytes)throw new Error("Catalog size limit reached");
       const nonce=crypto.getRandomValues(new Uint8Array(12)),cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,additionalData:this.aad,tagLength:128},this.key,plain);
@@ -55,6 +61,7 @@ export class EncryptedCatalog {
   }
   private check(entries:CatalogEntry[],fileId:string,path:string,kind?:"folder"):boolean{
     if(!uuid.test(fileId))throw new Error("Invalid file ID");validatePath(path,this.configDir);
+    assertFilesystemAliases(entries,this.configDir);
     const byId=entries.find(entry=>entry.fileId===fileId),key=collisionKey(path,this.configDir),byKey=new Map(entries.map(entry=>[collisionKey(entry.path,this.configDir),entry]));
     const byPath=byKey.get(key);
     if(byId && byId.kind!==kind)throw new Error("Catalog entry type differs");
@@ -77,6 +84,7 @@ export class EncryptedCatalog {
     if(entries.length>=10000)throw new Error("Catalog entry limit reached");await this.write([...entries,{fileId,path}]);
   });}
   private checkFileBatch(entries:CatalogEntry[],captured:readonly {fileId:string;path:string}[],requireNew=false):boolean{
+    assertFilesystemAliases(entries,this.configDir);
     const ids=new Map<string,CatalogEntry>(),paths=new Map<string,CatalogEntry>(),ancestors=new Set<string>();
     const remember=(entry:CatalogEntry,key:string)=>{
       ids.set(entry.fileId,entry);paths.set(key,entry);

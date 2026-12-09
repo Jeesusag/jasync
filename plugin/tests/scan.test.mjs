@@ -38,6 +38,12 @@ test("malformed new names stop scans while a tracked historical name remains rea
   const binary="legacy-\udc00.bin";
   await assert.rejects(scanAttachments({list:async()=>[binary]},{list:async()=>[]},index),error=>error instanceof LocalScanReviewError && error.issues[0].reason==="invalid-path");
 });
+test("historical catalog aliases block scanning rather than selecting an identity",async()=>{
+  const entries=[{fileId:id,path:"bad\ud800.md"},{fileId:id2,path:"bad\ufffd.md"}],source={list:async()=>["bad\ufffd.md"],readText:async()=>{throw new Error("must not read ambiguous file");}},index=async()=>{throw new Error("must not read ambiguous index");};
+  const result=await scanMarkdown(source,{list:async()=>entries},index,true);
+  assert.equal(result.blocked.length,2);assert.deepEqual(result.modified,[]);assert.deepEqual(result.newPaths,[]);assert.ok(result.blocked.every(issue=>issue.reason==="path-collision"));
+  await assert.rejects(scanAttachments({list:async()=>[]},{list:async()=>entries},index),error=>error instanceof LocalScanReviewError && error.issues.length===2);
+});
 test("tracked folders are not scanned as notes and block a file with the same portable path",async()=>{
   const catalog={list:async()=>[{fileId:id,path:"Notes.md",kind:"folder"}]},index=async()=>{throw new Error("folder index must not be opened as a file");};
   const empty=await scanMarkdown({list:async()=>[],readText:async()=>""},catalog,index,true);

@@ -19,9 +19,16 @@ async function setup(){
   const store=new Storage(),intentStore=new Storage(),catStore=new Storage(),vault=new Vault();
   const index=()=>new EncryptedIndex(store,indexKey,vaultId,fileId),intent=()=>new EncryptedApplyIntent(intentStore,intentKey,vaultId,fileId),catalog=()=>new EncryptedCatalog(catStore,catalogKey,vaultId,deviceId);
   const applier=()=>new IndexedAttachmentApplier(vault,vaultId,async()=>content,async()=>index(),async()=>intent(),catalog());
-  async function revision(cursor,base,bytes){const operationId=`30000000-0000-4000-8000-${cursor.padStart(12,"0")}`,e=await seal(content,{vaultId,fileId,operationId,baseRevision:base,kind:"put"},encodeAttachment("a.pdf",bytes));return {cursor,file_id:fileId,operation_id:operationId,device_id:deviceId,base_revision:base,kind:"put",protocol_version:1,nonce:b64(e.nonce),ciphertext:b64(e.ciphertext)};}
+  async function revision(cursor,base,bytes,path="a.pdf"){const operationId=`30000000-0000-4000-8000-${cursor.padStart(12,"0")}`,e=await seal(content,{vaultId,fileId,operationId,baseRevision:base,kind:"put"},encodeAttachment(path,bytes));return {cursor,file_id:fileId,operation_id:operationId,device_id:deviceId,base_revision:base,kind:"put",protocol_version:1,nonce:b64(e.nonce),ciphertext:b64(e.ciphertext)};}
   return {store,vault,index,intent,catalog,applier,revision};
 }
+test("binary creation refuses a lossy Unicode alias and preserves local bytes",async()=>{
+  const s=await setup(),legacy="bad\ud800.bin",rev=await s.revision("1","0",Uint8Array.of(1),"bad\ufffd.bin");
+  s.vault.files.set(legacy,Uint8Array.of(9));
+  await assert.rejects(s.applier().apply(rev),/collision/);
+  assert.deepEqual(s.vault.files.get(legacy),Uint8Array.of(9));assert.equal(s.vault.files.has("bad\ufffd.bin"),false);
+  assert.equal(await s.index().get(),null);assert.equal(await s.intent().get(),null);
+});
 test("historical attachment after a move requires the current catalog entry",async()=>{
   const s=await setup(),rev=await s.revision("1","0",Uint8Array.of(0,255));
   await s.index().put({fileId,revision:"2",path:"moved.pdf",content:b64(Uint8Array.of(0,255))},null);

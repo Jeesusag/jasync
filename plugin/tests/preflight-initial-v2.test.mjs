@@ -9,6 +9,18 @@ const pending=[{fileId:localId,baseRevision:"0"}],catalog=path=>({list:async()=>
 const revision=op=>({cursor:"1",file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,payload_format:op.payloadFormat,nonce:op.nonce,ciphertext:op.ciphertext});
 const source=item=>({snapshot:async(cut,after)=>after?{cut,items:[],nextAfter:""}:{cut:"1",items:[item],nextAfter:item.file_id},revision:async()=>{throw new Error("unexpected history");}});
 
+test("initial inventories detect a lossy Unicode alias before uploading",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  for(const protocol of [1,2]){
+    const context={vaultId:vault,fileId:remoteId,operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"};
+    const plain=new TextEncoder().encode(JSON.stringify({version:1,path:"bad\ud800.md",content:"synthetic"}));
+    const op=await sealPendingEnvelope(key,context,plain,protocol===2?{deviceId:device,payloadFormat:1}:undefined);
+    const item=revision(op);if(protocol===1)delete item.payload_format;
+    const found=protocol===1?await findInitialQueuedCollision(vault,".obsidian",pending,catalog("bad\ufffd.md"),source(item),async()=>key,check):await findInitialQueuedCollisionV2(vault,".obsidian",pending,catalog("bad\ufffd.md"),source(item),async()=>key,check);
+    assert.equal(found.localFileId,localId);
+  }
+});
+
 test("v2 initial inventory detects a remote folder colliding with a queued creation",async()=>{
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),op=await sealFolderOperationV2(key,vault,device,remoteId,"0",{version:4,type:"folder",action:"create",path:"Notes"}),r=revision(op);
   const collision=await findInitialQueuedCollisionV2(vault,".obsidian",pending,catalog("notes"),source(r),async()=>key,check);

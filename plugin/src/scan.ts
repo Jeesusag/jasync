@@ -36,6 +36,13 @@ export async function scanMarkdown(source:ScanSource,catalog:ScanCatalog,indexFo
   const paths=[...listedPaths],entries=allEntries.filter(entry=>entry.kind!=="folder");
   const folderKeys=new Set(allEntries.filter(entry=>entry.kind==="folder").map(entry=>collisionKey(entry.path,configDir)));
   const result:ScanResult={newPaths:[],modified:[],unchanged:[],missing:[],excluded:[],blocked:[]};
+  const catalogPaths=new Map<string,CatalogEntry>();
+  for(const entry of allEntries){
+    const key=collisionKey(entry.path,configDir),prior=catalogPaths.get(key);
+    if(prior && prior.fileId!==entry.fileId){result.blocked.push({path:prior.path,reason:"path-collision"},{path:entry.path,reason:"path-collision"});}
+    else catalogPaths.set(key,entry);
+  }
+  if(result.blocked.length)return result;
   const candidates=new Map<string,string[]>();
   let scanned=0;
   for(const path of paths){

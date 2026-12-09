@@ -12,6 +12,12 @@ export async function scanAttachments(source:AttachmentSource,catalog:EncryptedC
   const pendingSnapshot=new Set(pendingPaths),listedPaths=await source.list();if(listedPaths.length>10000)throw new Error("Vault scan limit exceeded");
   const paths=[...listedPaths],listedEntries=await catalog.list();if(listedEntries.length>10000)throw new Error("Vault scan limit exceeded");
   const allEntries=listedEntries.map(entry=>({...entry})),entries=allEntries.filter(e=>e.kind!=="folder" && !e.path.toLowerCase().endsWith(".md") && !pendingSnapshot.has(e.path));
+  const catalogPaths=new Map<string,{fileId:string;path:string}>();
+  for(const entry of allEntries){
+    const key=collisionKey(entry.path,configDir),prior=catalogPaths.get(key);
+    if(prior && prior.fileId!==entry.fileId)throw new LocalScanReviewError("attachments",[{path:prior.path,reason:"path-collision"},{path:entry.path,reason:"path-collision"}]);
+    catalogPaths.set(key,entry);
+  }
   const folderKeys=new Set(allEntries.filter(entry=>entry.kind==="folder").map(entry=>collisionKey(entry.path,configDir)));
   const pendingKeys=new Map([...pendingSnapshot].map(path=>[collisionKey(path,configDir),path]));
   const groups=new Map<string,string[]>();

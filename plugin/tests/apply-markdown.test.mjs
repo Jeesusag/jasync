@@ -42,3 +42,10 @@ test("rejects excluded remote paths and colliding parent directories",async()=>{
   await assert.rejects(applyMarkdown(v,"draft.tmp/new.md",null,"remote"),/excluded/);
   assert.deepEqual([...v.files.entries()],[["Notes","existing folder"]]);
 });
+test("lossy historical names block replacement-character aliases before writing",async()=>{
+  const v=new Vault(),legacy="bad\ud800.md";v.files.set(legacy,"local");
+  await assert.rejects(applyMarkdown(v,"bad\ufffd.md",null,"remote"),LocalConflict);
+  assert.deepEqual([...v.files.entries()],[[legacy,"local"]]);
+  const folder=new Vault();folder.files.set("dir\ud800","local directory");
+  await assert.rejects(applyMarkdown(folder,"dir\ufffd/new.md",null,"remote"),LocalConflict);
+});

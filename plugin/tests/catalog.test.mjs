@@ -5,6 +5,29 @@ import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
+test("legacy lossy aliases remain readable but block mutations until reconciled",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog"),storage=new Storage();
+  const first={fileId:crypto.randomUUID(),path:"bad\ud800.md"},second={fileId:crypto.randomUUID(),path:"bad\ufffd.md"};
+  const nonce=crypto.getRandomValues(new Uint8Array(12)),aad=new TextEncoder().encode(JSON.stringify(["jasync-catalog",1,vault,device]));
+  const encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,additionalData:aad,tagLength:128},key,new TextEncoder().encode(JSON.stringify([first,second])));
+  const b64=bytes=>btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(""));
+  storage.data=JSON.stringify({version:1,nonce:b64(nonce),ciphertext:b64(new Uint8Array(encrypted))});
+  const catalog=new EncryptedCatalog(storage,key,vault,device),before=storage.data;
+  assert.deepEqual(await catalog.list(),[first,second]);
+  await assert.rejects(catalog.checkRemote(crypto.randomUUID(),"other.md"),/collision/);
+  await assert.rejects(catalog.adopt(crypto.randomUUID(),"other.md"),/collision/);
+  assert.equal(storage.data,before);
+  await catalog.relocate(first.fileId,first.path,"safe.md");
+  assert.deepEqual(await catalog.list(),[{...first,path:"safe.md"},second]);
+});
+test("catalog blocks a replacement-character alias of a historical name",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog"),catalog=new EncryptedCatalog(new Storage(),key,vault,device);
+  const first={fileId:crypto.randomUUID(),path:"bad\ud800.md"},other=crypto.randomUUID();
+  await catalog.adopt(first.fileId,first.path);
+  await assert.rejects(catalog.checkRemote(other,"bad\ufffd.md"),/collision/);
+  await assert.rejects(catalog.checkNewBatch([{fileId:other,path:"bad\ufffd.md"}]),/collision/);
+  assert.deepEqual(await catalog.list(),[first]);
+});
 test("encrypted catalog reserves stable IDs and rejects path collisions",async()=>{
   const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog"),storage=new Storage(),catalog=new EncryptedCatalog(storage,key,vault,device);
   const entry=await catalog.reserve("Private/Synthetic.md");assert.deepEqual(await catalog.reserve(entry.path),entry);assert.ok(!storage.data.includes(entry.path));
