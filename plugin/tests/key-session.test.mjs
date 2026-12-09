@@ -56,3 +56,15 @@ test("session guard stays invalid after lock and unlock even for the same vault"
   session.lock();assert.equal(active(),false);await session.unlock(code,vault,server);
   assert.equal(active(),false);assert.equal(session.activeFor(vault)(),true);session.lock();
 });
+test("derived keys are reused only within the same unlocked session",async()=>{
+  const server=new Server(),session=new KeySession(),code=await session.prepare(vault);server.fail=false;await session.publish(code,server);
+  const device="20000000-0000-4000-8000-000000000001";
+  const [first,concurrent]=await Promise.all([session.deviceKey(device,"content"),session.deviceKey(device,"content")]);
+  assert.equal(first,concurrent);assert.equal(await session.deviceKey(device,"content"),first);
+  assert.notEqual(await session.deviceKey(device,"index"),first);
+  for(let i=1;i<=64;i++)await session.deviceKey(`20000000-0000-4000-8000-${String(i+10).padStart(12,"0")}`,"content");
+  assert.notEqual(await session.deviceKey(device,"content"),first);
+  const interrupted=session.deviceKey("20000000-0000-4000-8000-000000000002","content");session.lock();
+  await assert.rejects(interrupted,/session closed/);
+  await session.unlock(code,vault,server);assert.notEqual(await session.deviceKey(device,"content"),first);session.lock();
+});

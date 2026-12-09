@@ -16,6 +16,7 @@ export class KeySession {
   private busy=false;
   private mayBePublished=false;
   private generation=0;
+  private readonly derived=new Map<string,Promise<CryptoKey>>();
 
   get isUnlocked():boolean{return this.unlocked!==null;}
   /** Bind long-running work to this exact unlocked session, including its vault. */
@@ -29,7 +30,15 @@ export class KeySession {
   async deviceKey(deviceId:string,purpose:"content"|"index"|"intent"|"catalog"):Promise<CryptoKey>{
     const root=this.unlocked,vault=this.vaultId,generation=this.generation;
     if(!root || !vault)throw new Error("Key session is locked");
-    const key=await deriveDeviceKey(root,vault,deviceId,purpose);this.ensureCurrent(generation);return key;
+    const cacheId=JSON.stringify([deviceId,purpose]);
+    let pending=this.derived.get(cacheId);
+    if(pending){this.derived.delete(cacheId);this.derived.set(cacheId,pending);}
+    else{
+      pending=deriveDeviceKey(root,vault,deviceId,purpose);this.derived.set(cacheId,pending);
+      if(this.derived.size>64)this.derived.delete(this.derived.keys().next().value!);
+    }
+    try{const key=await pending;this.ensureCurrent(generation);return key;}
+    catch(error){if(this.derived.get(cacheId)===pending)this.derived.delete(cacheId);throw error;}
   }
 
   private async exclusive<T>(action:(generation:number)=>Promise<T>):Promise<T>{
@@ -85,6 +94,7 @@ export class KeySession {
 
   lock():void {
     this.generation++;
+    this.derived.clear();
     if(this.pending)this.pending.masterKey.fill(0);
     this.pending=null;this.mayBePublished=false;this.unlocked=null;this.vaultId=null;
   }
