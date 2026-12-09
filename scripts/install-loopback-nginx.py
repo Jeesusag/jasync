@@ -84,7 +84,7 @@ def main() -> None:
     if os.geteuid() != 0:
         raise ValueError("run this Nginx installation step with sudo")
     install(DESTINATION, render(args.host, args.port, args.api_port))
-    print("Loopback Nginx route configured. HTTPS and LAN access remain pending.")
+    print("Loopback Nginx route configured. HTTPS and LAN access were not checked.")
 
 
 if __name__ == "__main__":

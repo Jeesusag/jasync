@@ -259,7 +259,7 @@ def deploy(args):
     command(["sudo", "/usr/bin/python3", str(ROOT / "scripts/install-loopback-nginx.py"), "--host", state["host"], "--port", str(state["proxy_port"]), "--api-port", str(state["api_port"])], env=env)
     verify_proxy(state)
     print(f"Jasync API and Nginx are running on loopback ports {state['api_port']} and {state['proxy_port']}.")
-    print("LAN access and HTTPS remain disabled until the public certificate and private routing are configured.")
+    print("This deployment does not verify HTTPS or access from LAN devices; check those separately.")
 
 
 if __name__ == "__main__":
