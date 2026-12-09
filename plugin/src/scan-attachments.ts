@@ -5,6 +5,7 @@ import type { AttachmentSource } from "./local-attachment";
 import type { EncryptedCatalog } from "./catalog";
 import type { EncryptedIndex } from "./encrypted-index";
 import { equalsBase64 } from "./base64.ts";
+import { LocalScanReviewError } from "./local-scan-review.ts";
 
 /** Missing attachments are reported, never interpreted as deletions. */
 export async function scanAttachments(source:AttachmentSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,configDir=".obsidian",pendingPaths:ReadonlySet<string>=new Set()):Promise<{newPaths:string[];modified:string[];missing:string[]}> {
@@ -28,7 +29,10 @@ export async function scanAttachments(source:AttachmentSource,catalog:EncryptedC
     if(++scanned%512===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
     if(group.length!==1)throw new Error("Attachment path collision");
     const path=group[0],entry=tracked.get(key);if(entry && entry.path!==path)throw new Error("Attachment path collision");
-    if(!entry){validateNewPortablePath(path,configDir);newPaths.push(path);continue;}
+    if(!entry){
+      try{validateNewPortablePath(path,configDir);}catch{throw new LocalScanReviewError("attachments",[{path,reason:"invalid-path"}]);}
+      newPaths.push(path);continue;
+    }
     const base=await (await indexFor(entry.fileId)).get();if(!base || base.fileId!==entry.fileId || base.path!==path)throw new Error("Attachment base unavailable");
     if(base.deleted)throw new Error("Deleted attachment exists locally; review required");
     const bytes=await source.readBinary(path);if(bytes.byteLength>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");

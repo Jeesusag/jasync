@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { scanMarkdown } from "../src/scan.ts";
 import { scanAttachments } from "../src/scan-attachments.ts";
+import { LocalScanReviewError,localScanReviewMessage } from "../src/local-scan-review.ts";
 
 test("large scans yield while retaining their captured path lists",async()=>{
   for(const kind of ["markdown","attachment"]){
@@ -22,7 +23,10 @@ test("new oversized names require review while historical tracked names remain r
   const tracked=await scanMarkdown(source,{list:async()=>[{fileId:id,path:long}]},index,true);
   assert.deepEqual(tracked.unchanged,[{fileId:id,path:long}]);assert.deepEqual(tracked.missing,[]);
   const attachment="界".repeat(85)+".bin";
-  await assert.rejects(scanAttachments({list:async()=>[attachment]}, {list:async()=>[]},index),/UTF-8 byte limit/);
+  await assert.rejects(scanAttachments({list:async()=>[attachment]}, {list:async()=>[]},index),error=>{
+    assert.ok(error instanceof LocalScanReviewError);assert.deepEqual(error.issues,[{path:attachment,reason:"invalid-path"}]);
+    assert.ok(!error.message.includes(attachment));assert.ok(!localScanReviewMessage(error).includes(attachment));return true;
+  });
 });
 test("tracked folders are not scanned as notes and block a file with the same portable path",async()=>{
   const catalog={list:async()=>[{fileId:id,path:"Notes.md",kind:"folder"}]},index=async()=>{throw new Error("folder index must not be opened as a file");};

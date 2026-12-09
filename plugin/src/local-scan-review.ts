@@ -22,7 +22,7 @@ export class LocalScanReviewError extends Error {
   readonly issues:readonly Readonly<LocalScanIssue>[];
   readonly total:number;
   constructor(reason:"files"|"attachments",issues:readonly LocalScanIssue[]=[]){
-    super(reason==="attachments"?"Missing attachments require review":"Local files require review before synchronization");
+    super(reason==="attachments"?(issues.every(item=>item.reason==="missing")?"Missing attachments require review":"Attachments require review"):"Local files require review before synchronization");
     this.name="LocalScanReviewError";this.reason=reason;this.total=issues.length;this.issues=issues.slice(0,100).map(item=>({...item}));
   }
 }
