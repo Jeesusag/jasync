@@ -16,6 +16,9 @@ import { DownloadJournal } from "../src/download.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000002"];
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(v){if(this.fail)throw new Error("disk full");this.data=v;}}
+function attachSnapshot(transport,revisions){
+  transport.snapshot=async(cut,after)=>{if(transport.offline)throw new TransportError(503);cut??=String(revisions.length);const latest=new Map();for(const item of revisions)if(BigInt(item.cursor)<=BigInt(cut))latest.set(item.file_id,item);const item=[...latest.values()].sort((a,b)=>a.file_id.localeCompare(b.file_id)).find(value=>!after || value.file_id>after);return {cut,items:item?[item]:[],nextAfter:item?.file_id??""};};
+}
 class Vault{
   files=new Map();allPaths(){return [...this.files.keys()];}async list(){return this.allPaths();}
   async readText(p){if(!this.files.has(p))throw new Error("missing");return this.files.get(p);}
@@ -53,6 +56,7 @@ test("large folder moves and deletes recover lost acknowledgements across client
       if(loseAck && ++moveSubmissions===52){lostOperation={...op};loseAck=false;throw new TransportError(503);}
       return cursor;
     }};
+    attachSnapshot(transport,revisions);
     return {vault,options:{vaultId,deviceId,configDir:".obsidian",source:vault,vault,storage:prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);},transport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose),isActive:()=>true,approveNew:true}};
   });
   for(let i=0;i<101;i++)clients[0].vault.files.set(`folder/${i}.md`,`content ${i}`);
@@ -89,6 +93,7 @@ test("two clients reconcile explicit move and delete while preserving local edit
       const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new RevisionConflictError();
       const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});return cursor;
     }};
+    attachSnapshot(transport,revisions);
     return {vault,transport,options:{vaultId,deviceId,configDir:".obsidian",source:vault,vault,storage:prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);},transport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose),isActive:()=>true,approveNew:true}};
   });
   clients[0].vault.files.set("old.md","base");await syncMarkdown(clients[0].options);await syncMarkdown(clients[1].options);

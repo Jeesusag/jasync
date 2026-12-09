@@ -19,6 +19,9 @@ import { preparePreservedOperation } from "../src/preserved-operation.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000002"];
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(v){if(this.fail)throw new Error("disk full");this.data=v;}}
+function attachSnapshot(transport,revisions){
+  transport.snapshot=async(cut,after)=>{if(transport.offline)throw new TransportError(503);cut??=String(revisions.length);const latest=new Map();for(const item of revisions)if(BigInt(item.cursor)<=BigInt(cut))latest.set(item.file_id,item);const item=[...latest.values()].sort((a,b)=>a.file_id.localeCompare(b.file_id)).find(value=>!after || value.file_id>after);return {cut,items:item?[item]:[],nextAfter:item?.file_id??""};};
+}
 class Vault{
   files=new Map();beforeProcess=null;allPaths(){return [...this.files.keys()];}
   async list(){return [...this.files.keys()];}async readBinary(p){if(!this.files.has(p))throw new Error("missing");return this.files.get(p).slice();}
@@ -36,6 +39,7 @@ test("two synthetic clients exchange attachment bytes and stop on concurrent edi
       if((current?.cursor??"0")!==op.baseRevision)throw new RevisionConflictError();
       const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});return cursor;
     }};
+    attachSnapshot(transport,revisions);
     const options={vaultId,deviceId,configDir:".obsidian",vault,source:{list:async()=>[],readText:async()=>""},binary:{source:vault,vault},storage:prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);},transport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose),isActive:()=>true,approveNew:true};
     return {vault,options,transport};
   });
@@ -184,9 +188,12 @@ test("portable binary adapter exchanges new files and blocks remote replacement"
       const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new RevisionConflictError();
       const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:1,nonce:op.nonce,ciphertext:op.ciphertext});return cursor;
     }};
+    attachSnapshot(transport,revisions);transport.revision=async cursor=>revisions.find(item=>item.cursor===cursor);
     return {vault,transport,options:{vaultId,deviceId,configDir:".obsidian",vault,source:{list:async()=>[],readText:async()=>""},binary:{source:vault,vault:binaryVault,reviewOnly:true},storage:prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);},transport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose),isActive:()=>true,approveNew:true}};
   });
   clients[0].vault.files.set("a.pdf",Uint8Array.of(1));clients[1].vault.files.set("a.pdf",Uint8Array.of(99));
+  // Exercise incremental handling in an already initialized vault.
+  for(const [i,client] of clients.entries())await client.options.storage(`in-${devices[i].replaceAll("-","")}`).replace(JSON.stringify({version:1,cursor:"0",inflight:null}));
   await syncMarkdown(clients[0].options);await assert.rejects(syncMarkdown(clients[1].options),/Destination already exists/);
   const firstReview=await copyRemoteAttachmentForReview(clients[1].options);
   assert.deepEqual(clients[1].vault.files.get(firstReview.copy),Uint8Array.of(1));

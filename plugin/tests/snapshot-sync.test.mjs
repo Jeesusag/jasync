@@ -76,6 +76,21 @@ test("incompatible servers cannot exchange revisions; offline changes still queu
   assert.equal((await (await OperationJournal.load(storage)).pending()).length,0);assert.equal(revisions.length,1);
 });
 
+test("an established offline client checks queued creations before reconnecting",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients;
+  await syncMarkdown(a.options);await syncMarkdown(b.options);
+  b.transport.offline=true;b.vault.files.set("same.md","local offline");
+  await assert.rejects(syncMarkdown(b.options),TransportError);
+  const out=b.options.storage(`out-${devices[1].replaceAll("-","")}`),pending=await (await OperationJournal.load(out)).pending();
+  assert.equal(pending.length,1);assert.equal(pending[0].baseRevision,"0");
+  b.transport.offline=false;const snapshot=b.transport.snapshot;b.transport.snapshot=undefined;
+  await assert.rejects(syncMarkdown(b.options),/Initial inventory is unavailable/);
+  assert.deepEqual(await (await OperationJournal.load(out)).pending(),pending);b.transport.snapshot=snapshot;
+  a.vault.files.set("same.md","remote offline");await syncMarkdown(a.options);
+  await assert.rejects(syncMarkdown(b.options),/colisión inicial/);
+  assert.deepEqual(await (await OperationJournal.load(out)).pending(),pending);assert.equal(revisions.length,1);assert.equal(b.vault.files.get("same.md"),"local offline");
+});
+
 test("snapshot reconstructs latest files, moves and tombstones, resumes failures and catches concurrent changes",async()=>{
   const {clients,revisions}=await setup(),[a,b]=clients;
   a.vault.files.set("old.md","old");a.vault.files.set("deleted.md","preserve base");a.vault.files.set("binary.bin",Uint8Array.of(0,128,255));

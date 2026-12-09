@@ -108,7 +108,6 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
   const uploader=new Uploader(journal,transport,committer);
   const snapshotRaw=await snapshotStorage.read();checkSnapshotCheckpoint(snapshotRaw,downloads.snapshot().cursor,downloadWasAbsent);
   let snapshotInProgress=snapshotPending(snapshotRaw);
-  let initialQueueChecked=false;
   const initialSnapshot=new SnapshotApplier(safeVault,safeBinary,vaultId,async id=>{check();return options.deviceKey(id,"content");},async cursor=>{check();const result=await transport.revision(cursor);check();return result;},indexFor,intentFor,catalog,configDir);
   const cycle=new SyncCycle({
     download:async()=>{
@@ -125,9 +124,10 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
       await transport.requireSyncCapabilities();check();
       const pending=await journal.pending();
       if(snapshotInProgress && pending.length)throw new Error("Snapshot must be recovered before upload");
-      if(!initialQueueChecked && downloadWasAbsent && snapshotRaw===null && pending.some(op=>op.baseRevision==="0") && typeof transport.snapshot==="function"){
+      if(pending.some(op=>op.baseRevision==="0")){
+        if(typeof transport.snapshot!=="function")throw new Error("Initial inventory is unavailable");
         for(const op of pending)await committer.prepare(op);
-        await checkInitialQueuedPaths(vaultId,configDir,pending,catalog,transport,id=>options.deviceKey(id,"content"),check);initialQueueChecked=true;
+        await checkInitialQueuedPaths(vaultId,configDir,pending,catalog,transport,id=>options.deviceKey(id,"content"),check);
       }
       let remaining:number;do{check();remaining=(await uploader.flush(1000)).remaining;}while(remaining>0);
     },

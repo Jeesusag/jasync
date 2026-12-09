@@ -238,8 +238,9 @@ const historicalCopy=await prepareDeletedRestore(syncOptions,"live-path-new.md",
 assert.equal(syncVault.files.get(historicalCopy),"live path fixture");syncVault.files.set("live-path-new.md","live path fixture");
 await enqueueDeletedRestore(syncOptions,"live-path-new.md",moveCursor);await syncMarkdown(syncOptions);
 const freshVault=new MemoryVault(),freshStates=new Map();
-const incrementalTransport={requireSyncCapabilities:()=>transport.requireSyncCapabilities(),changes:after=>transport.changes(after),submit:op=>transport.submit(op),revision:cursor=>transport.revision(cursor),history:(id,before)=>transport.history(id,before)};
+const incrementalTransport={requireSyncCapabilities:()=>transport.requireSyncCapabilities(),snapshot:(cut,after)=>transport.snapshot(cut,after),changes:after=>transport.changes(after),submit:op=>transport.submit(op),revision:cursor=>transport.revision(cursor),history:(id,before)=>transport.history(id,before)};
 const freshOptions={vaultId:vault,deviceId:writerId,configDir:".obsidian",source:{list:async()=>[...freshVault.files.keys()],readText:async path=>{if(!freshVault.files.has(path))throw new Error("missing");return freshVault.files.get(path);}},vault:freshVault,storage:prefix=>{if(!freshStates.has(prefix))freshStates.set(prefix,new MemoryStorage());return freshStates.get(prefix);},transport:incrementalTransport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vault,id,purpose),isActive:()=>true,approveNew:true};
+await freshOptions.storage(`in-${writerId.replaceAll("-","")}`).replace(JSON.stringify({version:1,cursor:"0",inflight:null}));
 await assert.rejects(syncMarkdown(freshOptions),/requires review/);
 const moveReview=await preparePathReview(freshOptions);assert.equal(moveReview.type,"move");
 freshVault.files.delete("live-path-old.md");freshVault.files.set("live-path-new.md",freshVault.files.get(moveReview.copy));
