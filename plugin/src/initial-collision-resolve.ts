@@ -43,6 +43,8 @@ export async function resolveInitialCollision(options:SyncEngineOptions,path:str
   try{await recoverCancellation(journal,options.transport,check);check();}
   catch(error){
     if(!(error instanceof CancellationConflictError))throw error;
+    const current=await journal.cancellation();check();
+    if(!current || current.operation.operationId!==op.operationId || current.confirmed)throw new Error("Confirmed cancellation conflicts with server history; recovery required");
     // 409 is ambiguous. An idempotent submit and the fetched revision must
     // identify the exact same authenticated operation before recording it.
     const cursor=await options.transport.submit(op);check();

@@ -475,6 +475,18 @@ test("a cancellation conflict leaves the operation and both copies intact",async
   assert.equal(b.vault.files.get(`jasync-initial-queued-${intent.operation.operationId}.md`),"queued");assert.equal(b.vault.files.get("preserved.md"),"current");
 });
 
+test("a confirmed cancellation that conflicts with server history is never resubmitted",async()=>{
+  const {clients}=await setup(),[a,b]=clients;a.vault.files.set("same.md","remote");await syncMarkdown(a.options);
+  b.transport.offline=true;b.vault.files.set("same.md","queued");await assert.rejects(syncMarkdown(b.options),TransportError);b.transport.offline=false;
+  b.vault.files.set("preserved.md","current");b.vault.files.delete("same.md");
+  const suffix=devices[1].replaceAll("-",""),out=b.options.storage(`out-${suffix}`),journal=await OperationJournal.load(out),pending=(await journal.pending())[0];
+  await journal.beginCancellation(pending.operationId);await journal.confirmCancellation(pending.operationId);
+  let submissions=0;b.transport.cancelOperation=async()=>{throw new CancellationConflictError();};b.transport.submit=async()=>{submissions++;return "99";};
+  await assert.rejects(resolveInitialCollision(b.options,"same.md"),/Confirmed cancellation conflicts/);
+  const reopened=await OperationJournal.load(out);assert.equal((await reopened.cancellation()).confirmed,true);
+  assert.deepEqual(await reopened.pending(),[pending]);assert.equal(submissions,0);assert.equal(b.vault.files.get("preserved.md"),"current");
+});
+
 test("a capability preflight conflict never resubmits an uncommitted creation",async()=>{
   const {clients,revisions}=await setup(),[a,b]=clients;a.vault.files.set("same.md","remote");await syncMarkdown(a.options);
   b.transport.offline=true;b.vault.files.set("same.md","queued");await assert.rejects(syncMarkdown(b.options),TransportError);b.transport.offline=false;
