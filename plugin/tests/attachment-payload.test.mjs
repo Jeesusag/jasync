@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeAttachment, decryptAttachment, encodeAttachment, inspectAttachmentPath, maxAttachmentBytes } from "../src/attachment-payload.ts";
+import { decodeAttachment, decryptAttachment, encodeAttachment, encodeAttachmentAsync, inspectAttachmentPath, maxAttachmentBytes } from "../src/attachment-payload.ts";
 import { open, seal } from "../src/crypto.ts";
 
 const context={vaultId:"10000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",operationId:"30000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
@@ -11,6 +11,13 @@ test("chunked attachment encoding preserves the existing JSON wire bytes",()=>{
     const expected=new TextEncoder().encode(JSON.stringify({version:2,type:"attachment",path,content:Buffer.from(bytes).toString("base64")}));
     assert.deepEqual(encodeAttachment(path,bytes),expected);
   }
+});
+test("asynchronous attachment encoding yields and captures bytes before external mutation",async()=>{
+  const bytes=Uint8Array.from({length:2*1024*1024},(_,i)=>i%251),expected=encodeAttachment("synthetic.bin",bytes);let yielded=false;
+  setTimeout(()=>{yielded=true;bytes.fill(0);},0);
+  const encoded=await encodeAttachmentAsync("synthetic.bin",bytes);
+  assert.equal(yielded,true);assert.deepEqual(encoded,expected);
+  await assert.rejects(encodeAttachmentAsync("synthetic.bin",new Uint8Array(maxAttachmentBytes+1)),/size limit/);
 });
 test("attachment encoding and decoding work without native Uint8Array Base64",async()=>{
   const original=Object.getOwnPropertyDescriptor(Uint8Array.prototype,"toBase64");

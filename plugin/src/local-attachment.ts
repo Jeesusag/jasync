@@ -1,4 +1,4 @@
-import { encodeAttachment,maxAttachmentBytes,validateAttachmentPath } from "./attachment-payload.ts";
+import { encodeAttachmentAsync,maxAttachmentBytes,validateAttachmentPath } from "./attachment-payload.ts";
 import { collisionKey, validatePath } from "./paths.ts";
 import { sealPendingEnvelope } from "./pending-envelope.ts";
 import type { EncryptedCatalog } from "./catalog";
@@ -35,7 +35,7 @@ export async function enqueueAttachment(source:AttachmentSource,catalog:Encrypte
   validateAttachmentPath(path,configDir);
   if(bytes.byteLength>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
   if(base && equalsBase64(bytes,base.content))return null;
-  const plain=encodeAttachment(path,bytes,configDir);
+  const plain=await encodeAttachmentAsync(path,bytes,configDir);
   let operation:PendingOperation;
   try{
     const baseRevision=base?.revision??"0";

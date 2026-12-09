@@ -18,8 +18,7 @@ export function validateAttachmentPath(path: string, configDir: string): void {
   if (excludedPath(path, configDir) || path.toLowerCase().endsWith(".md")) throw new Error("Attachment path is excluded or unsupported");
 }
 
-/** Serialize bytes for encryption; never truncate an attachment. */
-export function encodeAttachment(path: string, bytes: Uint8Array, configDir = ".obsidian"): Uint8Array<ArrayBuffer> {
+function* encodeAttachmentSteps(path:string,bytes:Uint8Array,configDir:string):Generator<void,Uint8Array<ArrayBuffer>,void>{
   validateAttachmentPath(path, configDir);
   if (bytes.byteLength > maxAttachmentBytes) throw new Error("Attachment exceeds size limit");
   // Base64 consists only of JSON-safe ASCII. Preserve the existing wire bytes
@@ -39,11 +38,27 @@ export function encodeAttachment(path: string, bytes: Uint8Array, configDir = ".
       }else{
         const part=encoder.encode(encoded);plain.set(part,offset);offset+=part.length;
       }
+      yield;
     }
     plain[offset++]=0x22;plain[offset++]=0x7d;
     if(offset!==plain.length)throw new Error("Attachment encoding length differs");
     completed=true;return plain;
   }finally{if(!completed)plain.fill(0);}
+}
+
+/** Serialize bytes for encryption; never truncate an attachment. */
+export function encodeAttachment(path:string,bytes:Uint8Array,configDir=".obsidian"):Uint8Array<ArrayBuffer>{
+  const steps=encodeAttachmentSteps(path,bytes,configDir);
+  for(;;){const result=steps.next();if(result.done)return result.value;}
+}
+
+/** Capture the input before yielding so an external owner cannot alter it. */
+export async function encodeAttachmentAsync(path:string,bytes:Uint8Array,configDir=".obsidian"):Promise<Uint8Array<ArrayBuffer>>{
+  validateAttachmentPath(path,configDir);if(bytes.byteLength>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
+  const captured=bytes.slice(),steps=encodeAttachmentSteps(path,captured,configDir);let chunks=0;
+  try{
+    for(;;){const result=steps.next();if(result.done)return result.value;if(++chunks%32===0)await new Promise<void>(resolve=>setTimeout(resolve,0));}
+  }finally{steps.return(undefined as never);captured.fill(0);}
 }
 
 /** Parse only after the caller has authenticated and decrypted the envelope. */
