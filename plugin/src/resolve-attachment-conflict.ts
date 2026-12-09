@@ -90,7 +90,9 @@ async function runPrepareQueuedAttachmentForReview(options:SyncEngineOptions):Pr
   }else await intents.begin({fileId:revision.file_id,revision:revision.cursor,baseRevision:revision.base_revision,path:remote.path,expected:base.content,desired});
   check();await preserveOperation(options,pending);check();
   if(!equal(await binary.source.readBinary(queuedCopy),queued.bytes))throw new Error("Queued review copy verification failed");
-  await verifyManualHistory(options,download);check();await journal.discardPreservedConflict(pending.operationId,pending.fileId,pending.baseRevision);check();
+  await verifyManualHistory(options,download);check();
+  if(!equal(await binary.source.readBinary(copy),remote.bytes))throw new Error("Remote review copy verification failed");
+  check();await journal.discardPreservedConflict(pending.operationId,pending.fileId,pending.baseRevision);check();
   const catalog=new EncryptedCatalog(options.storage(`cat-${suffix}`),catalogKey,options.vaultId,options.deviceId,options.configDir);
   const guarded={allPaths:()=>{check();return binary.vault.allPaths();},createBinary:async(path:string,bytes:Uint8Array<ArrayBuffer>)=>{check();await binary.vault.createBinary(path,bytes);},processBinary:async(path:string,fn:(current:Uint8Array<ArrayBuffer>)=>Uint8Array<ArrayBuffer>)=>{check();await binary.vault.processBinary(path,current=>{check();return fn(current);});}};
   const applier=new IndexedAttachmentApplier(guarded,options.vaultId,id=>options.deviceKey(id,"content"),indexFor,intentFor,catalog,options.configDir);

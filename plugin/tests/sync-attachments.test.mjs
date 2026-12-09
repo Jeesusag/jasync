@@ -252,6 +252,12 @@ test("portable binary adapter exchanges new files and blocks remote replacement"
   assert.equal((await (await OperationJournal.load(outgoing)).pending()).length,1);
   const queuedCopy=[...clients[1].vault.files.keys()].find(name=>name.startsWith("jasync-queued-"));
   clients[1].vault.files.set(queuedCopy,Uint8Array.of(3));clients[1].vault.createBinary=originalCopyCreate;
+  const incoming=clients[1].options.storage(`in-${devices[1].replaceAll("-","")}`);
+  const remoteCopy=`jasync-remote-${(await DownloadJournal.load(incoming)).snapshot().inflight.operation_id}.pdf`,originalRead=clients[1].vault.readBinary.bind(clients[1].vault);let queuedReads=0;
+  clients[1].vault.readBinary=async path=>{const bytes=await originalRead(path);if(path===queuedCopy && ++queuedReads===2)clients[1].vault.files.set(remoteCopy,Uint8Array.of(42));return bytes;};
+  await assert.rejects(prepareQueuedAttachmentForReview(clients[1].options),/Remote review copy verification failed/);
+  assert.equal((await (await OperationJournal.load(outgoing)).pending()).length,1);assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(5));
+  clients[1].vault.readBinary=originalRead;clients[1].vault.files.set(remoteCopy,Uint8Array.of(4));
   const beforeReview=new Set(clients[1].vault.files.keys());
   outgoing.fail=true;await assert.rejects(prepareQueuedAttachmentForReview(clients[1].options),/disk full/);
   const afterFailure=new Set(clients[1].vault.files.keys());assert.equal(afterFailure.size,beforeReview.size);
