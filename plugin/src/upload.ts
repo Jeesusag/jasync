@@ -39,9 +39,9 @@ export class Uploader {
         if (!operation) return {sent, remaining: 0};
         // Fail closed on network errors, HTTP 409, malformed ACK, or disk errors.
         // On a lost ACK the journal retains exactly the same operation bytes.
-        if(this.committer?.prepare)await this.committer.prepare(operation);
-        const revision = await this.transport.submit(operation);
-        if(this.committer)await this.committer.commit(operation,revision);
+        if(this.committer?.prepare)await this.committer.prepare({...operation});
+        const revision = await this.transport.submit({...operation});
+        if(this.committer)await this.committer.commit({...operation},revision);
         await this.journal.confirm(operation.operationId, revision);
         sent++;
       }

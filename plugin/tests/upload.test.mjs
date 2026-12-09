@@ -44,6 +44,14 @@ test("conflict or failed local confirmation keeps operation available",async()=>
   await assert.rejects(new Uploader(journal,{submit:async()=>"1"}).flush());
   storage.fail=false; assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[op]);
 });
+test("upload stages each receive the original operation even when callbacks mutate their inputs",async()=>{
+  const storage=new Storage(),journal=await OperationJournal.load(storage);await journal.enqueue(op);
+  let submitted,committed;
+  const uploader=new Uploader(journal,{submit:async item=>{submitted={...item};item.operationId=crypto.randomUUID();return "1";}},
+    {prepare:async item=>{item.fileId=crypto.randomUUID();item.ciphertext="AQAAAAAAAAAAAAAAAAAAAA==";},commit:async item=>{committed={...item};item.operationId=crypto.randomUUID();}});
+  assert.deepEqual(await uploader.flush(),{sent:1,remaining:0});assert.deepEqual(submitted,op);assert.deepEqual(committed,op);
+  assert.equal(await journal.confirmedBase(op.fileId),"1");assert.deepEqual(await journal.pending(),[]);
+});
 
 test("concurrent flush calls do not submit twice",async()=>{
   const storage=new Storage(), journal=await OperationJournal.load(storage); await journal.enqueue(op);

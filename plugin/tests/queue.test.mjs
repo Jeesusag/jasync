@@ -124,6 +124,13 @@ test("migration fence retains legacy bytes and atomically replaces only after ca
   await reopened.replaceMigrated(old.operationId,next);reopened=await OperationJournal.load(storage);
   assert.deepEqual(await reopened.pendingForUpload(),[next]);assert.equal(await reopened.cancellation(),null);assert.equal(await reopened.confirmedBase(old.fileId),"7");
 });
+test("migration replacement captures the exact encrypted operation before yielding",async()=>{
+  const storage=new MemoryStorage(),journal=await OperationJournal.load(storage);await journal.enqueue(op);
+  await journal.beginMigration(op.operationId);await journal.confirmCancellation(op.operationId);
+  const next={...op,operationId:"30000000-0000-4000-8000-000000000002",protocolVersion:2,payloadFormat:1},expected={...next};
+  const replacement=journal.replaceMigrated(op.operationId,next);next.ciphertext="AQAAAAAAAAAAAAAAAAAAAA==";next.operationId=crypto.randomUUID();
+  await replacement;assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[expected]);
+});
 test("queue rejects duplicate top-level and nested fields without changing storage",async()=>{
   const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
   const base=JSON.stringify({version:2,pending:[op],confirmed:{},cancelling:null});

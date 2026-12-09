@@ -163,7 +163,8 @@ export class OperationJournal {
 
   /** Caller has verified cancellation, archived the original, and authenticated
    * the replacement. One durable replacement keeps queue order and base. */
-  replaceMigrated(operationId:string,replacement:PendingOperationV2):Promise<void>{
+  replaceMigrated(operationId:string,input:PendingOperationV2):Promise<void>{
+    const replacement={...input};
     return this.run(async()=>{
       const intent=this.state.cancelling,index=this.state.pending.findIndex(item=>item.operationId===operationId),old=this.state.pending[index];
       if(!intent?.confirmed || intent.purpose!=="migration" || intent.operationId!==operationId || !old || old.protocolVersion!==1 || !(await validOperation(replacement)) || replacement.protocolVersion!==2 || replacement.operationId===old.operationId || replacement.fileId!==old.fileId || replacement.baseRevision!==old.baseRevision || replacement.kind!==old.kind || this.state.pending.some(item=>item.operationId===replacement.operationId))throw new Error("Migration replacement unavailable");
