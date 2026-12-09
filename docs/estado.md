@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- Con ambas funciones Base64 nativas desactivadas, la prueba sintética de un adjunto de 16 MiB completó cifrado, escritura de cola, reapertura y descifrado byte a byte en Node 26.13.0 sobre macOS ARM64. Una muestra tardó 1,10 s y terminó con 355 MiB adicionales de RSS; no mide pico ni dispositivos móviles. El consumo observado sigue siendo demasiado incierto para prometer soporte móvil de ese tamaño.
+
 - Una prueba sintética desactivó tanto `Uint8Array.toBase64` como `Uint8Array.fromBase64` y verificó codificación, cifrado y recuperación alrededor de límites de bloque. Otro ensayo recuperó un adjunto de 16 MiB en Node 26.13.0: tardó 270 ms y terminó con 160 MiB adicionales de RSS, sin medir pico. No ejecuta Obsidian ni demuestra rendimiento o compatibilidad en móviles.
 
 - La codificación nueva de adjuntos también se comparó con el formato anterior desactivando `Uint8Array.toBase64`: las pruebas cubren límites de bloque, padding y rutas Unicode. Un ensayo sintético separado de 16 MiB reconstruyó los bytes con esa ruta alternativa en Node 26.13.0; duró 289 ms y terminó con 204 MiB más de RSS, incluyendo la comparación completa. No mide pico ni demuestra compatibilidad o rendimiento en WebViews móviles.
