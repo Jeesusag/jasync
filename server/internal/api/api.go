@@ -23,13 +23,14 @@ type Backend interface {
 }
 
 type API struct {
-	Backend        Backend
-	Context        context.Context
-	AllowedOrigin  string
-	events         *eventHub
-	authFailures   *pairingLimiter
-	authGate       chan struct{}
-	folderProtocol bool
+	Backend            Backend
+	Context            context.Context
+	AllowedOrigin      string
+	events             *eventHub
+	authFailures       *pairingLimiter
+	authGate           chan struct{}
+	folderProtocol     bool
+	cursorPrecondition bool
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -76,6 +77,7 @@ func (a API) Handler() http.Handler {
 	folderBackend, _ := a.Backend.(folderRevisionBackend)
 	folderEvent, _ := a.Backend.(folderEventBackend)
 	folderAPI := a
+	_, folderAPI.cursorPrecondition = a.Backend.(interface{ SupportsVaultCursorPrecondition() })
 	folderAPI.Backend = folderRevisionAdapter{Backend: a.Backend, folder: folderBackend, event: folderEvent}
 	folderAPI.folderProtocol = true
 	mux.HandleFunc("POST /v2/vaults/{vault}/ws-ticket", tickets.wrap(folderAPI.issueEventTicket))
@@ -124,8 +126,12 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	folderMode := 0
 	folderREST := 0
+	cursorPrecondition := 0
 	if _, ok := a.Backend.(folderRevisionBackend); ok {
 		folderREST = 1
+		if _, ok := a.Backend.(interface{ SupportsVaultCursorPrecondition() }); ok {
+			cursorPrecondition = 1
+		}
 	}
 	folderEvents := 0
 	if _, ok := a.Backend.(folderEventBackend); ok {
@@ -157,7 +163,8 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 		FolderModeReadback       int `json:"folder_mode_readback"`
 		FolderRevisionREST       int `json:"folder_revision_rest"`
 		FolderEvents             int `json:"folder_events"`
-	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: revisionProtocol, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices, DeviceCapabilityReadback: deviceReadback, FolderModeReadback: folderMode, FolderRevisionREST: folderREST, FolderEvents: folderEvents})
+		VaultCursorPrecondition  int `json:"vault_cursor_precondition"`
+	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: revisionProtocol, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices, DeviceCapabilityReadback: deviceReadback, FolderModeReadback: folderMode, FolderRevisionREST: folderREST, FolderEvents: folderEvents, VaultCursorPrecondition: cursorPrecondition})
 }
 
 type snapshotBackend interface {
@@ -763,6 +770,10 @@ func (a API) write(w http.ResponseWriter, r *http.Request) {
 	if values := r.Header.Values("Jasync-If-Vault-Cursor"); len(values) != 0 {
 		if len(values) != 1 || !a.folderProtocol || req.ProtocolVersion != 2 {
 			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		if !a.cursorPrecondition {
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		value, err := parseCursor(values[0], true)

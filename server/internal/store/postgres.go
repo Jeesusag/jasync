@@ -188,6 +188,10 @@ func (s Store) Apply(ctx context.Context, op Operation) (int64, error) {
 	return s.apply(ctx, op, false)
 }
 
+// SupportsVaultCursorPrecondition identifies the implementation that checks
+// the expected cursor inside the same transaction as the write.
+func (s Store) SupportsVaultCursorPrecondition() {}
+
 func (s Store) ApplyFolderV4(ctx context.Context, op Operation) (int64, error) {
 	return s.apply(ctx, op, true)
 }

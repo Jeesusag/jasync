@@ -33,9 +33,10 @@ export class TransportV2 {
     this.root=serverRoot(base,allowLoopbackHttp);
     this.vault=vault;this.device=device;this.token=token;this.request=request;
   }
-  private async call(method:"GET"|"POST",path:string,body?:string):Promise<{status:number;text:string}>{
+  private async call(method:"GET"|"POST",path:string,body?:string,expectedCursor?:string):Promise<{status:number;text:string}>{
     const headers:Record<string,string>={Authorization:`Bearer ${this.token}`,Accept:"application/json"};
     if(body!==undefined)headers["Content-Type"]="application/json";
+    if(expectedCursor!==undefined)headers["Jasync-If-Vault-Cursor"]=expectedCursor;
     return this.request({url:`${this.root}/v2/vaults/${this.vault}/${path}`,method,headers,body,throw:false});
   }
   private async legacyRead(path:string):Promise<unknown>{
@@ -123,10 +124,22 @@ export class TransportV2 {
   }
   /** A returned cursor is usable only after verifying the committed content. */
   async submit(input:PendingOperation):Promise<string>{
+    return this.submitWithCursor(input);
+  }
+  /** The caller must provide a fully authenticated snapshot cut. Capability
+   * discovery is per process and cannot fence older instances behind a proxy. */
+  async submitConditional(input:PendingOperation,expectedCursor:string):Promise<string>{
+    const op={...input};
+    if(!validCursor(expectedCursor) || op.protocolVersion!==2)throw new Error("Invalid conditional write");
+    const value=await this.legacyRead("capabilities");
+    if(!value || typeof value!=="object" || Array.isArray(value) || (value as Record<string,unknown>).version!==1 || (value as Record<string,unknown>).vault_cursor_precondition!==1)throw new Error("Server does not advertise vault cursor precondition");
+    return this.submitWithCursor(op,expectedCursor);
+  }
+  private async submitWithCursor(input:PendingOperation,expectedCursor?:string):Promise<string>{
     const op={...input};
     if(!await validOperation(op))throw new Error("Invalid encrypted operation");
     const body=JSON.stringify({operation_id:op.operationId,file_id:op.fileId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,...(op.protocolVersion===2?{payload_format:op.payloadFormat}:{}),nonce:op.nonce,ciphertext:op.ciphertext});
-    const response=await this.call("POST","operations",body);
+    const response=await this.call("POST","operations",body,expectedCursor);
     if(response.status===409)throw new RevisionConflictError();
     if(response.status===429 && response.text.trim()==="quota exceeded")throw new QuotaError();
     if(response.status<200 || response.status>=300)throw new TransportError(response.status);

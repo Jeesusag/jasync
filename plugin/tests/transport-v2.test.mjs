@@ -107,3 +107,28 @@ test("v2 cancellation requires advertised support and readback",async()=>{
   mode="no-readback";await assert.rejects(t.cancelOperation(op.operationId),/advertise/);
   mode="lost-readback";await assert.rejects(t.cancelOperation(op.operationId),/404/);
 });
+
+test("conditional v2 submission requires advertised support and sends the exact cut",async()=>{
+  let capability=1,conflict=false;const calls=[];
+  const t=new TransportV2("https://example.test",vault,device,token,async request=>{
+    calls.push(request);
+    if(request.url.endsWith("/capabilities"))return {status:200,text:JSON.stringify({version:1,vault_cursor_precondition:capability})};
+    if(request.method==="POST")return conflict?{status:409,text:"conflict"}:{status:200,text:'{"cursor":"1"}'};
+    return {status:200,text:JSON.stringify({cursor:"1",digest:digest()})};
+  });
+  await assert.rejects(t.submitConditional(op,"01"),/Invalid conditional/);assert.equal(calls.length,0);
+  capability=0;await assert.rejects(t.submitConditional(op,"0"),/advertise/);assert.equal(calls.length,1);
+  capability=1;calls.length=0;assert.equal(await t.submitConditional(op,"0"),"1");
+  assert.deepEqual(calls.map(call=>call.method),["GET","POST","GET"]);assert.equal(calls[1].headers["Jasync-If-Vault-Cursor"],"0");
+  conflict=true;await assert.rejects(t.submitConditional(op,"0"),/conflict/i);
+});
+
+test("conditional submission captures the operation before capability discovery",async()=>{
+  const mutable={...op};let posted;
+  const t=new TransportV2("https://example.test",vault,device,token,async request=>{
+    if(request.url.endsWith("/capabilities")){mutable.payloadFormat=3;return {status:200,text:'{"version":1,"vault_cursor_precondition":1}'};}
+    if(request.method==="POST"){posted=JSON.parse(request.body);return {status:200,text:'{"cursor":"1"}'};}
+    return {status:200,text:JSON.stringify({cursor:"1",digest:digest()})};
+  });
+  assert.equal(await t.submitConditional(mutable,"0"),"1");assert.equal(posted.payload_format,4);
+});

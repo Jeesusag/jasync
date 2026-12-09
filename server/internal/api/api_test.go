@@ -22,6 +22,21 @@ type fakeBackend struct {
 	applyErr error
 }
 
+func TestConditionalWriteRequiresSupportingBackend(t *testing.T) {
+	b := &fakeBackend{}
+	token := make([]byte, 32)
+	token[0] = 42
+	body := `{"operation_id":"40000000-0000-4000-8000-000000000001","file_id":"30000000-0000-4000-8000-000000000001","base_revision":"0","kind":"put","protocol_version":2,"payload_format":1,"nonce":"AAAAAAAAAAAAAAAA","ciphertext":"AAAAAAAAAAAAAAAAAAAAAA=="}`
+	r := httptest.NewRequest(http.MethodPost, "/v2/vaults/"+vault+"/operations", strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+	r.Header.Set("Jasync-If-Vault-Cursor", "0")
+	w := httptest.NewRecorder()
+	(API{Backend: b}).Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || b.op.ID != "" {
+		t.Fatalf("unsupported conditional write: %d", w.Code)
+	}
+}
+
 type cancelTestBackend struct {
 	fakeBackend
 	err       error
@@ -212,6 +227,9 @@ func TestCancellationCapabilityRequiresAuthenticationAndBackendSupport(t *testin
 	}
 	if w := request(&fakeBackend{}, true); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"operation_cancellation":0`) {
 		t.Fatalf("unsupported backend: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(&fakeBackend{}, true); !strings.Contains(w.Body.String(), `"vault_cursor_precondition":0`) {
+		t.Fatalf("unsupported cursor precondition: %d %s", w.Code, w.Body.String())
 	}
 	if w := request(&cancelTestBackend{}, true); w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), `"operation_cancellation":1`) {
 		t.Fatalf("supported backend: %d %s", w.Code, w.Body.String())

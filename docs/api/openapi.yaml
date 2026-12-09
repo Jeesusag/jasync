@@ -712,7 +712,7 @@ components:
   schemas:
     ServerCapabilities:
       type: object
-      required: [version, revision_protocol, operation_cancellation, snapshot, revision_digest, cancellation_readback, device_capabilities, device_capability_readback, folder_mode_readback, folder_revision_rest, folder_events]
+      required: [version, revision_protocol, operation_cancellation, snapshot, revision_digest, cancellation_readback, device_capabilities, device_capability_readback, folder_mode_readback, folder_revision_rest, folder_events, vault_cursor_precondition]
       properties:
         version: {type: integer, enum: [1]}
         revision_protocol: {type: integer, enum: [0, 1]}
@@ -725,6 +725,7 @@ components:
         folder_mode_readback: {type: integer, enum: [0, 1]}
         folder_revision_rest: {type: integer, enum: [0, 1]}
         folder_events: {type: integer, enum: [0, 1]}
+        vault_cursor_precondition: {type: integer, enum: [0, 1]}
     OwnDeviceCapability:
       type: object
       additionalProperties: false

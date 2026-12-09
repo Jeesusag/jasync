@@ -97,10 +97,11 @@ func TestFolderPairingHTTPWithEnabledFence(t *testing.T) {
 	capResponse := httptest.NewRecorder()
 	h.ServeHTTP(capResponse, capRequest)
 	var advertised struct {
-		RevisionProtocol   int `json:"revision_protocol"`
-		FolderRevisionREST int `json:"folder_revision_rest"`
+		RevisionProtocol        int `json:"revision_protocol"`
+		FolderRevisionREST      int `json:"folder_revision_rest"`
+		VaultCursorPrecondition int `json:"vault_cursor_precondition"`
 	}
-	if capResponse.Code != http.StatusOK || json.Unmarshal(capResponse.Body.Bytes(), &advertised) != nil || advertised.RevisionProtocol != 0 || advertised.FolderRevisionREST != 1 {
+	if capResponse.Code != http.StatusOK || json.Unmarshal(capResponse.Body.Bytes(), &advertised) != nil || advertised.RevisionProtocol != 0 || advertised.FolderRevisionREST != 1 || advertised.VaultCursorPrecondition != 1 {
 		t.Fatalf("legacy protocol advertised after activation: %d", capResponse.Code)
 	}
 	changes := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vault+"/changes?after=0", nil)
