@@ -4,6 +4,7 @@ import { NetworkError,retryableSyncError,syncFailureStatus } from "../src/retry.
 import { CancellationQuotaError,QuotaError,TransportError } from "../src/transport.ts";
 import { LocalConflict } from "../src/apply-markdown.ts";
 import { LocalScanReviewError } from "../src/local-scan-review.ts";
+import { AttachmentReviewPrepared } from "../src/guarded-binary-vault.ts";
 test("only connectivity and temporary server failures retry automatically",()=>{
   assert.equal(retryableSyncError(new NetworkError()),true);
   assert.equal(retryableSyncError(new TypeError("local error")),false);
@@ -19,6 +20,7 @@ test("connection status names possible causes without asserting the TLS failure"
   assert.match(syncFailureStatus(new NetworkError()),/red, TLS o CORS/);
   assert.match(syncFailureStatus(new TransportError(503)),/temporalmente/);
   assert.equal(syncFailureStatus(new LocalConflict("private path")),"Conflicto requiere revisión");
+  assert.equal(syncFailureStatus(new AttachmentReviewPrepared("private copy","private original")),"Adjunto remoto requiere revisión");
   assert.equal(syncFailureStatus(new LocalConflict("File changed locally")),"Archivo cambió localmente; requiere revisión");
   assert.equal(syncFailureStatus(new LocalConflict("Original path requires review")),"Cambio de ruta remoto requiere revisión");
   assert.equal(syncFailureStatus(new LocalConflict("Move destination requires review")),"Cambio de ruta remoto requiere revisión");

@@ -44,6 +44,7 @@ import { inspectFolderSnapshot } from "../src/folder-snapshot-history.ts";
 import { FolderSnapshotApplier } from "../src/folder-snapshot-applier.ts";
 import { ObservedPathJournal } from "../src/observed-path-journal.ts";
 import { LockedPathGuard } from "../src/locked-path-guard.ts";
+import { AttachmentReviewPrepared,GuardedBinaryVault } from "../src/guarded-binary-vault.ts";
 
 const vault=process.env.JASYNC_LIVE_VAULT, token=process.env.JASYNC_LIVE_TOKEN, url=process.env.JASYNC_LIVE_URL;
 const context={vaultId:vault,fileId:"53000000-0000-4000-8000-000000000001",operationId:"54000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
@@ -307,7 +308,7 @@ const addAttachment=async(path,bytes)=>{
   const cursor=await transport.submit({operationId,fileId,baseRevision:"0",kind:"put",protocolVersion:1,nonce:b64(envelope.nonce),ciphertext:b64(envelope.ciphertext)});
   return {fileId,cursor};
 };
-await addAttachment("snapshot-live.bin",Uint8Array.of(0,128,255));
+const liveAttachment=await addAttachment("snapshot-live.bin",Uint8Array.of(0,128,255));
 const deletedAttachment=await addAttachment("snapshot-deleted.bin",Uint8Array.of(3,2,1));
 await transport.submit(await sealPathOperation(key,vault,deletedAttachment.fileId,deletedAttachment.cursor,{version:3,type:"delete",path:"snapshot-deleted.bin"}));
 const binaryVault=new MemoryVault(),binaryStates=new Map();
@@ -317,6 +318,15 @@ await syncMarkdown(binaryOptions);
 assert.deepEqual(binaryVault.files.get("snapshot-live.bin"),Uint8Array.of(0,128,255));assert.equal(binaryVault.files.has("snapshot-deleted.bin"),false);
 const deletedIndex=new EncryptedIndex(binaryOptions.storage(`idx-${writerId.replaceAll("-","")}-${deletedAttachment.fileId.replaceAll("-","")}`),await deriveDeviceKey(root,vault,writerId,"index"),vault,deletedAttachment.fileId);
 assert.equal((await deletedIndex.get()).deleted,true);assert.equal((await deletedIndex.get()).content,b64(Uint8Array.of(3,2,1)));
+// Exercise the portable review path against real revision and digest endpoints.
+const updateContext={vaultId:vault,fileId:liveAttachment.fileId,operationId:crypto.randomUUID(),baseRevision:liveAttachment.cursor,kind:"put"};
+const updateEnvelope=await seal(key,updateContext,encodeAttachment("snapshot-live.bin",Uint8Array.of(7,8,9)));
+await transport.submit({operationId:updateContext.operationId,fileId:updateContext.fileId,baseRevision:updateContext.baseRevision,kind:"put",protocolVersion:1,nonce:b64(updateEnvelope.nonce),ciphertext:b64(updateEnvelope.ciphertext)});
+binaryOptions.binary.vault=new GuardedBinaryVault(binaryOptions.binary.source,binaryAdapter);binaryOptions.binary.reviewOnly=true;
+let preparedBinary;
+await assert.rejects(syncWithConflictCopies(binaryOptions,()=>assert.fail("unexpected Markdown conflict")),error=>{preparedBinary=error;return error instanceof AttachmentReviewPrepared;});
+assert.deepEqual(binaryVault.files.get("snapshot-live.bin"),Uint8Array.of(0,128,255));
+assert.deepEqual(binaryVault.files.get(preparedBinary.copy),Uint8Array.of(7,8,9));
 let snapshot=await second.snapshot(),snapshotCut=snapshot.cut;const seen=new Set();
 while(snapshot.items.length){
   assert.equal(snapshot.cut,snapshotCut);assert.ok(!seen.has(snapshot.items[0].file_id));seen.add(snapshot.items[0].file_id);

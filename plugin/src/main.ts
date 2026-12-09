@@ -21,7 +21,7 @@ import { runtimeOriginHint } from "./runtime-origin";
 import { probeKeyAgreement,probeSignatures } from "./key-agreement-probe";
 import { listNoteHistory,restoreLocalMarkdown } from "./restore-local";
 import { excludedPath } from "./scan";
-import { GuardedBinaryVault } from "./guarded-binary-vault";
+import { AttachmentReviewPrepared,GuardedBinaryVault } from "./guarded-binary-vault";
 import { copyRemoteAttachmentForReview,prepareQueuedAttachmentForReview } from "./resolve-attachment-conflict";
 import { prepareHistoricalAttachment } from "./restore-attachment";
 import { enqueueExplicitPathChange,recordObservedDelete,recordObservedFolderChange,recordObservedMove } from "./local-path-operation";
@@ -555,7 +555,7 @@ export default class JasyncPlugin extends Plugin {
       this.lastSyncAt=finishedAt;
       const emptyFolders=this.unsynchronizedEmptyFolders();
       this.statusMessage=this.observedMoves.length?"Cambios de ruta pendientes":emptyFolders?`${emptyFolders} carpeta(s) vacía(s) sin sincronizar`:"Ciclo de prueba completado";
-    }catch(error){this.localScanReview=error instanceof LocalScanReviewError && sessionActive() && this.deviceLink===link?{error,active:()=>this.alive && this.deviceLink===link && sessionActive()}:null;this.statusMessage=syncFailureStatus(error);throw error;}
+    }catch(error){this.localScanReview=error instanceof LocalScanReviewError && sessionActive() && this.deviceLink===link?{error,active:()=>this.alive && this.deviceLink===link && sessionActive()}:null;this.statusMessage=syncFailureStatus(error);if(error instanceof AttachmentReviewPrepared && sessionActive() && this.deviceLink===link)new Notice(`Jasync: copia remota ${error.copy} preparada. Compara con ${error.path}; la sincronización permanece detenida.`,20000);throw error;}
     finally{this.syncRunning=false;this.renderStatus();}
   }
 

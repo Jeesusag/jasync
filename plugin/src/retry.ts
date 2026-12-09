@@ -1,6 +1,7 @@
 import { QuotaError,TransportError } from "./transport.ts";
 import { LocalConflict } from "./apply-markdown.ts";
 import { LocalScanReviewError } from "./local-scan-review.ts";
+import { AttachmentReviewPrepared } from "./guarded-binary-vault.ts";
 
 /** Only errors identified at the network boundary are retried as offline. */
 export class NetworkError extends Error{
@@ -19,6 +20,7 @@ export function syncFailureStatus(error:unknown):string{
   if(error instanceof NetworkError)return "Conexión fallida: revisa red, TLS o CORS";
   if(retryableSyncError(error))return "Servidor temporalmente no disponible";
   if(error instanceof LocalScanReviewError)return "Archivos requieren revisión";
+  if(error instanceof AttachmentReviewPrepared)return "Adjunto remoto requiere revisión";
   if(error instanceof LocalConflict){
     if(error.message==="File changed locally")return "Archivo cambió localmente; requiere revisión";
     if(error.message==="Original path requires review" || error.message==="Move destination requires review")return "Cambio de ruta remoto requiere revisión";
