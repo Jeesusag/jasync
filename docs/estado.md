@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- El usuario ejecutó el despliegue en Ubuntu 24.04 con Docker Compose y Nginx existentes: la salida mostró respaldo, migración, API saludable y configuración Nginx local válida. `status-lan.py` confirmó base y API en ejecución, autenticación y ruta local. No se han verificado todavía HTTPS, DNS, conectividad de clientes ni sincronización en esa instalación; el puerto elegido para HTTPS es 19443. Esta evidencia no prueba recuperación operativa ni uso en producción.
+
 - La activación HTTPS independiente descarta un descriptor de bloqueo suministrado por el entorno y obtiene su propio bloqueo. Una prueba sintética verificó que no ejecuta el instalador cuando otro despliegue lo mantiene; pasaron 29 pruebas Python. La coordinación sigue limitada al mismo usuario y no sustituye la comprobación en el servidor Ubuntu.
 
 - Un inspector experimental de solo lectura autentica una creación de carpeta en cola y su colisión remota, y vuelve a comprobar la cola, cancelación y catálogo antes de devolver sus identidades y rutas. Una prueba simula una cancelación durante la consulta y conserva la operación; otra verificó las dos identidades contra API y PostgreSQL aislados sin cambiar la cola. Pasaron 479 pruebas, tipos, compilación e integración. El resultado remoto es una instantánea que puede cambiar; el inspector aún no está conectado a la interfaz ni resuelve o cancela la colisión, y las carpetas siguen desactivadas.
