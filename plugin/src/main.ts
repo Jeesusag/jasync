@@ -28,6 +28,7 @@ import type { ExplicitPathChange } from "./local-path-operation";
 import { preparePathReview } from "./review-path-operation";
 import { enqueueDeletedRestore,prepareDeletedRestore } from "./restore-deleted";
 import { LiveNotifications } from "./live-notifications";
+import { probeNotifications } from "./notification-probe";
 import { prepareSnapshotReview } from "./snapshot-review";
 import { prepareInitialQueuedReview } from "./initial-queue-review";
 import { prepareInitialCollisionReview } from "./initial-collision-review";
@@ -152,6 +153,16 @@ export default class JasyncPlugin extends Plugin {
       const modal=new Modal(this.app);modal.titleEl.setText("Diagnóstico de origen");
       modal.contentEl.createEl("p",{text:"Pista local de este entorno, sin contactar al servidor. La cabecera Origin real puede ser distinta, especialmente en móviles; confírmala antes de cambiar CORS o WebSocket."});
       modal.contentEl.createEl("p",{text:`Origen observado: ${runtimeOriginHint(window.location)}`});modal.open();
+    }});
+    this.addCommand({id:"probe-notifications",name:"Comprobar conexión de notificaciones",callback:()=>{
+      const link=this.deviceLink;
+      if(!link || !this.alive || !this.layoutReady || !this.settingsReady || this.settingsFault || this.isSyncRunning || this.probeRunning){new Notice("Jasync: la bóveda o el dispositivo no están listos.");return;}
+      this.probeRunning=true;
+      const active=()=>this.alive && this.layoutReady && this.settingsReady && !this.settingsFault && this.deviceLink===link;
+      void (async()=>probeNotifications(this.recoveryTransport(),url=>new WebSocket(url),active))()
+        .then(()=>{if(active())new Notice("Jasync: conexión de notificaciones autenticada.",10000);})
+        .catch(()=>{if(active())new Notice("Jasync: no se pudo comprobar la conexión de notificaciones. Revisa conexión, certificado y origen permitido.",12000);})
+        .finally(()=>{this.probeRunning=false;});
     }});
     this.addCommand({id:"show-local-scan-review",name:"Mostrar archivos que requieren revisión",callback:()=>{
       const saved=this.localScanReview;
