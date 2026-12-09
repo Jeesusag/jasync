@@ -18,7 +18,7 @@ function encode(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 }
 function decode(value: unknown, length: number): Uint8Array<ArrayBuffer> {
-  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("Invalid recovery data");
+  if (typeof value !== "string" || value.length !== Math.ceil(length * 8 / 6) || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("Invalid recovery data");
   let raw: string; try { raw = atob(value.replace(/-/g,"+").replace(/_/g,"/") + "=".repeat((4-value.length%4)%4)); } catch { throw new Error("Invalid recovery data"); }
   const bytes = Uint8Array.from(raw, c => c.charCodeAt(0));
   if (bytes.length !== length || encode(bytes) !== value) throw new Error("Invalid recovery data");

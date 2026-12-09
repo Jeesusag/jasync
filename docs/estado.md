@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- La recuperación rechaza campos base64url de longitud incorrecta antes de decodificarlos o ejecutar Argon2; una prueba sintética usa entradas de un millón de caracteres. Pasaron 477 pruebas, tipos y compilación. Esto no implementa rotación de claves ni sustituye la revisión criptográfica y las mediciones en móviles.
+
 - La revisión local distingue el motivo observado para cada ruta, como ausencia, colisión, base incompatible o fallo de lectura. La causa se muestra solo en la ventana local y no autoriza borrar ni resolver automáticamente. Pasaron 476 pruebas del complemento, tipos y compilación; la interfaz sigue pendiente de prueba en dispositivos físicos.
 
 - El comando «Mostrar archivos que requieren revisión» muestra hasta 100 rutas detectadas en el último escaneo fallido, en una ventana local y sin añadirlas a las notificaciones. La lista es una instantánea, no una resolución ni una prueba de que las rutas sigan iguales; se descarta al iniciar otro ciclo, bloquear la clave o cerrar el complemento. Las pruebas sintéticas cubren rutas de adjuntos ausentes en ambos motores y el límite de la lista. Pasaron 475 pruebas, tipos y compilación; la ventana y el ciclo de vida móvil aún no se han validado en Obsidian.

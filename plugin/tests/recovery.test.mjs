@@ -14,3 +14,16 @@ test("recovery wraps a random master key and rejects a wrong code or context",as
   await assert.rejects(recoverMasterKey(created.code,altered,vault));
   await assert.rejects(recoverMasterKey(created.code,{...created.envelope,kdf:"unsupported"},vault));
 });
+
+test("oversized recovery fields are rejected before base64 decoding or key derivation",async()=>{
+  const vault="10000000-0000-4000-8000-000000000001",validCode="A".repeat(43);
+  const envelope={version:1,vaultId:vault,kdf:"argon2id-v19-m65536-t3-p1",salt:"A".repeat(22),nonce:"A".repeat(16),ciphertext:"A".repeat(64)};
+  const original=globalThis.atob;let calls=0;
+  globalThis.atob=value=>{calls++;return original(value);};
+  try{
+    await assert.rejects(recoverMasterKey("A".repeat(1000000),envelope,vault),/Invalid recovery data/);
+    assert.equal(calls,0);
+    await assert.rejects(recoverMasterKey(validCode,{...envelope,ciphertext:"A".repeat(1000000)},vault),/Invalid recovery data/);
+    assert.equal(calls,3);
+  }finally{globalThis.atob=original;}
+});
