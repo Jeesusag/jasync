@@ -31,6 +31,7 @@ import { enqueueDeletedRestore,prepareDeletedRestore } from "./restore-deleted";
 import { LiveNotifications } from "./live-notifications";
 import { probeNotifications } from "./notification-probe";
 import { prepareSnapshotReview } from "./snapshot-review";
+import { snapshotPending } from "./snapshot-bootstrap";
 import { prepareInitialQueuedReview } from "./initial-queue-review";
 import { prepareInitialCollisionReview } from "./initial-collision-review";
 import { resolveInitialCollision } from "./initial-collision-resolve";
@@ -600,7 +601,13 @@ export default class JasyncPlugin extends Plugin {
     if(this.syncRunning){new Notice("Jasync: sincronización en curso.");return;}
     const check=()=>{if(!this.alive || this.deviceLink!==link)throw new Error("Device changed during status check");};
     const directory=`${this.app.vault.configDir}/plugins/jasync`,prefix=`out-${link.deviceId.replace(/-/g,"")}`;
-    const pending=await (await OperationJournal.load(new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix))).pendingCount();check();
+    const queue=await OperationJournal.load(new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix));check();
+    const pending=await queue.pendingCount(),cancellation=await queue.cancellation();check();
+    const suffix=link.deviceId.replace(/-/g,"");
+    const incoming=await DownloadJournal.load(new ObsidianJournalStorage(this.app.vault.adapter,directory,`in-${suffix}`));check();
+    const staged=incoming.snapshot().inflight!==null;
+    const snapshot=await new ObsidianJournalStorage(this.app.vault.adapter,directory,`snap-${suffix}`).read();check();
+    const initialPending=snapshotPending(snapshot);
     const unsupported=this.app.vault.getFiles().filter(file=>!excludedPath(file.path,this.app.vault.configDir) && !file.path.toLowerCase().endsWith(".md")).length;
     const emptyFolders=this.unsynchronizedEmptyFolders();
     let when=this.lastSyncAt?.toLocaleString()??"sin registro";
@@ -610,7 +617,8 @@ export default class JasyncPlugin extends Plugin {
     }
     if(this.syncTimeFault)when+="; revisar almacenamiento de hora";
     const attachmentStatus=this.attachmentsEnabled?`${unsupported} adjunto(s) detectado(s); los reemplazos remotos requieren revisión.`:`${unsupported} archivo(s) no Markdown no se sincronizan.`;
-    check();new Notice(`Jasync: ${pending} operación(es) en cola; puede haber cambios aún no explorados. ${attachmentStatus} ${emptyFolders} carpeta(s) vacía(s) no se sincronizan. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."}`,12000);
+    const recoveryStatus=[cancellation?"Cancelación requiere recuperación.":"",staged?"Revisión remota preparada pendiente.":"",initialPending?"Descarga inicial pendiente.":""].filter(Boolean).join(" ");
+    check();new Notice(`Jasync: ${pending} operación(es) en cola; puede haber cambios aún no explorados. ${recoveryStatus} ${attachmentStatus} ${emptyFolders} carpeta(s) vacía(s) no se sincronizan. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."}`,12000);
   }
 
   private async showDeviceCapabilities():Promise<void>{

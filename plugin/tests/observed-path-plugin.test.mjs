@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { ObsidianJournalStorage } from "../src/obsidian-storage.ts";
 import { recordSyncTime } from "../src/sync-time.ts";
+import { DownloadJournal } from "../src/download.ts";
+import { OperationJournal } from "../src/queue.ts";
 
 const stub=`
 export class TFile {constructor(path){this.path=path;}}
@@ -89,8 +91,22 @@ test("status displays the previous recorded cycle after reopening",async()=>{
   }finally{s.restore();}
 });
 
+test("status reports staged download, snapshot and cancellation without exposing data",async()=>{
+  const s=await setup();try{
+    const suffix=s.plugin.deviceLink.deviceId.replaceAll("-",""),directory=".obsidian/plugins/jasync",storage=prefix=>new ObsidianJournalStorage(s.plugin.app.vault.adapter,directory,`${prefix}-${suffix}`);
+    const operation={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
+    const queue=await OperationJournal.load(storage("out"));await queue.enqueue(operation);await queue.beginCancellation(operation.operationId);
+    const revision={cursor:"1",file_id:operation.fileId,operation_id:operation.operationId,device_id:s.plugin.deviceLink.deviceId,base_revision:"0",kind:"put",protocol_version:1,nonce:operation.nonce,ciphertext:operation.ciphertext};
+    await (await DownloadJournal.load(storage("in"))).stage(revision);
+    const snapshot=storage("snap");await snapshot.read();await snapshot.replace(JSON.stringify({version:1,cut:"1",after:"",inflight:revision,done:false,finished:false}));
+    await s.plugin.showSyncStatus();const notice=globalThis.__jasyncLastNotice;
+    assert.match(notice,/1 operación\(es\) en cola/);assert.match(notice,/Cancelación requiere recuperación/);assert.match(notice,/Revisión remota preparada pendiente/);assert.match(notice,/Descarga inicial pendiente/);
+    assert.doesNotMatch(notice,/AAAAAAAA|30000000/);
+  }finally{s.restore();}
+});
+
 test("status does not show a previous device after the link changes during a read",async()=>{
-  for(const marker of ["/out-","/last-sync-"]){
+  for(const marker of ["/out-","/in-","/snap-","/last-sync-"]){
     const s=await setup();try{
       let release,started;const entered=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
       const original=s.plugin.app.vault.adapter.exists;let paused=false;
