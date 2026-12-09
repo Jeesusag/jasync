@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- Una prueba de cola sintética con 1 001 operaciones comprobó que el límite de 1 000 envíos conserva exactamente la operación restante al reabrir el diario y permite enviarla después, sin duplicados en el transporte simulado. Pasaron las 11 pruebas del cargador. No es una prueba de sincronización completa, red real ni rendimiento de una bóveda de 1 001 archivos.
+
 - Una integración con API HTTP real y PostgreSQL temporal preparó tres notas sintéticas en grupo, simuló un fallo del catálogo y recuperó las operaciones cifradas. Después simuló perder el acuse de una escritura ya confirmada, reenvió exactamente la misma operación y verificó las tres revisiones descifradas y sus índices. Pasó `scripts/test-postgres.sh` y se eliminó el proyecto aislado. La fuente y el almacenamiento local fueron simulados; no se probaron Obsidian ni cierres físicos.
 
 - El medidor admite `node plugin/benchmark-initial.mjs --batch --disk 200`: usa un directorio temporal sintético y el almacenamiento de dos ranuras, reabre cola y catálogo y comprueba 200 entradas antes de limpiar. En una ejecución secuencial local, el modo individual tardó 515 ms y el agrupado 94 ms. Son muestras únicas, sin red ni Obsidian; el adaptador usa archivos Node y no realiza `fsync`. Los contadores son bytes de carga lógica, no bytes físicos escritos ni medición de durabilidad o consumo móvil.

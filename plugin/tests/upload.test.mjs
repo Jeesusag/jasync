@@ -117,3 +117,13 @@ test("large queue resumes exact remaining operations after a lost acknowledgemen
   assert.deepEqual(await new Uploader(recovered,transport).flush(1000),{sent:110,remaining:0});
   assert.deepEqual(await (await OperationJournal.load(storage)).pending(),[]);
 });
+test("the maximum upload group retains the next operation across restart",async()=>{
+  const storage=new Storage(),journal=await OperationJournal.load(storage);
+  const operations=Array.from({length:1001},()=>({...op,operationId:crypto.randomUUID(),fileId:crypto.randomUUID()}));
+  await journal.enqueueBatch(operations);const submitted=[];
+  const transport={submit:async item=>{submitted.push(item.operationId);return "1";}};
+  assert.deepEqual(await new Uploader(journal,transport).flush(1000),{sent:1000,remaining:1});
+  const reopened=await OperationJournal.load(storage);assert.deepEqual(await reopened.pending(),operations.slice(1000));
+  assert.deepEqual(await new Uploader(reopened,transport).flush(1000),{sent:1,remaining:0});
+  assert.deepEqual(submitted,operations.map(item=>item.operationId));assert.deepEqual(await reopened.pending(),[]);
+});
