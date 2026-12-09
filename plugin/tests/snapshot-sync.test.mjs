@@ -322,10 +322,10 @@ test("initial snapshot preserves a legacy oversized name and exports an authenti
   assert.equal((await DownloadJournal.load(b.options.storage(`in-${suffix}`))).snapshot().cursor,"0");
 });
 
-test("incremental legacy creations with oversized names remain staged and can be copied",async()=>{
-  for(const binary of [false,true]){
+test("incremental legacy creations with nonportable names remain staged and can be copied",async()=>{
+  for(const binary of [false,true])for(const stem of ["界".repeat(85),"legacy-\ud800",Array(18).fill("界".repeat(80)).join("/")+"/legacy"]){
     const {clients}=await setup(),[a,b]=clients;await syncMarkdown(b.options);
-    const path="界".repeat(85)+(binary?".bin":".md"),content=binary?Uint8Array.of(1,0,255):"synthetic remote";
+    const path=stem+(binary?".bin":".md"),content=binary?Uint8Array.of(1,0,255):"synthetic remote";
     const key=await a.options.deviceKey(devices[0],"content"),plain=binary?encodeAttachment(path,content):new TextEncoder().encode(JSON.stringify({version:1,path,content}));
     const op=await sealPendingEnvelope(key,{vaultId,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},plain);
     await a.transport.submit(op);const suffix=devices[1].replaceAll("-","");

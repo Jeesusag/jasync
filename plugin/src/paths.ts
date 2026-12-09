@@ -20,6 +20,21 @@ export function collisionKey(path: string, configDir?: string): string {
  * an older client accepted a component that some filesystems cannot create. */
 export function validateNewPortablePath(path:string,configDir=".obsidian"):void {
   validatePath(path,configDir);
+  // TextEncoder replaces isolated UTF-16 surrogates with U+FFFD. Accepting
+  // one for a new path could make a distinct name encode to the same bytes.
+  // Keep validatePath permissive so already stored historical names remain
+  // readable and can be exported under a safe name.
+  for(let i=0;i<path.length;i++){
+    const unit=path.charCodeAt(i);
+    if(unit>=0xd800 && unit<=0xdbff){
+      const next=path.charCodeAt(i+1);
+      if(!(next>=0xdc00 && next<=0xdfff))throw new Error("Path contains an unpaired surrogate");
+      i++;
+    }else if(unit>=0xdc00 && unit<=0xdfff)throw new Error("Path contains an unpaired surrogate");
+  }
   const encoder=new TextEncoder();
   if(path.split("/").some(part=>encoder.encode(part).byteLength>255))throw new Error("Path component exceeds portable UTF-8 byte limit");
+  // A relative path at or above the Linux PATH_MAX budget cannot fit even
+  // before adding its vault's absolute prefix and terminating NUL.
+  if(encoder.encode(path).byteLength>4095)throw new Error("Path exceeds portable UTF-8 byte limit");
 }

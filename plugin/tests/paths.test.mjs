@@ -17,3 +17,21 @@ test("new paths enforce byte limits without rejecting historical names",()=>{
   validatePath(`folder/${long}`);
   assert.throws(()=>validateNewPortablePath(`folder/${long}`),/UTF-8 byte limit/);
 });
+
+test("new paths reject malformed UTF-16 while historical paths remain readable",()=>{
+  for(const path of ["bad\ud800.md","bad\udc00.bin","bad\ud800x.md","bad\udc00\ud800.md","\ud800/child.md"]){
+    validatePath(path);
+    assert.throws(()=>validateNewPortablePath(path),/unpaired surrogate/);
+  }
+  validateNewPortablePath("folder/😀-\ufffd.md");
+  assert.deepEqual(new TextEncoder().encode("bad\ud800.md"),new TextEncoder().encode("bad\ufffd.md"));
+});
+
+test("new paths reject an excessive total byte length without hiding historical paths",()=>{
+  const component="界".repeat(80),tooLong=Array(18).fill(component).join("/")+"/note.md";
+  assert.ok(tooLong.length<4096);assert.ok(new TextEncoder().encode(tooLong).length>4095);
+  validatePath(tooLong);
+  assert.throws(()=>validateNewPortablePath(tooLong),/Path exceeds portable UTF-8 byte limit/);
+  const shorter=Array(16).fill(component).join("/")+"/note.md";
+  assert.ok(new TextEncoder().encode(shorter).length<4096);validateNewPortablePath(shorter);
+});

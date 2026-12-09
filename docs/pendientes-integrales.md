@@ -21,6 +21,7 @@ Corte: 9 de diciembre de 2026, repositorio `45891c6` antes de esta actualizació
 - Completar reconciliación de creaciones offline con rutas ya existentes, identidades duplicadas, cancelaciones, operaciones antiguas y migración segura de colas; cubrir estados interrumpidos y compatibilidad con clientes anteriores.
 - Cubrir cambios durante aplicación, eventos no capturados antes del registro o con la clave bloqueada, cierres forzados, procesos o ventanas simultáneas, fallos de escritura y corrupción. La exclusión actual es dentro de un proceso y no demuestra atomicidad física ni `fsync`.
 - Completar compatibilidad de rutas, Unicode, mayúsculas, nombres reservados, enlaces simbólicos y límites por bytes en cada sistema; conservar la lectura histórica y ofrecer recuperación cuando el destino no pueda crear un nombre existente.
+- Las rutas nuevas rechazan sustitutos UTF-16 aislados y rutas relativas mayores de 4095 bytes UTF-8; las rutas históricas siguen siendo legibles y sus creaciones remotas incompatibles se pueden copiar a un nombre seguro. El límite relativo no incluye el prefijo real de la bóveda ni garantiza que cada plataforma pueda crear la ruta. Sigue pendiente detectar posibles colisiones entre un nombre histórico malformado y uno que contenga U+FFFD, además de los límites y colisiones específicos de cada sistema y las pruebas físicas.
 
 ## 3. Claves, seguridad y red
 
@@ -75,6 +76,8 @@ En PostgreSQL aislado se verificó que repetir una baja ya confirmada conserva u
 Las pruebas de scripts con Docker simulado verificaron la selección de una credencial recuperada, la conservación de los archivos originales tras una interrupción, el reintento con `--resume` y el rechazo de destinos y archivos inseguros. El recorrido LAN completo todavía no se ha ejecutado en Ubuntu ni en una instalación real.
 
 La preparación automática de una copia para una actualización incremental de adjunto se verificó con dos clientes sintéticos y también contra la API y PostgreSQL aislados: conservó los bytes locales y la revisión pendiente, y dejó visible una copia remota autenticada. La prueba sintética cubre reintento, edición local y fallo de escritura. No verifica el adaptador ni los avisos en Obsidian real, y no habilita reemplazo binario automático.
+
+En pruebas sintéticas, los nuevos nombres con sustitutos UTF-16 aislados o una ruta relativa superior a 4095 bytes se rechazaron antes de encolarse. Las revisiones históricas de notas y adjuntos con esos nombres permanecieron pendientes y se exportaron a nombres seguros; una nota histórica también pudo editarse y moverse en el adaptador simulado. No se han probado esos nombres en los sistemas de archivos físicos y la recuperación no demuestra compatibilidad general entre plataformas.
 
 Para el conflicto binario en cola con una base común, las pruebas sintéticas y la integración con PostgreSQL prepararon copias de la edición en cola y la revisión remota sin retirar la operación ni cambiar el archivo actual. Se probaron reintentos, error de escritura e historial divergente; también se comprobó que un conflicto Markdown conserva su flujo con adjuntos habilitados. Faltan pruebas físicas, mediciones móviles y cobertura de otras bases o tipos de conflicto.
 

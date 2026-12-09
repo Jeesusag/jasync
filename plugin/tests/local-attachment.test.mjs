@@ -26,6 +26,11 @@ test("new oversized attachment path does not enter the journal",async()=>{
   await assert.rejects(enqueueAttachment(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,path,true),/UTF-8 byte limit/);
   assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
 });
+test("new malformed Unicode attachment path does not enter the journal",async()=>{
+  const s=await setup(),path="bad-\udc00.bin";s.source.list=async()=>[path];
+  await assert.rejects(enqueueAttachment(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,path,true),/unpaired surrogate/);
+  assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
+});
 test("new attachment is encrypted and durable before its path is adopted",async()=>{
   const s=await setup();await assert.rejects(s.add(false),/confirmation/);
   const op=await s.add(true);

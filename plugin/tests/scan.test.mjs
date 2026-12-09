@@ -28,6 +28,16 @@ test("new oversized names require review while historical tracked names remain r
     assert.ok(!error.message.includes(attachment));assert.ok(!localScanReviewMessage(error).includes(attachment));return true;
   });
 });
+test("malformed new names stop scans while a tracked historical name remains readable",async()=>{
+  const path="legacy-\ud800.md",source={list:async()=>[path],readText:async()=>"synthetic"};
+  const index=async fileId=>({get:async()=>({fileId,revision:"1",path,content:"synthetic"})});
+  const fresh=await scanMarkdown(source,{list:async()=>[]},index,true);
+  assert.deepEqual(fresh.newPaths,[]);assert.deepEqual(fresh.blocked,[{path,reason:"invalid-path"}]);
+  const tracked=await scanMarkdown(source,{list:async()=>[{fileId:id,path}]},index,true);
+  assert.deepEqual(tracked.unchanged,[{fileId:id,path}]);
+  const binary="legacy-\udc00.bin";
+  await assert.rejects(scanAttachments({list:async()=>[binary]},{list:async()=>[]},index),error=>error instanceof LocalScanReviewError && error.issues[0].reason==="invalid-path");
+});
 test("tracked folders are not scanned as notes and block a file with the same portable path",async()=>{
   const catalog={list:async()=>[{fileId:id,path:"Notes.md",kind:"folder"}]},index=async()=>{throw new Error("folder index must not be opened as a file");};
   const empty=await scanMarkdown({list:async()=>[],readText:async()=>""},catalog,index,true);

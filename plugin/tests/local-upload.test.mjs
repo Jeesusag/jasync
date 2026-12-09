@@ -87,8 +87,25 @@ test("new oversized notes and move destinations do not enter the journal",async(
   await assert.rejects(enqueuePathChange({listPaths:async()=>[path]},s.catalog,s.indexFor,s.journal,s.content,vault,{type:"move",from:"old.md",to:path}),/UTF-8 byte limit/);
   assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
 });
+test("new malformed Unicode names and move destinations do not enter the journal",async()=>{
+  const s=await setup(),path="bad-\ud800.md";s.source.list=async()=>[path];
+  await assert.rejects(enqueueLocalMarkdown(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,path,true),/unpaired surrogate/);
+  await assert.rejects(enqueuePathChange({listPaths:async()=>[path]},s.catalog,s.indexFor,s.journal,s.content,vault,{type:"move",from:"old.md",to:path}),/unpaired surrogate/);
+  assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
+});
 test("a previously cataloged oversized note remains editable and can be moved to a portable path",async()=>{
   const s=await setup(),path="界".repeat(85)+".md",id=crypto.randomUUID();
+  await s.catalog.adopt(id,path);await (await s.indexFor(id)).put({fileId:id,revision:"1",path,content:"base"},null);await s.journal.advanceBase(id,"1");
+  s.source.list=async()=>[path];s.source.readText=async()=>"edited";
+  const edit=await enqueueLocalMarkdown(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,path,false);
+  assert.equal(edit.baseRevision,"1");assert.deepEqual(await s.journal.pending(),[edit]);
+  const other=await setup(),otherId=crypto.randomUUID();await other.catalog.adopt(otherId,path);
+  await (await other.indexFor(otherId)).put({fileId:otherId,revision:"1",path,content:"base"},null);await other.journal.advanceBase(otherId,"1");
+  const move=await enqueuePathChange({listPaths:async()=>["portable.md"],readContent:async()=>"base"},other.catalog,other.indexFor,other.journal,other.content,vault,{type:"move",from:path,to:"portable.md"});
+  assert.deepEqual(await other.journal.pending(),[move]);
+});
+test("a historical malformed name can still be edited and moved to a safe name",async()=>{
+  const s=await setup(),path="legacy-\ud800.md",id=crypto.randomUUID();
   await s.catalog.adopt(id,path);await (await s.indexFor(id)).put({fileId:id,revision:"1",path,content:"base"},null);await s.journal.advanceBase(id,"1");
   s.source.list=async()=>[path];s.source.readText=async()=>"edited";
   const edit=await enqueueLocalMarkdown(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,path,false);
