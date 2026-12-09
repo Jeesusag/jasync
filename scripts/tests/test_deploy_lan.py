@@ -26,6 +26,20 @@ invite = load("invite_lan", "invite-lan.py")
 
 
 class DeployLanTests(unittest.TestCase):
+    def test_backup_directory_rejects_unsafe_permissions_and_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            private = Path(tmp)
+            directory = deploy.backup_directory(private, create=True)
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+            directory.chmod(0o755)
+            with self.assertRaisesRegex(RuntimeError, "permissions"):
+                deploy.backup_directory(private, create=True)
+            directory.chmod(0o700)
+            directory.rmdir()
+            directory.symlink_to(private, target_is_directory=True)
+            with self.assertRaisesRegex(RuntimeError, "permissions"):
+                deploy.backup_directory(private, create=True)
+
     def test_prepare_is_repeatable_and_rejects_modified_configuration(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "private"

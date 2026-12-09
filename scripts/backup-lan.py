@@ -33,10 +33,7 @@ def main() -> None:
         deploy.prepare(private, env, args.host)
         deploy.verify_project_owner(private, env)
         deploy.verify_existing_volume(env)
-        directory = private / "backups"
-        info = directory.lstat()
-        if directory.is_symlink() or not directory.is_dir() or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise RuntimeError("backup directory ownership or permissions require review")
+        directory = deploy.backup_directory(private)
         for line in (private / "compose.env").read_text(encoding="utf-8").splitlines():
             key, value = line.split("=", 1)
             env[key] = value

@@ -76,6 +76,20 @@ def main():
                     raise RuntimeError("unconfigured origin was accepted")
                 command(compose + ["exec", "-T", "db", "psql", "-U", "jasync", "-d", "jasync", "-v", "ON_ERROR_STOP=1", "-c", "INSERT INTO vaults(id) VALUES ('10000000-0000-4000-8000-000000000099')"], env=env, stdout=subprocess.DEVNULL)
                 before = command(compose + ["ps", "-q", "db"], env=env, capture_output=True, text=True).stdout.strip()
+                api_before_bad_backup = command(compose + ["ps", "-q", "api"], env=env, capture_output=True, text=True).stdout.strip()
+                (private / "backups").chmod(0o755)
+                try:
+                    try:
+                        deploy.main()
+                    except RuntimeError as error:
+                        if "permissions" not in str(error):
+                            raise
+                    else:
+                        raise RuntimeError("deployment accepted an unsafe backup directory")
+                    if command(compose + ["ps", "-q", "api"], env=env, capture_output=True, text=True).stdout.strip() != api_before_bad_backup:
+                        raise RuntimeError("unsafe backup directory stopped the API")
+                finally:
+                    (private / "backups").chmod(0o700)
                 argv.extend(["--origin", "app://obsidian.md", "--origin", "http://localhost"])
                 deploy.main()
                 if preflight(port, "app://obsidian.md") != 204 or preflight(port, "https://unexpected.example") != 403:

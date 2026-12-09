@@ -103,6 +103,16 @@ def verify_existing_volume(env):
         raise RuntimeError("existing deployment volume is missing or belongs to another project; no new database was created")
 
 
+def backup_directory(private: Path, create=False) -> Path:
+    directory = private / "backups"
+    if create:
+        directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise RuntimeError("backup directory ownership or permissions require review")
+    return directory
+
+
 def verify_proxy(state):
     # This endpoint is deliberately reachable only from the server itself.
     request = Request(f"http://127.0.0.1:{state['proxy_port']}/readyz", headers={"Host": state["host"]})
@@ -218,6 +228,7 @@ def deploy(args):
     verify_project_owner(private, env)
     if not fresh:
         verify_existing_volume(env)
+    backup_dir = backup_directory(private, create=True)
     if args.origin is not None or args.clear_origins:
         origin_config.write(private, args.origin if args.origin is not None else [])
     env["JASYNC_ALLOWED_ORIGIN"] = ",".join(origin_config.read(private))
@@ -226,10 +237,7 @@ def deploy(args):
     command(compose + ["up", "-d", "--no-recreate", "--wait", "db"], env=env)
     # Stop only this project's API before backup and migration; never stop DB.
     command(compose + ["stop", "api"], env=env)
-    backup_dir = private / "backups"
-    backup_dir.mkdir(mode=0o700, exist_ok=True)
-    if backup_dir.is_symlink() or not backup_dir.is_dir():
-        raise RuntimeError("backup directory requires review")
+    backup_directory(private)
     backup = backup_dir / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + secrets.token_hex(4) + ".dump")
     file_env = dict(env)
     for line in (private / "compose.env").read_text(encoding="utf-8").splitlines():
