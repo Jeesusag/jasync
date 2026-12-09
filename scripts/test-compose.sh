@@ -20,7 +20,7 @@ services:
     ports: !override
       - "127.0.0.1::8787"
 EOF
-export JASYNC_PG_PASSWORD_FILE="$folder/pg-password" JASYNC_DB_URL_FILE="$folder/db-url" JASYNC_API_DB_URL_FILE="$folder/api-db-url" JASYNC_API_DB_ROLE=jasync_api JASYNC_IMAGE="${project}:test"
+export JASYNC_PG_PASSWORD_FILE="$folder/pg-password" JASYNC_DB_URL_FILE="$folder/db-url" JASYNC_API_DB_URL_FILE="$folder/api-db-url" JASYNC_API_DB_ROLE=jasync_api JASYNC_IMAGE="${project}:test" JASYNC_ALLOWED_ORIGIN='app://obsidian.md,http://localhost'
 compose() { docker compose -p "$project" -f "$root/compose.yaml" -f "$folder/override.yaml" "$@"; }
 cleanup() {
   status=$?
@@ -77,4 +77,10 @@ docker exec "$db" psql -U jasync -d jasync -v ON_ERROR_STOP=1 -c "ALTER TABLE re
 docker exec "$api" /jasync-health >/dev/null 2>&1
 address=$(compose port api 8787)
 case "$address" in 127.0.0.1:*) ;; *) printf 'Unexpected API bind address.\n' >&2; exit 1;; esac
+for origin in 'app://obsidian.md' 'http://localhost'; do
+  status=$(curl --silent --output /dev/null --write-out '%{http_code}' -X OPTIONS -H "Origin: $origin" -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: authorization,content-type' "http://$address/readyz")
+  test "$status" = 204 || { printf 'Configured origin rejected.\n' >&2; exit 1; }
+done
+status=$(curl --silent --output /dev/null --write-out '%{http_code}' -X OPTIONS -H 'Origin: https://unexpected.example' -H 'Access-Control-Request-Method: POST' "http://$address/readyz")
+test "$status" = 403 || { printf 'Unexpected origin accepted.\n' >&2; exit 1; }
 printf 'Compose: test data persisted; database private, API on loopback and non-root.\n'
