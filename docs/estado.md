@@ -1,6 +1,6 @@
 # Estado de verificación
 
-- El flujo experimental de invitaciones para un servidor sin pantalla pasó 25 pruebas unitarias y una prueba sintética con Docker, incluido el canje reintentable y la conservación de la invitación existente. Aún no se ha validado en el servidor Ubuntu ni con dispositivos reales; no altera invitaciones pendientes de otro servidor.
+- El flujo experimental de invitaciones para un servidor sin pantalla pasó 25 pruebas unitarias y una prueba sintética con Docker. Esta comprobó que una segunda invitación requiere `--new`, conserva el archivo de la primera pendiente y permite canjear y reintentar ambas por separado. Aún no se ha validado en el servidor Ubuntu ni con dispositivos reales; no altera invitaciones pendientes de otro servidor.
 
 Jasync sigue siendo experimental. No usar bóvedas reales ni exponer el servidor públicamente.
 

@@ -87,13 +87,7 @@ def main():
                 files = list((private / "admin-output").glob("invite-*.jasync-secret.json"))
                 if len(files) != 1:
                     raise RuntimeError("invitation was not preserved")
-                code = json.loads(files[0].read_text())["code"]
-                body = json.dumps({"code": code, "device_id": str(uuid.uuid4()), "token": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii").rstrip("=")}).encode("utf-8")
-                for _ in range(2):
-                    request = Request(f"http://127.0.0.1:{port}/v1/pair/redeem-retryable", data=body, headers={"Content-Type": "application/json"}, method="POST")
-                    with build_opener(ProxyHandler({})).open(request, timeout=5) as response:
-                        if response.status != 200:
-                            raise RuntimeError("synthetic invitation could not be retried")
+                original = files[0].read_bytes()
                 try:
                     invite.main()
                 except RuntimeError as error:
@@ -103,6 +97,19 @@ def main():
                     raise RuntimeError("a previous invitation was silently replaced")
                 if len(list((private / "admin-output").glob("invite-*.jasync-secret.json"))) != 1:
                     raise RuntimeError("previous invitation was altered")
+                with mock.patch.object(invite.sys, "argv", invite_argv + ["--new"]):
+                    invite.main()
+                files = list((private / "admin-output").glob("invite-*.jasync-secret.json"))
+                if len(files) != 2 or files[0] == files[1] or not any(path.read_bytes() == original for path in files):
+                    raise RuntimeError("explicit new invitation did not preserve the previous file")
+                for path in files:
+                    code = json.loads(path.read_text())["code"]
+                    body = json.dumps({"code": code, "device_id": str(uuid.uuid4()), "token": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii").rstrip("=")}).encode("utf-8")
+                    for _ in range(2):
+                        request = Request(f"http://127.0.0.1:{port}/v1/pair/redeem-retryable", data=body, headers={"Content-Type": "application/json"}, method="POST")
+                        with build_opener(ProxyHandler({})).open(request, timeout=5) as response:
+                            if response.status != 200:
+                                raise RuntimeError("synthetic invitation could not be retried")
             print("Synthetic deployment and update preserved the database and backups; host Nginx was not modified.")
         finally:
             if (private / "compose.env").is_file():
