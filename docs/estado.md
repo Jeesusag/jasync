@@ -20,6 +20,8 @@
 
 - Se añadió un comando local para comprobar una sesión de notificaciones autenticada sin mostrar su ticket. El límite de tiempo incluye la solicitud y evita abrir un socket después de vencer; la prueba exige la señal `ready`, comprueba cierres y sesión obsoleta, y se ejecutó también con API y PostgreSQL temporales. Pasaron 503 pruebas, tipos y compilación. La conexión real de Obsidian y el comando nuevo aún no se han probado en dispositivos; el complemento que está usando el usuario no se ha actualizado.
 
+- Una prueba de interfaz simulada ejecutó el comando de diagnóstico de notificaciones, confirmó la señal de disponibilidad y comprobó que el aviso y la URL no mostraran el ticket. Pasaron 504 pruebas del complemento. La prueba no usa Obsidian ni un dispositivo físico; las copias instaladas para el ensayo cruzado conservan la versión anterior.
+
 - El aviso de una vinculación fallida sugiere revisar conexión, certificado y origen permitido sin atribuir una causa concreta ni mostrar el error interno; conserva la indicación de revisar cualquier vínculo pendiente. Una prueba de interfaz simulada verificó el aviso y que no incluya detalles del error. Pasaron 499 pruebas, tipos, compilación y comprobación de checksums del paquete; falta probar la interfaz y el origen real en Obsidian.
 
 - La preparación de una credencial de vinculación limpia su arreglo temporal incluso si falla la generación o codificación; una prueba inyectó un fallo de codificación y comprobó que no se guardó una vinculación pendiente. Pasaron 500 pruebas, tipos y compilación. No garantiza borrar copias internas de JavaScript; el complemento instalado en la bóveda de prueba no se ha actualizado durante la vinculación.

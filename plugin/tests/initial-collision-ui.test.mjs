@@ -53,3 +53,16 @@ test("uncertain move failure leaves the action available and reports possible qu
   plugin.syncOptions=()=>{throw new Error("synthetic storage failure");};move.callback();await tick();
   assert.equal(move.disabled,false);assert.equal(plugin.syncRunning,false);assert.match(globalThis.__uiTexts.at(-1),/podría estar en cola/);
 });
+
+test("notification diagnostic reports authenticated readiness without exposing tickets",async()=>{
+  const {plugin}=await fixture(),original=globalThis.WebSocket,sockets=[];
+  try{
+    globalThis.WebSocket=class {constructor(url){this.url=url;this.sent=[];this.closed=false;sockets.push(this);}send(value){this.sent.push(value);}close(){this.closed=true;}};
+    plugin.recoveryTransport=()=>({eventTicket:async()=>"synthetic-secret-ticket",eventURL:()=>"wss://example.test/events"});
+    plugin.commands.find(command=>command.id==="probe-notifications").callback();await tick();
+    assert.equal(sockets.length,1);assert.equal(sockets[0].url.includes("synthetic-secret-ticket"),false);
+    sockets[0].onopen({});sockets[0].onmessage({data:'{"type":"ready"}'});await tick();
+    assert.equal(sockets[0].closed,true);assert.match(globalThis.__uiNotices.at(-1),/autenticada/);
+    assert.ok(globalThis.__uiNotices.every(message=>!message.includes("synthetic-secret-ticket")));
+  }finally{globalThis.WebSocket=original;}
+});
