@@ -1,5 +1,5 @@
 import { decryptAttachment } from "./attachment-payload.ts";
-import { collisionKey } from "./paths.ts";
+import { collisionKey,validateNewPortablePath } from "./paths.ts";
 import { LocalConflict } from "./apply-markdown.ts";
 import { validateIndexEntry } from "./encrypted-index.ts";
 import { encodeBase64 as b64,equalsBase64 } from "./base64.ts";
@@ -46,6 +46,7 @@ export class IndexedAttachmentApplier {
     const base=revision.base_revision==="0"?null:entry;
     if((revision.base_revision==="0" && entry!==null) || (revision.base_revision!=="0" && (!entry || entry.revision!==revision.base_revision || entry.path!==payload.path)))throw new LocalConflict("Authenticated base unavailable");
     if(base?.deleted)throw new LocalConflict("Deleted file requires explicit restoration");
+    if(!base){try{validateNewPortablePath(payload.path,this.configDir);}catch{throw new LocalConflict("Nombre remoto incompatible; usa «Conservar revisión remota con nombre incompatible».");}}
     const targets=payload.path.split("/").map((_,i,parts)=>parts.slice(0,i+1).join("/"));
     const keys=new Map(targets.map(path=>[collisionKey(path,this.configDir),path]));
     for(const path of this.vault.allPaths()){

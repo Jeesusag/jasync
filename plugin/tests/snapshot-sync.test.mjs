@@ -7,6 +7,8 @@ import { DownloadJournal } from "../src/download.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { CancellationConflictError,RevisionConflictError,Transport,TransportError } from "../src/transport.ts";
 import { prepareSnapshotReview } from "../src/snapshot-review.ts";
+import { preserveNonportableRemote } from "../src/review-nonportable.ts";
+import { encodeAttachment } from "../src/attachment-payload.ts";
 import { prepareInitialQueuedReview } from "../src/initial-queue-review.ts";
 import { prepareInitialCollisionReview } from "../src/initial-collision-review.ts";
 import { resolveInitialCollision } from "../src/initial-collision-resolve.ts";
@@ -306,6 +308,22 @@ test("initial snapshot preserves a legacy oversized name and exports an authenti
   assert.deepEqual(await prepareSnapshotReview(b.options),review);
   await assert.rejects(syncMarkdown(b.options),/nombre remoto puede ser incompatible/);
   assert.equal((await DownloadJournal.load(b.options.storage(`in-${suffix}`))).snapshot().cursor,"0");
+});
+
+test("incremental legacy creations with oversized names remain staged and can be copied",async()=>{
+  for(const binary of [false,true]){
+    const {clients}=await setup(),[a,b]=clients;await syncMarkdown(b.options);
+    const path="界".repeat(85)+(binary?".bin":".md"),content=binary?Uint8Array.of(1,0,255):"synthetic remote";
+    const key=await a.options.deviceKey(devices[0],"content"),plain=binary?encodeAttachment(path,content):new TextEncoder().encode(JSON.stringify({version:1,path,content}));
+    const op=await sealPendingEnvelope(key,{vaultId,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},plain);
+    await a.transport.submit(op);const suffix=devices[1].replaceAll("-","");
+    await assert.rejects(syncMarkdown(b.options),/Nombre remoto incompatible/);
+    const journal=await DownloadJournal.load(b.options.storage(`in-${suffix}`));assert.equal(journal.snapshot().cursor,"0");assert.ok(journal.snapshot().inflight);
+    const review=await preserveNonportableRemote(b.options);assert.equal(review.path,path);assert.deepEqual(b.vault.files.get(review.copy),content);
+    assert.deepEqual(await preserveNonportableRemote(b.options),review);
+    assert.equal((await DownloadJournal.load(b.options.storage(`in-${suffix}`))).snapshot().cursor,"0");
+    assert.equal(b.vault.files.has(path),false);
+  }
 });
 
 test("initial snapshot review exports the authenticated deleted binary base",async()=>{

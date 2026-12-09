@@ -31,6 +31,7 @@ import { enqueueDeletedRestore,prepareDeletedRestore } from "./restore-deleted";
 import { LiveNotifications } from "./live-notifications";
 import { probeNotifications } from "./notification-probe";
 import { prepareSnapshotReview } from "./snapshot-review";
+import { preserveNonportableRemote } from "./review-nonportable";
 import { snapshotPending } from "./snapshot-bootstrap";
 import { prepareInitialQueuedReview } from "./initial-queue-review";
 import { prepareInitialCollisionReview } from "./initial-collision-review";
@@ -246,6 +247,14 @@ export default class JasyncPlugin extends Plugin {
       new Setting(modal.contentEl).addButton(button=>button.setButtonText("Conservar y aplicar").setCta().onClick(()=>{
         modal.close();void this.resolveTestConflict().then(path=>new Notice(`Jasync: edición local conservada en ${path}. Vuelve a sincronizar.`,15000)).catch((error:unknown)=>new Notice(`Jasync: no se resolvió el conflicto. ${error instanceof Error?error.message:"Error desconocido"}`,12000));
       })).addButton(button=>button.setButtonText("Cancelar").onClick(()=>modal.close()));modal.open();
+    }});
+    this.addCommand({id:"review-nonportable-experimental",name:"Conservar revisión remota con nombre incompatible",callback:()=>{
+      if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}
+      this.syncRunning=true;
+      void preserveNonportableRemote(this.syncOptions()).then(result=>{
+        const modal=new Modal(this.app);modal.titleEl.setText("Revisión remota conservada");
+        modal.contentEl.createEl("p",{text:`Se conservó una copia autenticada en ${result.copy}. La ruta remota es ${result.path}. La sincronización sigue pendiente y requiere una recuperación adicional.`});modal.open();
+      }).catch((error:unknown)=>new Notice(`Jasync: no se preparó la copia. ${error instanceof Error?error.message:"Error desconocido"}`,12000)).finally(()=>{this.syncRunning=false;});
     }});
     this.addCommand({id:"review-initial-experimental",name:"Revisar colisión de descarga inicial",callback:()=>{
       if(this.isSyncRunning || this.probeRunning || !this.layoutReady || !this.alive || !this.keySession.isUnlocked || !this.deviceLink){new Notice("Jasync: la bóveda o la clave no están listas.");return;}

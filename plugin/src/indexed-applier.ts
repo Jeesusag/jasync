@@ -1,6 +1,6 @@
 import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { applyMarkdown,assertSafeMarkdownPath,LocalConflict } from "./apply-markdown.ts";
-import { collisionKey,validatePath } from "./paths.ts";
+import { collisionKey,validatePath,validateNewPortablePath } from "./paths.ts";
 import { validateIndexEntry } from "./encrypted-index.ts";
 import { excludedPath } from "./scan.ts";
 import type { MarkdownVault } from "./apply-markdown.ts";
@@ -45,6 +45,7 @@ export class IndexedMarkdownApplier {
     if((revision.base_revision==="0" && entry!==null) || (revision.base_revision!=="0" && (!entry || entry.revision!==revision.base_revision)))throw new LocalConflict("Authenticated base unavailable");
     if(base?.deleted)throw new LocalConflict("Deleted file requires explicit restoration");
     if(base && base.path!==payload.path)throw new LocalConflict("Remote move requires conflict handling");
+    if(!base){try{validateNewPortablePath(payload.path,this.configDir);}catch{throw new LocalConflict("Nombre remoto incompatible; usa «Conservar revisión remota con nombre incompatible».");}}
     let intent=pending;
     if(!intent){
       if(base===null){
