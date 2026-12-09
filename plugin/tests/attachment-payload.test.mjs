@@ -12,6 +12,20 @@ test("chunked attachment encoding preserves the existing JSON wire bytes",()=>{
     assert.deepEqual(encodeAttachment(path,bytes),expected);
   }
 });
+test("attachment encoding remains compatible without native Uint8Array Base64",()=>{
+  const original=Object.getOwnPropertyDescriptor(Uint8Array.prototype,"toBase64");
+  try{
+    Object.defineProperty(Uint8Array.prototype,"toBase64",{value:undefined,configurable:true});
+    for(const size of [0,1,2,24575,24576,24577,49153]){
+      const path="móvil/archivo-é.bin",bytes=Uint8Array.from({length:size},(_,i)=>i%256);
+      const expected=new TextEncoder().encode(JSON.stringify({version:2,type:"attachment",path,content:Buffer.from(bytes).toString("base64")}));
+      const encoded=encodeAttachment(path,bytes);assert.deepEqual(encoded,expected);
+      assert.deepEqual(decodeAttachment(encoded).bytes,bytes);
+    }
+  }finally{
+    if(original)Object.defineProperty(Uint8Array.prototype,"toBase64",original);else delete Uint8Array.prototype.toBase64;
+  }
+});
 test("binary payload round-trips every byte through authenticated encryption",async()=>{
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
   const bytes=Uint8Array.from({length:1024},(_,i)=>i%256);
