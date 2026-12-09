@@ -38,7 +38,10 @@ def main() -> None:
     parser.add_argument("--host", default=deploy.HOST)
     parser.add_argument("--new", action="store_true", help="create another invitation after reviewing previous attempts")
     parser.add_argument("--vault-name", help="operator label of an additional vault")
+    parser.add_argument("--recovery-id", help="select a recovered administrative credential")
     args = parser.parse_args()
+    if args.recovery_id is not None and args.vault_name is None:
+        raise ValueError("recovery ID requires an additional vault label")
     if sys.platform != "linux" or os.getuid() == 0:
         raise ValueError("run as the non-root deployment owner on Linux")
     requested = args.private_dir.absolute()
@@ -60,6 +63,8 @@ def main() -> None:
         if args.vault_name is not None:
             if owner["vault_id"] == deployment_owner["vault_id"]:
                 raise RuntimeError("additional vault credential points to the deployment owner's vault")
+            if args.recovery_id is not None:
+                owner = deploy.read_additional_recovery_owner(private, args.vault_name, args.recovery_id)
             deploy.verify_owner(owner, state)
         output = private / "admin-output"
         pattern = f"invite-vault-{args.vault_name}-*.jasync-secret.json" if args.vault_name is not None else "invite-*.jasync-secret.json"

@@ -151,7 +151,17 @@ def additional_owner_path(private: Path, name: str) -> Path:
 
 
 def read_additional_owner(private: Path, name: str):
-    path = additional_owner_path(private, name)
+    return read_vault_credential(additional_owner_path(private, name))
+
+
+def additional_recovery_path(private: Path, name: str, recovery_id: str) -> Path:
+    original = additional_owner_path(private, name)
+    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", recovery_id):
+        raise ValueError("invalid recovery identifier")
+    return original.parent / ("recovery-" + name + "-" + recovery_id + ".jasync-secret.json")
+
+
+def read_vault_credential(path: Path):
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > 1024:
         raise RuntimeError("vault credential permissions or size require review")
@@ -160,6 +170,14 @@ def read_additional_owner(private: Path, name: str):
     if not isinstance(value, dict) or set(value) != {"vault_id", "device_id", "token"} or not all(isinstance(value[k], str) and re.fullmatch(uuid, value[k]) for k in ("vault_id", "device_id")) or not isinstance(value["token"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]", value["token"]):
         raise RuntimeError("vault credential is incomplete; preserve it for recovery")
     return value
+
+
+def read_additional_recovery_owner(private: Path, name: str, recovery_id: str):
+    original = read_additional_owner(private, name)
+    recovered = read_vault_credential(additional_recovery_path(private, name, recovery_id))
+    if recovered["vault_id"] != original["vault_id"]:
+        raise RuntimeError("recovery credential belongs to another vault")
+    return recovered
 
 
 def verify_owner(owner, state):

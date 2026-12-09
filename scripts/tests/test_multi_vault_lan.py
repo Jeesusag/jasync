@@ -22,6 +22,7 @@ def load(name, file):
 create = load("create_vault_lan_test", "create-vault-lan.py")
 invite = load("multi_invite_lan_test", "invite-lan.py")
 devices = load("multi_devices_lan_test", "devices-lan.py")
+access = load("vault_access_lan_test", "vault-access-lan.py")
 VAULT = "10000000-0000-4000-8000-000000000001"
 DEVICE = "20000000-0000-4000-8000-000000000001"
 TOKEN = base64.urlsafe_b64encode(bytes([9]) * 32).decode().rstrip("=")
@@ -122,6 +123,105 @@ class MultiVaultTests(unittest.TestCase):
                     create.main()
                 self.assertEqual(path.read_bytes(), saved)
                 self.assertEqual(command.call_count, 1)
+
+    def test_access_retry_and_recovery_preserve_separate_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            private = Path(tmp)
+            directory = private / "admin-output"
+            directory.mkdir(mode=0o700)
+            original_path = access.deploy.additional_owner_path(private, "synthetic")
+            original_path.write_text(json.dumps(OWNER))
+            original_path.chmod(0o600)
+            deployment = {**OWNER, "vault_id":"10000000-0000-4000-8000-000000000002"}
+            recovery_id = "30000000-0000-4000-8000-000000000001"
+            operation = "40000000-0000-4000-8000-000000000001"
+            recovered_path = access.deploy.additional_recovery_path(private, "synthetic", recovery_id)
+            recovered = {**OWNER, "device_id":"20000000-0000-4000-8000-000000000003"}
+            base = ["tool", "--private-dir", str(private), "--vault-name", "synthetic", "--vault", VAULT, "--confirm-vault", VAULT]
+            saved = original_path.read_bytes()
+            def interrupted(*_args, **_kwargs):
+                fd = os.open(recovered_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as output:
+                    json.dump(recovered, output)
+                raise RuntimeError("synthetic lost response")
+            with mock.patch.object(access.sys, "platform", "linux"), mock.patch.object(access.deploy, "deployment_lock", return_value=nullcontext()), mock.patch.object(access.deploy, "verify_local_docker"), mock.patch.object(access.deploy, "prepare", return_value={}), mock.patch.object(access.deploy, "verify_project_owner"), mock.patch.object(access.deploy, "verify_existing_volume"), mock.patch.object(access.deploy, "read_owner", return_value=deployment), mock.patch.object(access.deploy, "verify_owner"), mock.patch.object(access.deploy, "command") as command, mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                with mock.patch.object(access.sys, "argv", base + ["disable", "--operation", operation]):
+                    access.main()
+                    access.main()
+                self.assertEqual(command.call_count, 2)
+                self.assertEqual(command.call_args.args[0][-2:], ["-operation", operation])
+                command.reset_mock(side_effect=True)
+                command.side_effect = interrupted
+                with mock.patch.object(access.sys, "argv", base + ["recover", "--recovery-id", recovery_id]):
+                    with self.assertRaisesRegex(RuntimeError, "lost response"):
+                        access.main()
+                preserved = recovered_path.read_bytes()
+                command.side_effect = None
+                with mock.patch.object(access.sys, "argv", base + ["recover", "--recovery-id", recovery_id]):
+                    with self.assertRaisesRegex(RuntimeError, "exists"):
+                        access.main()
+                with mock.patch.object(access.sys, "argv", base + ["recover", "--recovery-id", recovery_id, "--resume"]):
+                    access.main()
+                cmd = command.call_args.args[0]
+                self.assertIn("-resume", cmd)
+                self.assertEqual(cmd[cmd.index("--volume")+1],str(directory.resolve())+":/output")
+                self.assertEqual(cmd[cmd.index("-out")+1],"/output/"+recovered_path.name)
+                self.assertEqual(cmd[cmd.index("-vault")+1],VAULT)
+                self.assertEqual(recovered_path.read_bytes(), preserved)
+                self.assertEqual(original_path.read_bytes(), saved)
+                self.assertNotIn(TOKEN, output.getvalue())
+
+    def test_recovery_credential_requires_matching_vault_and_private_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            private = Path(tmp)
+            (private / "admin-output").mkdir(mode=0o700)
+            name, recovery_id = "synthetic", "30000000-0000-4000-8000-000000000001"
+            original = access.deploy.additional_owner_path(private,name)
+            path = access.deploy.additional_recovery_path(private,name,recovery_id)
+            for target, data in ((original, OWNER), (path, {**OWNER,"vault_id":"10000000-0000-4000-8000-000000000002"})):
+                target.write_text(json.dumps(data)); target.chmod(0o600)
+            with self.assertRaisesRegex(RuntimeError, "another vault"):
+                access.deploy.read_additional_recovery_owner(private,name,recovery_id)
+            path.write_text(json.dumps(OWNER)); path.chmod(0o644)
+            with self.assertRaisesRegex(RuntimeError, "permissions"):
+                access.deploy.read_additional_recovery_owner(private,name,recovery_id)
+            path.unlink(); path.symlink_to(original)
+            with self.assertRaisesRegex(RuntimeError, "permissions"):
+                access.deploy.read_additional_recovery_owner(private,name,recovery_id)
+            with self.assertRaises(ValueError):
+                access.deploy.additional_recovery_path(private,name,"../bad")
+
+    def test_access_rejects_mismatched_or_inappropriate_confirmation(self):
+        other = "10000000-0000-4000-8000-000000000002"
+        for argv in (["tool","disable","--vault-name","x","--vault",VAULT,"--confirm-vault",other,"--operation","40000000-0000-4000-8000-000000000001"],
+                     ["tool","disable","--vault-name","x","--vault",VAULT,"--confirm-vault",VAULT,"--operation","bad"],
+                     ["tool","recover","--vault-name","x","--vault",VAULT,"--confirm-vault",VAULT,"--recovery-id","bad"]):
+            with self.subTest(argv=argv), mock.patch.object(access.sys,"argv",argv), mock.patch.object(access.deploy,"command") as command:
+                with self.assertRaises(ValueError): access.main()
+                command.assert_not_called()
+
+    def test_invitation_and_devices_select_recovered_issuer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            private = Path(tmp)
+            (private / "deployment.json").write_text("{}")
+            (private / "admin-output").mkdir()
+            other = {"vault_id":"10000000-0000-4000-8000-000000000002", "device_id":"20000000-0000-4000-8000-000000000002", "token":TOKEN}
+            recovered = {**other,"device_id":"20000000-0000-4000-8000-000000000003"}
+            rid = "30000000-0000-4000-8000-000000000001"
+            for module, command_name in ((invite,"invite"),(devices,"devices")):
+                argv = ["tool","--private-dir",str(private),"--vault-name","synthetic","--recovery-id",rid]
+                with self.subTest(command=command_name), mock.patch.object(module.sys,"platform","linux"), mock.patch.object(module.sys,"argv",argv), mock.patch.object(module.deploy,"deployment_lock",return_value=nullcontext()), mock.patch.object(module.deploy,"verify_local_docker"), mock.patch.object(module.deploy,"prepare",return_value={}), mock.patch.object(module.deploy,"verify_project_owner"), mock.patch.object(module.deploy,"verify_existing_volume"), mock.patch.object(module.deploy,"read_owner",return_value=OWNER), mock.patch.object(module.deploy,"read_additional_owner",return_value=other), mock.patch.object(module.deploy,"read_additional_recovery_owner",return_value=recovered), mock.patch.object(module.deploy,"verify_owner"), mock.patch.object(module.deploy,"command",return_value=mock.Mock(stdout="[]")) as command, mock.patch("sys.stdout",new_callable=io.StringIO):
+                    if module is invite:
+                        with mock.patch.object(invite,"check_invitation"): module.main()
+                    else: module.main()
+                    args = command.call_args.args[0]
+                    self.assertEqual(args[args.index("-vault")+1], recovered["vault_id"])
+                    if module is invite: self.assertEqual(args[args.index("-issuer")+1],recovered["device_id"])
+                    if module is devices:
+                        command.reset_mock()
+                        with mock.patch.object(module.sys,"argv",argv+["--revoke",recovered["device_id"],"--confirm-device",recovered["device_id"]]):
+                            with self.assertRaisesRegex(RuntimeError,"identidad administrativa"): module.main()
+                        command.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -21,9 +21,12 @@ def main() -> None:
     parser.add_argument("--private-dir", type=Path, default=Path.home() / ".jasync-lan")
     parser.add_argument("--host", default=deploy.HOST)
     parser.add_argument("--vault-name", help="operator label of an additional vault")
+    parser.add_argument("--recovery-id", help="select a recovered administrative credential")
     parser.add_argument("--revoke", metavar="DEVICE_UUID")
     parser.add_argument("--confirm-device", metavar="DEVICE_UUID")
     args = parser.parse_args()
+    if args.recovery_id is not None and args.vault_name is None:
+        raise ValueError("recovery ID requires an additional vault label")
     if (args.revoke is None) != (args.confirm_device is None) or (args.revoke is not None and (not UUID.fullmatch(args.revoke) or args.revoke != args.confirm_device)):
         raise ValueError("para revocar, indica el mismo UUID en --revoke y --confirm-device")
     if sys.platform != "linux" or os.getuid() == 0:
@@ -47,6 +50,8 @@ def main() -> None:
         if args.vault_name is not None:
             if owner["vault_id"] == deployment_owner["vault_id"]:
                 raise RuntimeError("la credencial adicional apunta a la bóveda inicial")
+            if args.recovery_id is not None:
+                owner = deploy.read_additional_recovery_owner(private, args.vault_name, args.recovery_id)
             deploy.verify_owner(owner, state)
         compose = ["docker", "compose", "--env-file", str(private / "compose.env"), "-p", deploy.PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(private / "compose.override.yaml")]
         admin = compose + ["run", "--rm", "--no-deps", "--entrypoint", "/jasync-admin", "migrate"]
