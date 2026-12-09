@@ -56,13 +56,14 @@ export async function checkInitialQueuedPaths(vaultId:string,configDir:string,pe
 }
 
 /** Version 2 inventory includes folder identities as well as file identities. */
-export async function findInitialQueuedCollisionV2(vaultId:string,configDir:string,pending:PendingOperation[],catalog:EncryptedCatalog,transport:Pick<TransportV2,"snapshot"|"revision">,keyFor:(id:string)=>Promise<CryptoKey>,check:()=>void):Promise<{localFileId:string;revision:CompatibleRevision;path:string;kind:"file"|"folder"}|null>{
-  const {local,sorted}=await localCreations(pending,catalog,configDir,check);if(!local.size)return null;
+type InitialCollisionV2={localFileId:string;revision:CompatibleRevision;path:string;kind:"file"|"folder"};
+async function inventoryInitialV2(vaultId:string,configDir:string,pending:PendingOperation[],catalog:EncryptedCatalog,transport:Pick<TransportV2,"snapshot"|"revision">,keyFor:(id:string)=>Promise<CryptoKey>,check:()=>void):Promise<{collision:InitialCollisionV2|null;cut:string|null}>{
+  const {local,sorted}=await localCreations(pending,catalog,configDir,check);if(!local.size)return {collision:null,cut:null};
   let cut:string|undefined,after:string|undefined,count=0;
   for(;;){
     check();const page=await transport.snapshot(cut,after);check();
     if(cut!==undefined && page.cut!==cut)throw new Error("Initial inventory changed");cut=page.cut;
-    if(page.items.length===0){if(page.nextAfter!=="" || (count===0 && page.cut!=="0"))throw new Error("Invalid initial inventory");return null;}
+    if(page.items.length===0){if(page.nextAfter!=="" || (count===0 && page.cut!=="0"))throw new Error("Invalid initial inventory");return {collision:null,cut:page.cut};}
     if(page.items.length!==1 || !validCompatibleRevision(page.items[0]) || page.nextAfter!==page.items[0].file_id || BigInt(page.items[0].cursor)>BigInt(page.cut) || (after!==undefined && page.nextAfter<=after))throw new Error("Invalid initial inventory");
     if(++count>10000)throw new Error("Initial inventory exceeds file limit");
     const revision=page.items[0];let path:string,kind:"file"|"folder";
@@ -74,11 +75,15 @@ export async function findInitialQueuedCollisionV2(vaultId:string,configDir:stri
       catch(fileError){try{path=(await folder()).path;kind="folder";}catch{throw fileError;}}
     }
     check();const existing=conflictingCreation(local,sorted,collisionKey(path,configDir),revision.file_id,kind);
-    if(existing)return {localFileId:existing,revision,path,kind};
+    if(existing)return {collision:{localFileId:existing,revision,path,kind},cut:null};
     after=page.nextAfter;
   }
 }
-export async function checkInitialQueuedPathsV2(vaultId:string,configDir:string,pending:PendingOperation[],catalog:EncryptedCatalog,transport:Pick<TransportV2,"snapshot"|"revision">,keyFor:(id:string)=>Promise<CryptoKey>,check:()=>void):Promise<void>{
-  const collision=await findInitialQueuedCollisionV2(vaultId,configDir,pending,catalog,transport,keyFor,check);
+export async function findInitialQueuedCollisionV2(vaultId:string,configDir:string,pending:PendingOperation[],catalog:EncryptedCatalog,transport:Pick<TransportV2,"snapshot"|"revision">,keyFor:(id:string)=>Promise<CryptoKey>,check:()=>void):Promise<InitialCollisionV2|null>{
+  return (await inventoryInitialV2(vaultId,configDir,pending,catalog,transport,keyFor,check)).collision;
+}
+export async function checkInitialQueuedPathsV2(vaultId:string,configDir:string,pending:PendingOperation[],catalog:EncryptedCatalog,transport:Pick<TransportV2,"snapshot"|"revision">,keyFor:(id:string)=>Promise<CryptoKey>,check:()=>void):Promise<string|null>{
+  const {collision,cut}=await inventoryInitialV2(vaultId,configDir,pending,catalog,transport,keyFor,check);
   if(collision)throw new LocalConflict(`La ruta ${collision.path} ya existe en el servidor. Se conservó la cola; esta colisión inicial requiere recuperación manual.`);
+  return cut;
 }

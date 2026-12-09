@@ -15,6 +15,7 @@ test("v2 initial inventory detects a remote folder colliding with a queued creat
   assert.equal(collision.localFileId,localId);assert.equal(collision.kind,"folder");assert.equal(collision.path,"Notes");
   await assert.rejects(checkInitialQueuedPathsV2(vault,".obsidian",pending,catalog("notes"),source(r),async()=>key,check),/colisión inicial/);
   assert.equal(await findInitialQueuedCollisionV2(vault,".obsidian",pending,catalog("other"),source(r),async()=>key,check),null);
+  assert.equal(await checkInitialQueuedPathsV2(vault,".obsidian",pending,catalog("other"),source(r),async()=>key,check),"1");
   await assert.rejects(findInitialQueuedCollisionV2(vault,".obsidian",pending,catalog("notes"),source({...r,device_id:crypto.randomUUID()}),async()=>key,check));
 });
 

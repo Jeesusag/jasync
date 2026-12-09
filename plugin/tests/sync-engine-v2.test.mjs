@@ -29,13 +29,16 @@ async function fixture(){
   const binary={source:{list:async()=>[...files].filter(([,v])=>v instanceof Uint8Array).map(([p])=>p),readBinary:async path=>files.get(path).slice()},vault:vaultAdapter};
   const folderSource={listEntries:async()=>[...folders].map(path=>({path,kind:"folder"})).concat([...files.keys()].map(path=>({path,kind:"file"})))};
   const transport={async requireSyncCapabilities(){},async cancelOperation(){},async submit(op){const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,...(op.protocolVersion===2?{payload_format:op.payloadFormat}:{}),nonce:op.nonce,ciphertext:op.ciphertext});return cursor;},async changes(after){return revisions.filter(item=>BigInt(item.cursor)>BigInt(after)).slice(0,1);},async revision(cursor){const item=revisions.find(value=>value.cursor===cursor);if(!item)throw new Error("missing revision");return {...item};},async snapshot(cut,after){cut??=String(revisions.length);const latest=new Map();for(const item of revisions)if(BigInt(item.cursor)<=BigInt(cut))latest.set(item.file_id,item);const item=[...latest.values()].sort((a,b)=>a.file_id.localeCompare(b.file_id)).find(value=>!after || value.file_id>after);return item?{cut,items:[{...item}],nextAfter:item.file_id}:{cut,items:[],nextAfter:""};}};
+  transport.submitConditional=async(op,cut)=>{const existing=revisions.find(item=>item.operation_id===op.operationId);if(existing)return existing.cursor;if(cut!==String(revisions.length))throw new RevisionConflictError();return transport.submit(op);};
   const options={vaultId:vault,deviceId:device,configDir:".obsidian",source,vault:vaultAdapter,storage,transport,deviceKey:key,isActive:()=>true,approveNew:true,binary,folderSource};
   return {options,storage,stores,files,folders,revisions,key,transport,folderSource};
 }
 
 test("v2 cycle uploads files, verifies their bases and resumes incremental sync",async()=>{
   const f=await fixture();f.files.set("note.md","synthetic note");f.files.set("file.bin",Uint8Array.of(1,2,3));
+  const cuts=[],submit=f.transport.submitConditional;f.transport.submitConditional=async(op,cut)=>{cuts.push(cut);return submit(op,cut);};
   await syncV2(f.options);assert.equal(f.revisions.length,2);assert.deepEqual(f.revisions.map(item=>item.payload_format).sort(),[1,2]);
+  assert.deepEqual(cuts,["0","1"]);
   assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot().cursor,"2");
   await syncV2(f.options);assert.equal(f.revisions.length,2);
 });
@@ -93,6 +96,27 @@ test("established v2 vault stages offline work and checks new paths again on rec
   await f.transport.submit(remote);f.transport.requireSyncCapabilities=async()=>{};
   await assert.rejects(syncV2(f.options),/colisión inicial/);
   assert.equal(f.revisions.length,1);assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),queued);assert.equal(f.files.get("note.md"),"local");
+});
+
+test("v2 keeps the queued creation when another device writes after its inventory",async()=>{
+  const f=await fixture();await syncV2(f.options);f.files.set("note.md","local");
+  const content=await f.key(device,"content"),remote=await sealPendingEnvelope(content,{vaultId:vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"note.md","content":"remote"}'),{deviceId:device,payloadFormat:1});
+  const conditional=f.transport.submitConditional;let cutSeen;
+  f.transport.submitConditional=async(op,cut)=>{cutSeen=cut;await f.transport.submit(remote);return conditional(op,cut);};
+  await assert.rejects(syncV2(f.options));
+  assert.equal(cutSeen,"0");assert.equal(f.revisions.length,1);assert.equal(f.revisions[0].operation_id,remote.operationId);
+  const pending=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();
+  assert.equal(pending.length,1);assert.notEqual(pending[0].operationId,remote.operationId);assert.equal(f.files.get("note.md"),"local");
+});
+
+test("v2 retries a committed conditional creation after a lost acknowledgement",async()=>{
+  const f=await fixture();await syncV2(f.options);f.files.set("note.md","local");
+  const conditional=f.transport.submitConditional;let lost=true;
+  f.transport.submitConditional=async(op,cut)=>{const cursor=await conditional(op,cut);if(lost){lost=false;throw new TypeError("synthetic lost acknowledgement");}return cursor;};
+  await assert.rejects(syncV2(f.options),/lost acknowledgement/);
+  const pending=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();assert.equal(pending.length,1);assert.equal(f.revisions.length,1);
+  await syncV2(f.options);assert.equal(f.revisions.length,1);assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[]);
+  assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot().cursor,"1");assert.equal(f.files.get("note.md"),"local");
 });
 
 test("offline work cannot establish v2 from an absent or legacy journal",async()=>{

@@ -116,7 +116,14 @@ export async function syncV2(options:SyncV2Options):Promise<void>{
     if(isFolder){await replayFolder(revision);return;}
     if(!attachment)throw new Error("Unsupported encrypted revision");await attachment.apply(revision);
   }};
-  const downloader=new Downloader(downloads,transport,new CoordinatedApplier(route,journal,committer,deviceId)),uploader=new Uploader(journal,transport,committer);
+  const conditionalSubmitter={submit:async(op:PendingOperation)=>{
+    if(op.baseRevision!=="0")return transport.submit(op);
+    if(op.protocolVersion!==2)throw new Error("Initial creation requires protocol 2");
+    const cut=await checkInitialQueuedPathsV2(vaultId,configDir,[op],catalog,transport,keyFor,check);check();
+    if(cut===null)throw new Error("Initial inventory cut unavailable");
+    return transport.submitConditional(op,cut);
+  }};
+  const downloader=new Downloader(downloads,transport,new CoordinatedApplier(route,journal,committer,deviceId)),uploader=new Uploader(journal,conditionalSubmitter,committer);
   const snapshotRaw=await snapshotStorage.read();checkSnapshotCheckpointV2(snapshotRaw,downloads.snapshot().cursor,wasAbsent);
   let snapshotInProgress=snapshotPendingV2(snapshotRaw);
   if(snapshotRaw!==null && !snapshotInProgress && downloads.requiresInitialInventory())await downloads.completeInitialInventory();
