@@ -246,6 +246,7 @@ func run(args []string) error {
 	output := flags.String("out", "", "new credential file")
 	vault := flags.String("vault", "", "vault UUID")
 	confirmVault := flags.String("confirm-vault", "", "repeat vault UUID for access changes")
+	operation := flags.String("operation", "", "stable UUID for the vault disable operation")
 	resume := flags.Bool("resume", false, "resume recovery using the existing credential file")
 	device := flags.String("issuer", "", "authorized issuer UUID")
 	target := flags.String("device", "", "device UUID to revoke")
@@ -267,6 +268,9 @@ func run(args []string) error {
 	}
 	if args[0] != "recover-vault" && *resume {
 		return errors.New("resume is only accepted for access recovery")
+	}
+	if args[0] != "disable-vault" && *operation != "" {
+		return errors.New("operation is only accepted for disabling vault access")
 	}
 	switch args[0] {
 	case "grant-api":
@@ -294,8 +298,8 @@ func run(args []string) error {
 			return errors.New("revoke requires a vault and device UUID")
 		}
 	case "disable-vault", "recover-vault":
-		if !uuidPattern.MatchString(*vault) || *confirmVault != *vault || *device != "" || *target != "" || (args[0] == "disable-vault" && *output != "") || (args[0] == "recover-vault" && !strings.HasSuffix(*output, ".jasync-secret.json")) {
-			return errors.New("vault access change requires matching vault UUIDs and, for recovery, a new secret output file")
+		if !uuidPattern.MatchString(*vault) || *confirmVault != *vault || *device != "" || *target != "" || (args[0] == "disable-vault" && (*output != "" || !uuidPattern.MatchString(*operation))) || (args[0] == "recover-vault" && !strings.HasSuffix(*output, ".jasync-secret.json")) {
+			return errors.New("vault access change requires matching vault UUIDs; disabling requires an operation UUID and recovery requires a secret output file")
 		}
 	}
 	url, err := config.Secret("JASYNC_DATABASE_URL")
@@ -329,7 +333,7 @@ func run(args []string) error {
 		return initialize(ctx, db, *output)
 	}
 	if args[0] == "disable-vault" {
-		if err := db.DisableVaultAccess(ctx, *vault); err != nil {
+		if err := db.DisableVaultAccess(ctx, *vault, *operation); err != nil {
 			return errors.New("vault access change failed or is uncertain; inspect before retrying")
 		}
 		return nil

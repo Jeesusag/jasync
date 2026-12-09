@@ -57,12 +57,15 @@ var vaultCursorWriteFence string
 //go:embed 015_v2_content_cursor_fence.sql
 var v2ContentCursorFence string
 
+//go:embed 016_vault_access_disables.sql
+var vaultAccessDisables string
+
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
 
 func migrationVersions() []string {
-	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence, pairingFolderSupport, authenticatedRevisionFormat, vaultCursorWriteFence, v2ContentCursorFence}
+	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence, pairingFolderSupport, authenticatedRevisionFormat, vaultCursorWriteFence, v2ContentCursorFence, vaultAccessDisables}
 }
 
 // The migration text is the source of truth for these functions. PostgreSQL

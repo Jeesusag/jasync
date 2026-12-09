@@ -98,10 +98,29 @@ func TestDisableAndRecoverVaultAccess(t *testing.T) {
 	if err = s.RecoverVaultAccess(ctx, vaults[0], newID, newToken); !errors.Is(err, ErrConflict) {
 		t.Fatalf("recovery with active devices: %v", err)
 	}
+	disableID := "ab000000-0000-4000-8000-000000000001"
 	for i := 0; i < 2; i++ {
-		if err = s.DisableVaultAccess(ctx, vaults[0]); err != nil {
+		if err = s.DisableVaultAccess(ctx, vaults[0], disableID); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for _, statement := range []string{`UPDATE vault_access_disables SET vault_id=vault_id`, `DELETE FROM vault_access_disables`, `TRUNCATE vault_access_disables`} {
+		if _, err = pool.Exec(ctx, statement); err == nil {
+			t.Fatalf("receipt history was mutable: %s", statement)
+		}
+	}
+	if _, err = pool.Exec(ctx, `ALTER TABLE vault_access_disables DISABLE TRIGGER jasync_immutable_vault_access_disables`); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Exec(context.Background(), `ALTER TABLE vault_access_disables ENABLE TRIGGER jasync_immutable_vault_access_disables`)
+	if err = s.DisableVaultAccess(ctx, vaults[1], "ab000000-0000-4000-8000-000000000099"); err == nil {
+		t.Fatal("disable accepted missing receipt protection")
+	}
+	if _, err = s.Authenticate(ctx, vaults[1], tokens[1]); err != nil {
+		t.Fatal("unsafe disable changed another vault")
+	}
+	if _, err = pool.Exec(ctx, `ALTER TABLE vault_access_disables ENABLE TRIGGER jasync_immutable_vault_access_disables`); err != nil {
+		t.Fatal(err)
 	}
 	for _, token := range [][]byte{tokens[0], secondToken} {
 		if _, err = s.Authenticate(ctx, vaults[0], token); !errors.Is(err, ErrUnauthorized) {
@@ -119,6 +138,18 @@ func TestDisableAndRecoverVaultAccess(t *testing.T) {
 	}
 	if err = s.RecoverVaultAccess(ctx, vaults[0], newID, newToken); err != nil {
 		t.Fatal(err)
+	}
+	if err = s.DisableVaultAccess(ctx, vaults[0], disableID); err != nil {
+		t.Fatalf("disable replay: %v", err)
+	}
+	if _, err = s.Authenticate(ctx, vaults[0], newToken); err != nil {
+		t.Fatalf("disable replay revoked recovered device: %v", err)
+	}
+	if err = s.DisableVaultAccess(ctx, vaults[1], disableID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("reused operation on other vault: %v", err)
+	}
+	if _, err = s.Authenticate(ctx, vaults[1], tokens[1]); err != nil {
+		t.Fatalf("cross-vault retry changed access: %v", err)
 	}
 	if err = s.RecoverVaultAccess(ctx, vaults[0], newID, newToken); err != nil {
 		t.Fatalf("matching recovery replay: %v", err)
@@ -174,7 +205,7 @@ func TestDisableAndRecoverVaultAccess(t *testing.T) {
 	if err = s.RecoverVaultAccess(ctx, vaults[0], "ae000000-0000-4000-8000-000000000006", bytes.Repeat([]byte{10}, 32)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second recovery: %v", err)
 	}
-	if err = s.DisableVaultAccess(ctx, vaults[1]); err != nil {
+	if err = s.DisableVaultAccess(ctx, vaults[1], "ab000000-0000-4000-8000-000000000002"); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -224,10 +255,60 @@ func TestDisableAndRecoverVaultAccess(t *testing.T) {
 	if _, err = pool.Exec(ctx, `UPDATE vaults SET folder_v4_enabled=true WHERE id=$1`, folderVault); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.DisableVaultAccess(ctx, folderVault); !errors.Is(err, ErrInvalid) {
+	if err = s.DisableVaultAccess(ctx, folderVault, "ab000000-0000-4000-8000-000000000003"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("unsupported folder-mode disable: %v", err)
 	}
 	if _, err = s.Authenticate(ctx, folderVault, folderToken); err != nil {
 		t.Fatalf("unsupported disable revoked device: %v", err)
+	}
+}
+
+func TestDisableReceiptConcurrentCrossVaultDoesNotPartiallyRevoke(t *testing.T) {
+	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err = migrations.Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	s := Store{DB: pool}
+	vaults := []string{"ab100000-0000-4000-8000-000000000001", "ab100000-0000-4000-8000-000000000002"}
+	devices := []string{"ab200000-0000-4000-8000-000000000001", "ab200000-0000-4000-8000-000000000002"}
+	tokens := [][]byte{bytes.Repeat([]byte{0xe1}, 32), bytes.Repeat([]byte{0xe2}, 32)}
+	for i := range vaults {
+		if err = s.Bootstrap(ctx, vaults[i], devices[i], tokens[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	result := make([]error, 2)
+	for i := range result {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			result[i] = s.DisableVaultAccess(ctx, vaults[i], "ab300000-0000-4000-8000-000000000001")
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	if (result[0] == nil) == (result[1] == nil) {
+		t.Fatalf("expected one committed disable: %v", result)
+	}
+	for i := range result {
+		_, auth := s.Authenticate(ctx, vaults[i], tokens[i])
+		if result[i] == nil && !errors.Is(auth, ErrUnauthorized) {
+			t.Fatalf("winner remains active: %v", auth)
+		}
+		if result[i] != nil && auth != nil {
+			t.Fatalf("losing transaction revoked a device: %v", auth)
+		}
 	}
 }

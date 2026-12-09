@@ -29,6 +29,9 @@ func Safe(ctx context.Context, tx pgx.Tx, role string) error {
 		AND NOT pg_catalog.has_schema_privilege(r.oid,n.oid,'USAGE WITH GRANT OPTION')
 		AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.relnamespace=n.oid AND c.relowner=r.oid)
 		AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace=n.oid AND p.proowner=r.oid)
+		AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.relnamespace=n.oid AND c.relname='vault_access_disables'
+		 AND (pg_catalog.has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES,MAINTAIN')
+		 OR pg_catalog.has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
 		AND NOT EXISTS (
 		 SELECT 1 FROM pg_catalog.pg_class c WHERE c.relnamespace=n.oid
 		 AND c.relname IN ('jasync_schema_migrations','vaults','devices','pairing_codes','revisions','files','operations','vault_recovery_envelopes','cancelled_operations','operation_dispositions')

@@ -148,13 +148,17 @@ func TestInitializeTwoIndependentVaults(t *testing.T) {
 		}
 	}
 	t.Setenv("JASYNC_DATABASE_URL", url)
-	if err = run([]string{"disable-vault", "-vault", records[0].Vault, "-confirm-vault", records[1].Vault}); err == nil {
+	disableID, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = run([]string{"disable-vault", "-vault", records[0].Vault, "-confirm-vault", records[1].Vault, "-operation", disableID}); err == nil {
 		t.Fatal("mismatched confirmation accepted")
 	}
 	if _, err = db.Authenticate(ctx, records[0].Vault, secrets[0]); err != nil {
 		t.Fatal("invalid confirmation changed access")
 	}
-	if err = run([]string{"disable-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault}); err != nil {
+	if err = run([]string{"disable-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault, "-operation", disableID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Authenticate(ctx, records[0].Vault, secrets[0]); err == nil {
@@ -191,13 +195,23 @@ func TestInitializeTwoIndependentVaults(t *testing.T) {
 	if got, err := db.Authenticate(ctx, recovered.Vault, secret); err != nil || got != recovered.Device || recovered.Vault != records[0].Vault {
 		t.Fatalf("recovered credential: %v", err)
 	}
+	if err = run([]string{"disable-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault, "-operation", disableID}); err != nil {
+		t.Fatalf("disable replay: %v", err)
+	}
+	if _, err = db.Authenticate(ctx, recovered.Vault, secret); err != nil {
+		t.Fatal("replay revoked recovered credential")
+	}
 	if err = run([]string{"recover-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault, "-out", output}); err == nil {
 		t.Fatal("existing recovery credential overwritten")
 	}
 	if after, err := os.ReadFile(output); err != nil || string(after) != string(raw) {
 		t.Fatal("recovery credential changed")
 	}
-	if err = run([]string{"disable-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault}); err != nil {
+	secondDisableID, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = run([]string{"disable-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault, "-operation", secondDisableID}); err != nil {
 		t.Fatal(err)
 	}
 	if err = run([]string{"recover-vault", "-vault", records[0].Vault, "-confirm-vault", records[0].Vault, "-out", output, "-resume"}); err == nil {
@@ -352,7 +366,7 @@ func TestMigrateCommand(t *testing.T) {
 }
 
 func TestAdminRejectsInvalidDeviceArguments(t *testing.T) {
-	for _, args := range [][]string{{"devices"}, {"devices", "-vault", "invalid"}, {"revoke", "-vault", "invalid", "-device", "invalid"}, {"migrate", "-device", "unexpected"}} {
+	for _, args := range [][]string{{"devices"}, {"devices", "-vault", "invalid"}, {"revoke", "-vault", "invalid", "-device", "invalid"}, {"migrate", "-device", "unexpected"}, {"disable-vault", "-vault", "10000000-0000-4000-8000-000000000001", "-confirm-vault", "10000000-0000-4000-8000-000000000001"}, {"recover-vault", "-vault", "10000000-0000-4000-8000-000000000001", "-confirm-vault", "10000000-0000-4000-8000-000000000001", "-operation", "20000000-0000-4000-8000-000000000001", "-out", "test.jasync-secret.json"}} {
 		if err := run(args); err == nil {
 			t.Fatalf("invalid arguments accepted: %v", args)
 		}

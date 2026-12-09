@@ -501,7 +501,7 @@ func TestMigrationsPostgres(t *testing.T) {
 		t.Fatalf("restored function rejected: %v", err)
 	}
 	var count int
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 15 {
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != len(migrationVersions()) {
 		t.Fatalf("ledger count %d: %v", count, err)
 	}
 	if _, err = conn.Exec(ctx, `UPDATE jasync_schema_migrations SET checksum=decode(repeat('00',32),'hex') WHERE version=1`); err != nil {
@@ -578,7 +578,7 @@ func TestMigrationsPostgres(t *testing.T) {
 	if err = conn.QueryRow(ctx, `SELECT stored_ciphertext_bytes FROM vaults WHERE id='10000000-0000-4000-8000-000000000001'`).Scan(&stored); err != nil || stored != 32 {
 		t.Fatalf("post-upgrade ciphertext accounting: %d %v", stored, err)
 	}
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 15 {
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != len(migrationVersions()) {
 		t.Fatalf("upgrade ledger: %v", err)
 	}
 }

@@ -299,6 +299,17 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 	if cursor, err := s.ApplyFolderV4(ctx, v2); err != nil || cursor != 1 {
 		t.Fatalf("seed v2 revision: %d %v", cursor, err)
 	}
+	// The isolated backup must retain a disable receipt even after recovery.
+	offVault := "abf00000-0000-4000-8000-000000000001"
+	if err = s.Bootstrap(ctx, offVault, "abf00000-0000-4000-8000-000000000002", bytes.Repeat([]byte{0xfa}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.DisableVaultAccess(ctx, offVault, "abf00000-0000-4000-8000-000000000003"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RecoverVaultAccess(ctx, offVault, "abf00000-0000-4000-8000-000000000004", bytes.Repeat([]byte{0xfb}, 32)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func syntheticV2Operation(t *testing.T) store.Operation {
@@ -366,6 +377,16 @@ func TestRestoredSyntheticRevision(t *testing.T) {
 	}
 	if err = migrations.Verify(ctx, conn); err != nil {
 		t.Fatalf("restored schema verification: %v", err)
+	}
+	if os.Getenv("JASYNC_RESTORE_RESTRICTED") != "1" {
+		restored := store.Store{DB: conn}
+		vault, operation := "abf00000-0000-4000-8000-000000000001", "abf00000-0000-4000-8000-000000000003"
+		if err = restored.DisableVaultAccess(ctx, vault, operation); err != nil {
+			t.Fatalf("restored disable receipt: %v", err)
+		}
+		if got, err := restored.Authenticate(ctx, vault, bytes.Repeat([]byte{0xfb}, 32)); err != nil || got != "abf00000-0000-4000-8000-000000000004" {
+			t.Fatalf("restored receipt replay revoked device: %v", err)
+		}
 	}
 	v2 := syntheticV2Operation(t)
 	restoredV2 := store.Store{DB: conn}

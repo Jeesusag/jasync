@@ -383,7 +383,7 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("restricted HTTP write: %d", response.Code)
 	}
-	for _, statement := range []string{`DELETE FROM revisions`, `UPDATE revisions SET ciphertext=ciphertext`, `UPDATE vaults SET folder_v4_enabled=true`, `TRUNCATE operation_dispositions`, `ALTER TABLE revisions DISABLE TRIGGER jasync_reserve_revision_operation`, `ALTER TABLE devices DISABLE TRIGGER jasync_folder_device_guard`, `CREATE OR REPLACE FUNCTION jasync_reserve_revision_operation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$`} {
+	for _, statement := range []string{`DELETE FROM revisions`, `UPDATE revisions SET ciphertext=ciphertext`, `UPDATE vaults SET folder_v4_enabled=true`, `TRUNCATE operation_dispositions`, `SELECT * FROM vault_access_disables`, `INSERT INTO vault_access_disables(operation_id,vault_id) SELECT id,id FROM vaults LIMIT 0`, `ALTER TABLE revisions DISABLE TRIGGER jasync_reserve_revision_operation`, `ALTER TABLE devices DISABLE TRIGGER jasync_folder_device_guard`, `CREATE OR REPLACE FUNCTION jasync_reserve_revision_operation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$`} {
 		tx, err := conn.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -394,6 +394,15 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 		if !errors.As(failure, &denied) || denied.Code != "42501" {
 			t.Fatalf("role unexpectedly allowed privileged statement %q: %v", statement, failure)
 		}
+	}
+	if _, err = admin.Exec(ctx, "GRANT SELECT ON vault_access_disables TO "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	if err = grantAPIPrivileges(ctx, admin, role); err == nil {
+		t.Fatal("role with administrative receipt access accepted")
+	}
+	if _, err = admin.Exec(ctx, "REVOKE SELECT ON vault_access_disables FROM "+quoted); err != nil {
+		t.Fatal(err)
 	}
 	if _, err = admin.Exec(ctx, "GRANT UPDATE (id) ON vaults TO "+quoted); err != nil {
 		t.Fatal(err)
