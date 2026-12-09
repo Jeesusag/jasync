@@ -146,6 +146,20 @@ test("incompatible servers cannot exchange revisions; offline changes still queu
   assert.equal((await (await OperationJournal.load(storage)).pending()).length,0);assert.equal(revisions.length,1);
 });
 
+test("session invalidation during legacy revision routing is not treated as a different format",async()=>{
+  const {clients,revisions}=await setup(),[writer,reader]=clients;await syncMarkdown(writer.options);await syncMarkdown(reader.options);
+  writer.vault.files.set("synthetic.md","synthetic remote content");await syncMarkdown(writer.options);assert.equal(revisions.length,1);
+  let active=true,remoteRequests=0;reader.options.isActive=()=>active;
+  const original=reader.options.deviceKey;
+  reader.options.deviceKey=async(id,purpose)=>{if(id===devices[0] && purpose==="content"){remoteRequests++;active=false;throw new Error("key session replaced");}return original(id,purpose);};
+  await assert.rejects(syncMarkdown(reader.options),/Sync session closed/);
+  assert.equal(remoteRequests,1);assert.equal(reader.vault.files.has("synthetic.md"),false);
+  const journal=await DownloadJournal.load(reader.options.storage(`in-${devices[1].replaceAll("-","")}`));
+  assert.equal(journal.snapshot().cursor,"0");assert.equal(journal.snapshot().inflight?.cursor,"1");
+  active=true;reader.options.deviceKey=original;await syncMarkdown(reader.options);
+  assert.equal(reader.vault.files.get("synthetic.md"),"synthetic remote content");
+});
+
 test("an established offline client checks queued creations before reconnecting",async()=>{
   const {clients,revisions}=await setup(),[a,b]=clients;
   await syncMarkdown(a.options);await syncMarkdown(b.options);
