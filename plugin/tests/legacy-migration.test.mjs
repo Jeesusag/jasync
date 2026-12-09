@@ -41,6 +41,18 @@ test("archive failure leaves the original operation uploadable and never contact
   await assert.rejects(migrateLegacyOperation({journal,download,snapshot:new Storage(),source,committer:{prepare:async()=>{},commit:async()=>{}},guard:async()=>{},archive:async()=>{throw new Error("archive full");},key,vaultId,deviceId,operationId,isActive:()=>true}),/archive full/);
   assert.equal(cancellations,0);assert.deepEqual(await journal.pendingForUpload(),[old]);assert.equal(await journal.cancellation(),null);
 });
+test("session loss after server cancellation retains the legacy operation for an idempotent retry",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),storage=new Storage();let journal=await OperationJournal.load(storage);
+  const download=await DownloadJournal.loadV2(new Storage()),old=await sealPendingEnvelope(key,{vaultId,fileId,operationId,baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"synthetic.md","content":"recoverable"}'));
+  await journal.enqueue(old);let active=true,cancels=0,archived=[];
+  const source={vaultCursor:async()=>"0",requireSyncCapabilities:async()=>{},revision:async()=>{throw new Error("unexpected");},history:async()=>[],cancelOperation:async()=>{cancels++;if(cancels===1)active=false;}};
+  const args=()=>({journal,download,snapshot:new Storage(),source,committer:{prepare:async()=>{},commit:async()=>{}},guard:async()=>{},archive:async op=>{archived.push({...op});},key,vaultId,deviceId,operationId,isActive:()=>active});
+  await assert.rejects(migrateLegacyOperation(args()),/Sync session closed/);assert.deepEqual(await journal.pending(),[old]);
+  assert.equal((await journal.cancellation()).confirmed,false);journal=await OperationJournal.load(storage);active=true;
+  assert.equal(await migrateLegacyOperation(args()),"migrated");const [replacement]=await journal.pending();
+  assert.equal(cancels,2);assert.deepEqual(archived,[old,old]);assert.equal(replacement.protocolVersion,2);assert.equal(await journal.cancellation(),null);
+  assert.match(await inspectPendingPayload(key,vaultId,replacement,(_,plain)=>new TextDecoder().decode(plain),deviceId),/recoverable/);
+});
 test("legacy folder migration stops before archival or server cancellation",async()=>{
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),storage=new Storage(),journal=await OperationJournal.load(storage),download=await DownloadJournal.loadV2(new Storage());
   const old=await sealFolderOperation(key,vaultId,fileId,"0",{version:4,type:"folder",action:"create",path:"synthetic"});await journal.enqueue(old);let sideEffects=0;
