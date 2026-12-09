@@ -17,7 +17,7 @@ import { probeNotifications } from "../src/notification-probe.ts";
 import { LiveNotifications } from "../src/live-notifications.ts";
 import { prepareMarkdownRestore } from "../src/restore.ts";
 import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
-import { enqueueLocalMarkdown } from "../src/local-upload.ts";
+import { enqueueLocalMarkdown,enqueueNewMarkdownBatch } from "../src/local-upload.ts";
 import { OutgoingIndexer } from "../src/outgoing-indexer.ts";
 import { CoordinatedApplier } from "../src/coordinated-applier.ts";
 import { syncMarkdown } from "../src/sync-engine.ts";
@@ -359,6 +359,24 @@ const committedJournal=await OperationJournal.load(committedOut);
 assert.deepEqual(await committedJournal.pending(),[]);assert.equal(await committedJournal.cancellation(),null);
 assert.equal(committedVault.files.get("preserved-committed.md"),"later fixture");
 assert.equal(committedVault.files.get(`jasync-initial-queued-${committedOp.operationId}.md`),"queued fixture");
+// Persist a group before a catalog failure, then replay through the real API.
+const batchPaths=["batch-a.md","batch-b.md","batch-c.md"],batchQueueStore=new MemoryStorage(),batchCatalogStore=new MemoryStorage(),batchIndexStores=new Map();
+const batchIndexKey=await deriveDeviceKey(root,vault,writerId,"index"),batchCatalogKey=await deriveDeviceKey(root,vault,writerId,"catalog");
+const batchIndexFor=async id=>{if(!batchIndexStores.has(id))batchIndexStores.set(id,new MemoryStorage());return new EncryptedIndex(batchIndexStores.get(id),batchIndexKey,vault,id);};
+const batchJournal=await OperationJournal.load(batchQueueStore),batchCatalog=new EncryptedCatalog(batchCatalogStore,batchCatalogKey,vault,writerId);
+const batchSource={list:async()=>batchPaths,readText:async path=>`synthetic ${path}`};
+const batchWrite=batchCatalogStore.replace.bind(batchCatalogStore);batchCatalogStore.replace=async()=>{throw new Error("synthetic catalog failure");};
+await assert.rejects(enqueueNewMarkdownBatch(batchSource,batchCatalog,batchIndexFor,batchJournal,key,vault,batchPaths,true),/synthetic catalog failure/);
+batchCatalogStore.replace=batchWrite;batchSource.readText=async()=>"later local edit";
+const batchReopened=await OperationJournal.load(batchQueueStore),batchPending=await batchReopened.pending();assert.equal(batchPending.length,3);
+const batchRecoveredCatalog=new EncryptedCatalog(batchCatalogStore,batchCatalogKey,vault,writerId),batchIndexer=new OutgoingIndexer(vault,writerId,key,batchIndexFor,batchRecoveredCatalog);
+let batchLost=true,batchFirst;
+const batchTransport={submit:async op=>{if(!batchFirst)batchFirst={...op};else if(op.operationId===batchFirst.operationId)assert.deepEqual(op,batchFirst);const cursor=await transport.submit(op);if(batchLost){batchLost=false;throw new Error("synthetic acknowledgement lost");}return cursor;}};
+await assert.rejects(new Uploader(batchReopened,batchTransport,batchIndexer).flush(),/acknowledgement lost/);
+assert.deepEqual(await batchReopened.pending(),batchPending);
+await new Uploader(batchReopened,batchTransport,batchIndexer).flush();assert.deepEqual(await batchReopened.pending(),[]);
+assert.deepEqual((await batchRecoveredCatalog.list()).map(item=>item.path).sort(),batchPaths);
+for(const op of batchPending){const entry=await (await batchIndexFor(op.fileId)).get(),remote=await transport.revision(entry.revision);assert.equal(remote.operation_id,op.operationId);assert.equal((await decryptMarkdownRevision(key,vault,remote)).content,`synthetic ${entry.path}`);}
 // The experimental folder format is only tested as opaque server data; no
 // existing sync engine is enabled to apply it in this fixture.
 const folderId=crypto.randomUUID(),folderIndexKey=await deriveDeviceKey(root,vault,writerId,"index"),folderIndex=new EncryptedFolderIndex(new MemoryStorage(),folderIndexKey,vault,folderId);
