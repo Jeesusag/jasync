@@ -21,17 +21,22 @@ export class ObsidianMarkdownVault implements MarkdownVault {
   private readonly vault: Vault;
   constructor(vault: Vault) { this.vault = vault; }
   allPaths(): string[] { return this.vault.getAllLoadedFiles().map(file => file.path); }
-  private async ensureParents(path:string):Promise<void>{
-    const parts=path.split("/");parts.pop();let current="";
+  private async ensureParents(path:string):Promise<()=>void>{
+    const parts=path.split("/");parts.pop();let current="";const parents:Array<{path:string;folder:TFolder}>=[];
+    const verify=()=>{for(const parent of parents)if(parent.folder.path!==parent.path || this.vault.getAbstractFileByPath(parent.path)!==parent.folder)throw new Error("Destination folder changed during creation");};
     for(const part of parts){
+      verify();
       current=current?`${current}/${part}`:part;
-      const existing=this.vault.getAbstractFileByPath(current);
+      let existing=this.vault.getAbstractFileByPath(current);
       if(existing && !(existing instanceof TFolder))throw new Error("Destination folder is blocked");
-      if(!existing)await this.vault.createFolder(current);
+      if(!existing){await this.vault.createFolder(current);verify();existing=this.vault.getAbstractFileByPath(current);}
+      if(!(existing instanceof TFolder) || existing.path!==current)throw new Error("Destination folder changed during creation");
+      parents.push({path:current,folder:existing});
     }
+    verify();return verify;
   }
-  async createText(path: string, text: string): Promise<void> {await this.ensureParents(path);await this.vault.create(path,text);}
-  async createBinary(path:string,bytes:Uint8Array<ArrayBuffer>):Promise<void>{await this.ensureParents(path);await this.vault.createBinary(path,bytes.slice().buffer);}
+  async createText(path: string, text: string): Promise<void> {const verify=await this.ensureParents(path);verify();await this.vault.create(path,text);}
+  async createBinary(path:string,bytes:Uint8Array<ArrayBuffer>):Promise<void>{const verify=await this.ensureParents(path);verify();await this.vault.createBinary(path,bytes.slice().buffer);}
   async listBinary():Promise<string[]>{return this.vault.getFiles().map(file=>file.path);}
   async readBinary(path:string):Promise<Uint8Array<ArrayBuffer>>{
     const file=this.vault.getAbstractFileByPath(path);if(!(file instanceof TFile))throw new Error("File is unavailable");

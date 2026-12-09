@@ -30,6 +30,18 @@ test("Obsidian adapter rejects a binary moved while reading",async()=>{
   const api={getAbstractFileByPath:()=>file,readBinary:async()=>{file.path="moved.pdf";return Uint8Array.of(1).buffer;}};
   await assert.rejects(new ObsidianMarkdownVault(api).readBinary("a.pdf"),/moved/);
 });
+test("Obsidian adapter rejects a replaced parent while preparing nested files",async()=>{
+  for(const mode of ["text","binary"]){
+    const parent=new TFolder("parent"),files=new Map([["parent",parent]]);let created=false;
+    const api={getAbstractFileByPath:p=>files.get(p)??null,
+      createFolder:async path=>{files.set(path,new TFolder(path));files.set("parent",new TFolder("parent"));},
+      create:async()=>{created=true;},createBinary:async()=>{created=true;}};
+    const vault=new ObsidianMarkdownVault(api);
+    if(mode==="text")await assert.rejects(vault.createText("parent/child/note.md","synthetic"),/folder changed/);
+    else await assert.rejects(vault.createBinary("parent/child/image.bin",Uint8Array.of(1)),/folder changed/);
+    assert.equal(created,false);
+  }
+});
 test("Obsidian adapter rejects an attachment that grows beyond the limit during reading",async()=>{
   const file=new TFile("a.pdf",1),api={getAbstractFileByPath:()=>file,readBinary:async()=>new ArrayBuffer(16*1024*1024+1)};
   await assert.rejects(new ObsidianMarkdownVault(api).readBinary("a.pdf"),/size limit/);
