@@ -15,5 +15,6 @@ Antes de otra vinculación, inventariar los materiales y copias sintéticas disp
 - `npm audit` y `govulncheck` no informaron vulnerabilidades conocidas en las dependencias consultadas. Esto no constituye una auditoría de seguridad independiente.
 - Las ocho pruebas unitarias Python de respaldo y restauración pasaron; no demuestran recuperación criptográfica completa.
 - `scripts/test-compose.sh` pasó en un proyecto aislado: comprobó persistencia de datos sintéticos tras reiniciar, base sin puerto publicado y API en loopback sin root. Eliminó su propio proyecto y volumen; no verificó el servidor Linux ni el respaldo criptográfico.
+- El nuevo `scripts/test-postgres.sh` pasó en macOS con una base PostgreSQL sintética y efímera: migraciones, almacenamiento, API y administración. Eliminó su proyecto al terminar; no sustituye las pruebas físicas ni el ensayo del servidor Linux.
 
 El paquete local actualizado está en `plugin/dist/jasync/`, ignorado por Git; aún no está instalado ni probado en los dispositivos. Los hashes detectan cambios respecto al archivo de sumas, pero no autentican el paquete.
