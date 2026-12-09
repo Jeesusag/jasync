@@ -28,6 +28,8 @@
 
 - El adaptador también verifica que Obsidian siga asociando la misma instancia de archivo a la ruta después de leer y dentro del callback de edición de texto. Una prueba simuló su sustitución por otra instancia con la misma ruta y verificó que se rechaza; pasaron 506 pruebas, tipos y compilación. Esta comprobación depende del comportamiento del adaptador, no constituye un bloqueo del sistema de archivos y aún no se ha ensayado en Obsidian real.
 
+- Los comandos de revisión, recuperación y registro de rutas capturan fallos síncronos al construir las opciones y liberan su estado de ocupación; un fallo de registro advierte que la operación podría haber quedado en cola. Una prueba de interfaz simulada verificó la recuperación de controles en dos comandos; pasaron 507 pruebas, tipos y compilación. La interfaz real aún debe probarse y las copias instaladas para el ensayo cruzado no se actualizaron.
+
 - El aviso de una vinculación fallida sugiere revisar conexión, certificado y origen permitido sin atribuir una causa concreta ni mostrar el error interno; conserva la indicación de revisar cualquier vínculo pendiente. Una prueba de interfaz simulada verificó el aviso y que no incluya detalles del error. Pasaron 499 pruebas, tipos, compilación y comprobación de checksums del paquete; falta probar la interfaz y el origen real en Obsidian.
 
 - La preparación de una credencial de vinculación limpia su arreglo temporal incluso si falla la generación o codificación; una prueba inyectó un fallo de codificación y comprobó que no se guardó una vinculación pendiente. Pasaron 500 pruebas, tipos y compilación. No garantiza borrar copias internas de JavaScript; el complemento instalado en la bóveda de prueba no se ha actualizado durante la vinculación.

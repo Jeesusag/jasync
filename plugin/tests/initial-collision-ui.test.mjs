@@ -54,6 +54,16 @@ test("uncertain move failure leaves the action available and reports possible qu
   assert.equal(move.disabled,false);assert.equal(plugin.syncRunning,false);assert.match(globalThis.__uiTexts.at(-1),/podría estar en cola/);
 });
 
+test("a synchronous setup failure releases the review controls and busy state",async()=>{
+  const {plugin}=await fixture();plugin.syncOptions=()=>{throw new Error("synthetic setup failure");};
+  const prepare=globalThis.__uiButtons.find(item=>item.label==="Preparar copias");
+  assert.doesNotThrow(()=>prepare.callback());await tick();
+  assert.equal(prepare.disabled,false);assert.equal(plugin.syncRunning,false);assert.match(globalThis.__uiTexts.at(-1),/synthetic setup failure/);
+  const snapshot=plugin.commands.find(command=>command.id==="review-initial-experimental");
+  assert.ok(snapshot);assert.doesNotThrow(()=>snapshot.callback());await tick();
+  assert.equal(plugin.syncRunning,false);assert.match(globalThis.__uiNotices.at(-1),/synthetic setup failure/);
+});
+
 test("notification diagnostic reports authenticated readiness without exposing tickets",async()=>{
   const {plugin}=await fixture(),original=globalThis.WebSocket,sockets=[];
   try{
