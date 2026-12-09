@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- Una prueba sintética desactivó tanto `Uint8Array.toBase64` como `Uint8Array.fromBase64` y verificó codificación, cifrado y recuperación alrededor de límites de bloque. Otro ensayo recuperó un adjunto de 16 MiB en Node 26.13.0: tardó 270 ms y terminó con 160 MiB adicionales de RSS, sin medir pico. No ejecuta Obsidian ni demuestra rendimiento o compatibilidad en móviles.
+
 - La codificación nueva de adjuntos también se comparó con el formato anterior desactivando `Uint8Array.toBase64`: las pruebas cubren límites de bloque, padding y rutas Unicode. Un ensayo sintético separado de 16 MiB reconstruyó los bytes con esa ruta alternativa en Node 26.13.0; duró 289 ms y terminó con 204 MiB más de RSS, incluyendo la comparación completa. No mide pico ni demuestra compatibilidad o rendimiento en WebViews móviles.
 
 - La preparación de adjuntos codifica Base64 por fragmentos directamente al búfer cifrable, sin construir cadenas completas intermedias de Base64 y JSON. Pruebas comparan los bytes exactos del formato anterior en límites de bloque y rutas Unicode; pasaron 487 pruebas, tipos, compilación e integración con PostgreSQL aislado. Una ejecución sintética de 16 MiB en Node 26.13.0 tardó 568 ms y terminó con 299 MiB adicionales de RSS: no mide el pico ni demuestra una mejora controlada o viabilidad móvil; el consumo sigue alto.

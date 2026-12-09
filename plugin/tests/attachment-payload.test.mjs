@@ -12,18 +12,26 @@ test("chunked attachment encoding preserves the existing JSON wire bytes",()=>{
     assert.deepEqual(encodeAttachment(path,bytes),expected);
   }
 });
-test("attachment encoding remains compatible without native Uint8Array Base64",()=>{
+test("attachment encoding and decoding work without native Uint8Array Base64",async()=>{
   const original=Object.getOwnPropertyDescriptor(Uint8Array.prototype,"toBase64");
+  const originalDecoder=Object.getOwnPropertyDescriptor(Uint8Array,"fromBase64");
   try{
     Object.defineProperty(Uint8Array.prototype,"toBase64",{value:undefined,configurable:true});
+    Object.defineProperty(Uint8Array,"fromBase64",{value:undefined,configurable:true});
     for(const size of [0,1,2,24575,24576,24577,49153]){
       const path="móvil/archivo-é.bin",bytes=Uint8Array.from({length:size},(_,i)=>i%256);
       const expected=new TextEncoder().encode(JSON.stringify({version:2,type:"attachment",path,content:Buffer.from(bytes).toString("base64")}));
       const encoded=encodeAttachment(path,bytes);assert.deepEqual(encoded,expected);
       assert.deepEqual(decodeAttachment(encoded).bytes,bytes);
+      if(size===24577){
+        const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+        const envelope=await seal(key,context,encoded),opened=await open(key,context,envelope);
+        assert.deepEqual(decodeAttachment(opened).bytes,bytes);opened.fill(0);
+      }
     }
   }finally{
     if(original)Object.defineProperty(Uint8Array.prototype,"toBase64",original);else delete Uint8Array.prototype.toBase64;
+    if(originalDecoder)Object.defineProperty(Uint8Array,"fromBase64",originalDecoder);else delete Uint8Array.fromBase64;
   }
 });
 test("binary payload round-trips every byte through authenticated encryption",async()=>{
