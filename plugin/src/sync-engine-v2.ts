@@ -20,7 +20,10 @@ import { bootstrapSnapshotV2,checkSnapshotCheckpointV2,snapshotPendingV2,verifyS
 import { checkInitialQueuedPathsV2,checkQueuedTargetV2 } from "./preflight-initial.ts";
 import { enqueueLocalMarkdown } from "./local-upload.ts";
 import { enqueueAttachment } from "./local-attachment.ts";
-import { scanMarkdown } from "./scan.ts";
+import { enqueueReviewedFolderOperation } from "./local-folder-operation.ts";
+import { verifyResolvedFolderPath } from "./folder-path-check.ts";
+import { collisionKey } from "./paths.ts";
+import { excludedPath,scanMarkdown } from "./scan.ts";
 import { LocalScanReviewError } from "./local-scan-review.ts";
 import { scanAttachments } from "./scan-attachments.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
@@ -44,7 +47,7 @@ import type { SyncEngineOptions } from "./sync-engine";
 import type { MarkdownVault } from "./apply-markdown";
 import type { BinaryVault } from "./indexed-attachment-applier";
 
-export type SyncV2Options=Omit<SyncEngineOptions,"transport"> & {transport:TransportV2;folderSource:FolderPathSource};
+export type SyncV2Options=Omit<SyncEngineOptions,"transport"> & {transport:TransportV2;folderSource:FolderPathSource;queueEmptyFolders?:boolean};
 export class FolderReviewRequired extends Error{
   constructor(){super("Folder revision requires explicit review");this.name="FolderReviewRequired";}
 }
@@ -203,6 +206,40 @@ async function runSyncV2(options:SyncV2Options):Promise<void>{
       const binaryPlan=binary?await scanAttachments(binary.source,catalog,indexFor,configDir,pendingPaths):null;check();
       if(binaryPlan?.missing.length)throw new LocalScanReviewError("attachments",binaryPlan.missing.map(path=>({path,reason:"missing"})));
       if(binaryPlan?.newPaths.length && !options.approveNew)throw new Error("New attachments require approval");
+      // Opt-in only for the experimental v2 engine. Folder application and
+      // protocol transition are not yet available to the product UI.
+      let newFolders:string[]=[];
+      if(options.queueEmptyFolders){
+        if(deferredPaths.length)throw new Error("Observed path changes require reconciliation before folder scan");
+        const snapshot=await options.folderSource.listEntries();check();
+        if(!Array.isArray(snapshot) || snapshot.length>10000)throw new Error("Vault scan limit exceeded");
+        const ancestors=new Set<string>();
+        for(const item of snapshot){
+          if(!item || typeof item.path!=="string" || (item.kind!=="file" && item.kind!=="folder") || item.path.length>4096 || item.path.includes("\0"))throw new Error("Invalid vault path snapshot");
+          if(item.path==="" || item.path==="/")continue;
+          if(item.path.startsWith("/") || item.path.includes("\\") || item.path.split("/").some(part=>!part || part==="." || part===".."))throw new Error("Invalid vault path snapshot");
+          const key=item.path.normalize("NFC").toLowerCase();let slash=key.indexOf("/");
+          while(slash!==-1){ancestors.add(key.slice(0,slash));slash=key.indexOf("/",slash+1);}
+        }
+        const candidates=snapshot.filter(item=>item.kind==="folder" && item.path!=="" && item.path!=="/" && !excludedPath(item.path,configDir));
+        const tracked=new Map(entries.map(entry=>[collisionKey(entry.path,configDir),entry]));
+        for(const item of candidates){
+          const key=collisionKey(item.path,configDir),existing=tracked.get(key);
+          if(existing && (existing.kind!=="folder" || existing.path!==item.path))throw new Error("Folder path collision requires review");
+          if(existing)continue;
+          // Count excluded descendants too: a folder containing only excluded
+          // files is not empty and must never be represented as such.
+          if(ancestors.has(key))continue;
+          await verifyResolvedFolderPath(options.folderSource,{version:4,type:"folder",action:"create",path:item.path},configDir,true);check();
+          newFolders.push(item.path);
+        }
+        if(newFolders.length && !options.approveNew)throw new Error("New folders require approval");
+      }
+      for(const path of newFolders){
+        check();const observedNow=await pathJournal.snapshot(),lockedNow=await locked.snapshot();check();
+        if(observedNow.overflowed || observedNow.events.length || lockedNow.dirty)throw new Error("Observed path changes require reconciliation before folder scan");
+        await enqueueReviewedFolderOperation(folderOptions,{version:4,type:"folder",action:"create",path},2);
+      }
       for(const path of [...newPaths,...plan.modified.filter(item=>!pendingIds.has(item.fileId)).map(item=>item.path)]){check();await enqueueLocalMarkdown(source,catalog,indexFor,journal,contentKey,vaultId,path,options.approveNew,configDir,{deviceId});}
       if(binary && binaryPlan){for(const path of [...binaryPlan.newPaths,...binaryPlan.modified]){check();await enqueueAttachment(binary.source,catalog,indexFor,journal,contentKey,vaultId,path,options.approveNew,configDir,{deviceId});}}
     }

@@ -50,6 +50,43 @@ async function fixture(){
   return {options,storage,stores,files,folders,revisions,key,transport,folderSource};
 }
 
+test("v2 optionally queues an empty nested folder and reuses its identity",async()=>{
+  const f=await fixture();f.folders.add("parent");f.folders.add("parent/empty");
+  await syncV2(f.options);assert.equal(f.revisions.length,0);
+  await syncV2({...f.options,queueEmptyFolders:true});
+  assert.equal(f.revisions.length,1);assert.equal(f.revisions[0].payload_format,4);
+  const operation=await previewFolderRevision(await f.key(device,"content"),vault,f.revisions[0]);
+  assert.equal(operation.operation.path,"parent/empty");assert.equal(operation.operation.action,"create");
+  await syncV2({...f.options,queueEmptyFolders:true});assert.equal(f.revisions.length,1);
+});
+
+test("v2 requires approval and preserves work when an empty folder becomes nonempty",async()=>{
+  const f=await fixture();f.folders.add("empty");
+  await assert.rejects(syncV2({...f.options,queueEmptyFolders:true,approveNew:false}),/New folders require approval/);
+  assert.equal(f.revisions.length,0);
+  let scans=0;const source={listEntries:async()=>{scans++;if(scans===3)f.files.set("empty/new.md","synthetic");return f.folderSource.listEntries();}};
+  await assert.rejects(syncV2({...f.options,folderSource:source,queueEmptyFolders:true}),/contents require review/);
+  assert.equal(f.revisions.length,0);assert.equal(f.files.get("empty/new.md"),"synthetic");
+  assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[]);
+});
+
+test("v2 does not treat excluded descendants as empty folders",async()=>{
+  const f=await fixture();f.folders.add("has-hidden");f.files.set("has-hidden/.DS_Store","synthetic");
+  await syncV2({...f.options,queueEmptyFolders:true});assert.equal(f.revisions.length,0);
+});
+
+test("v2 retries an automatically queued folder after losing its acknowledgement",async()=>{
+  const f=await fixture();f.folders.add("empty");
+  const submit=f.transport.submitConditional;let lost=true;
+  f.transport.submitConditional=async(op,cut)=>{const cursor=await submit(op,cut);if(lost){lost=false;throw new NetworkError();}return cursor;};
+  await assert.rejects(syncV2({...f.options,queueEmptyFolders:true}),NetworkError);
+  const pending=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();
+  assert.equal(pending.length,1);assert.equal(f.revisions.length,1);
+  await syncV2({...f.options,queueEmptyFolders:true});
+  assert.equal(f.revisions.length,1);assert.equal(f.revisions[0].operation_id,pending[0].operationId);
+  assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[]);
+});
+
 test("v2 holds new notes while a tracked attachment is missing",async()=>{
   const f=await fixture();
   f.files.set("attachment.pdf",Uint8Array.of(1,2,3));
