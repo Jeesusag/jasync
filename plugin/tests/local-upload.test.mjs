@@ -53,6 +53,15 @@ test("failure during batch preparation leaves every note out of the queue",async
   await assert.rejects(enqueueNewMarkdownBatch(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,paths,true),/read failure/);
   assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
 });
+test("a path removed or colliding during batch preparation prevents the group from being queued",async()=>{
+  for(const change of ["removed","collision"]){
+    const s=await setup();let paths=["a.md","b.md"],reads=0,listings=0;
+    s.source.list=async()=>{listings++;return [...paths];};
+    s.source.readText=async()=>{if(++reads===1)paths=change==="removed"?["b.md"]:[...paths,"A.md"];return "synthetic";};
+    await assert.rejects(enqueueNewMarkdownBatch(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,["a.md","b.md"],true),/unavailable or ambiguous/);
+    assert.equal(listings,2);assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
+  }
+});
 test("new oversized notes and move destinations do not enter the journal",async()=>{
   const s=await setup(),path="界".repeat(85)+".md";s.source.list=async()=>[path];
   await assert.rejects(enqueueLocalMarkdown(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,path,true),/UTF-8 byte limit/);

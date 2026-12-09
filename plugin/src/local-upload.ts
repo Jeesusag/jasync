@@ -23,9 +23,28 @@ export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedC
  * catalog adoption; a partially completed call remains recoverable. */
 export async function enqueueNewMarkdownBatch(source:LocalSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,input:readonly string[],approveNew:boolean,configDir=".obsidian",v2?:{deviceId:string},isActive:()=>boolean=()=>true):Promise<void>{
   const paths=[...input];if(!paths.length || paths.length>16 || new Set(paths).size!==paths.length)throw new Error("Invalid note batch");
+  const desired=new Set(paths.map(path=>collisionKey(path,configDir)));
+  const listMatches=async()=>{
+    const listed=await source.list();if(listed.length>10000)throw new Error("Vault scan limit exceeded");const all=[...listed];
+    const groups=new Map<string,string[]>();
+    let scanned=0;
+    for(const existing of all){
+      if(++scanned%512===0){await new Promise<void>(resolve=>setTimeout(resolve,0));if(!isActive())throw new Error("Sync session closed");}
+      let key:string;try{key=collisionKey(existing.normalize("NFC"),configDir);}catch{continue;}
+      if(desired.has(key)){const matches=groups.get(key)??[];matches.push(existing);groups.set(key,matches);}
+    }
+    return groups;
+  };
+  if(!isActive())throw new Error("Sync session closed");
+  const initial=await listMatches();if(!isActive())throw new Error("Sync session closed");
   let prepared:Array<{operation:PendingOperation;path:string}>=[],ciphertextChars=0;
   const flush=async()=>{
     if(!prepared.length)return;if(!isActive())throw new Error("Sync session closed");
+    const current=await listMatches();if(!isActive())throw new Error("Sync session closed");
+    for(const item of prepared){
+      const matches=current.get(collisionKey(item.path,configDir))??[];
+      if(matches.length!==1 || matches[0]!==item.path)throw new Error("File unavailable or ambiguous during batch preparation");
+    }
     await journal.enqueueBatch(prepared.map(item=>item.operation));
     if(!isActive())throw new Error("Sync session closed");
     await catalog.adoptBatch(prepared.map(item=>({fileId:item.operation.fileId,path:item.path})));
@@ -33,7 +52,8 @@ export async function enqueueNewMarkdownBatch(source:LocalSource,catalog:Encrypt
   };
   for(const path of paths){
     if(!isActive())throw new Error("Sync session closed");
-    const item=await prepareLocalMarkdown(source,catalog,indexFor,journal,key,vaultId,path,approveNew,configDir,v2);
+    const selected:LocalSource={list:async()=>[...(initial.get(collisionKey(path,configDir))??[])],readText:name=>source.readText(name)};
+    const item=await prepareLocalMarkdown(selected,catalog,indexFor,journal,key,vaultId,path,approveNew,configDir,v2);
     if(!item || item.operation.baseRevision!=="0")throw new Error("New note changed during batch preparation");
     if(ciphertextChars && ciphertextChars+item.operation.ciphertext.length>2_000_000)await flush();
     prepared.push(item);ciphertextChars+=item.operation.ciphertext.length;
