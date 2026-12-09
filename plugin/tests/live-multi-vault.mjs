@@ -1,0 +1,68 @@
+// Isolated integration fixture: all identities, keys and content are synthetic.
+import assert from "node:assert/strict";
+import { LinkCoordinator } from "../src/link.ts";
+import { Transport } from "../src/transport.ts";
+import { createRecovery, recoverMasterKey } from "../src/recovery.ts";
+import { importVaultRoot, deriveDeviceKey } from "../src/key-derivation.ts";
+import { seal } from "../src/crypto.ts";
+import { decryptMarkdownRevision } from "../src/apply-revision.ts";
+import { probeNotifications } from "../src/notification-probe.ts";
+
+const url=process.env.JASYNC_MULTI_URL;
+const inputs=JSON.parse(process.env.JASYNC_MULTI_FIXTURES);
+const requester=async r=>{
+  const response=await fetch(r.url,{method:r.method,headers:r.headers,body:r.body,redirect:"error"});
+  return {status:response.status,text:await response.text()};
+};
+class Secrets{values=new Map();getSecret(id){return this.values.get(id)??null;}setSecret(id,value){this.values.set(id,value);}}
+class Settings{value=null;async get(){return this.value;}async save(value){this.value=value;}}
+const b64=bytes=>btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(""));
+const clients=[];
+for(const [index,item] of inputs.entries()){
+  const primary=new Transport(url,item.vault,item.token,requester,true,item.device);
+  const recovery=await createRecovery(item.vault);
+  await primary.storeRecovery(recovery.envelope);
+  const secrets=new Secrets(),settings=new Settings();let lose=true;
+  const coordinator=new LinkCoordinator(secrets,settings,async r=>{
+    assert.ok(r.url.includes(`/v1/vaults/${item.vault}/pair/redeem-retryable`));
+    const result=await requester(r);
+    if(lose){lose=false;throw new Error("simulated lost acknowledgement");}
+    return result;
+  });
+  await assert.rejects(coordinator.link(url,item.code,true,item.vault),/result is unknown/);
+  assert.equal(await coordinator.recoverPending(coordinator.pendingLink()),null);
+  const link=await coordinator.recoverPending(coordinator.pendingLink());
+  assert.equal(link.vaultId,item.vault);
+  const secondary=new Transport(url,item.vault,secrets.getSecret(link.secretId),requester,true,link.deviceId);
+  const recovered=await recoverMasterKey(recovery.code,await secondary.recovery(),item.vault);
+  assert.ok(recovered.every((value,i)=>value===recovery.masterKey[i]));
+  const root=await importVaultRoot(recovered);
+  const key=await deriveDeviceKey(root,item.vault,item.device,"content");
+  recovered.fill(0);
+  const context={vaultId:item.vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"};
+  const content=`synthetic-person-${index}`,path=`synthetic-${index}.md`;
+  const sealed=await seal(key,context,new TextEncoder().encode(JSON.stringify({version:1,path,content})));
+  const operation={operationId:context.operationId,fileId:context.fileId,baseRevision:"0",kind:"put",protocolVersion:1,nonce:b64(sealed.nonce),ciphertext:b64(sealed.ciphertext)};
+  const cursor=await primary.submit(operation);
+  assert.equal(cursor,"1");
+  const changes=await secondary.changes("0");
+  assert.equal(changes.length,1);
+  assert.deepEqual(await decryptMarkdownRevision(key,item.vault,changes[0]),{path,content});
+  const history=await secondary.history(context.fileId);
+  assert.equal(history.length,1);
+  await probeNotifications(secondary,address=>new WebSocket(address),()=>true);
+  clients.push({item,primary,secondary,recovery,key,revision:changes[0],operation});
+}
+for(const [i,client] of clients.entries()){
+  const other=clients[1-i];
+  const forbidden=new Transport(url,client.item.vault,other.item.token,requester,true,other.item.device);
+  await assert.rejects(forbidden.changes("0"),error=>error.status===401);
+  await assert.rejects(forbidden.snapshot(),error=>error.status===401);
+  await assert.rejects(forbidden.submit(client.operation),error=>error.status===401);
+  await assert.rejects(forbidden.recovery(),error=>error.status===401);
+  await assert.rejects(forbidden.history(client.revision.file_id),error=>error.status===401);
+  await assert.rejects(probeNotifications(forbidden,address=>new WebSocket(address),()=>true));
+  await assert.rejects(recoverMasterKey(other.recovery.code,await client.secondary.recovery(),client.item.vault));
+  await assert.rejects(decryptMarkdownRevision(other.key,client.item.vault,client.revision));
+  client.recovery.masterKey.fill(0);
+}

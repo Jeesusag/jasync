@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -17,6 +18,75 @@ import (
 	"jasync/server/internal/store"
 	"jasync/server/migrations"
 )
+
+func TestTwoTypeScriptVaultsWithPostgres(t *testing.T) {
+	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires isolated PostgreSQL and Node 24")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err = migrations.Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	db := store.Store{DB: pool}
+	fixtures := make([]map[string]string, 2)
+	for i, vault := range []string{"a1100000-0000-4000-8000-000000000001", "a1100000-0000-4000-8000-000000000002"} {
+		device := []string{"a1200000-0000-4000-8000-000000000001", "a1200000-0000-4000-8000-000000000002"}[i]
+		token := make([]byte, 32)
+		if _, err = rand.Read(token); err != nil {
+			t.Fatal(err)
+		}
+		if err = db.Bootstrap(ctx, vault, device, token); err != nil {
+			t.Fatal(err)
+		}
+		code, err := db.IssuePairing(ctx, vault, device)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixtures[i] = map[string]string{"vault": vault, "device": device, "token": base64.RawURLEncoding.EncodeToString(token), "code": base64.RawURLEncoding.EncodeToString(code)}
+		clear(token)
+		clear(code)
+	}
+	server := httptest.NewServer((API{Backend: db}).Handler())
+	defer server.Close()
+	payload, err := json.Marshal(fixtures)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, "node", "../../../plugin/tests/live-multi-vault.mjs")
+	cmd.Env = append(os.Environ(), "JASYNC_MULTI_URL="+server.URL, "JASYNC_MULTI_FIXTURES="+string(payload))
+	// Do not print child output: credentials and recovery codes are synthetic
+	// but must not enter test logs if an assertion unexpectedly renders them.
+	if err = cmd.Run(); err != nil {
+		t.Fatalf("synthetic multi-vault client failed: %v", err)
+	}
+	for _, item := range fixtures {
+		var count int
+		if err = pool.QueryRow(ctx, `SELECT count(*) FROM devices WHERE vault_id=$1 AND revoked_at IS NULL`, item["vault"]).Scan(&count); err != nil || count != 2 {
+			t.Fatalf("device count %d: %v", count, err)
+		}
+	}
+	if err = db.Revoke(ctx, fixtures[0]["vault"], fixtures[0]["device"]); err != nil {
+		t.Fatal(err)
+	}
+	for i, item := range fixtures {
+		token, err := base64.RawURLEncoding.DecodeString(item["token"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, authErr := db.Authenticate(ctx, item["vault"], token)
+		clear(token)
+		if (i == 0 && authErr != store.ErrUnauthorized) || (i == 1 && authErr != nil) {
+			t.Fatalf("revocation isolation: %v", authErr)
+		}
+	}
+}
 
 func TestTypeScriptDivergentHistoriesWithPostgres(t *testing.T) {
 	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
