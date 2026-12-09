@@ -2,7 +2,7 @@
 
 Jasync sigue siendo experimental. No usar bóvedas reales ni exponer el servidor públicamente.
 
-- Para evitar que el intercambio sintético provoque una colisión consigo mismo, el ciclo nuevo reconoce esa nota solo cuando coinciden su revisión cifrada, la huella del diario sintético, el catálogo y el índice autenticados, y el contenido local sigue intacto. Una prueba sintética conserva la detención ante cambios locales, ausencia de pruebas o huella distinta. La Mac de prueba todavía usa el paquete anterior y se recuperó mediante respaldo manual; el ajuste nuevo no se ha probado en Obsidian ni en dispositivos físicos.
+- Para evitar que el intercambio sintético provoque una colisión consigo mismo, los ciclos nuevos de ambos protocolos reconocen esa nota solo cuando coinciden su revisión cifrada, la huella del diario sintético, el catálogo y el índice autenticados, y el contenido local sigue intacto. Solo se conserva la huella de la última revisión sintética: pruebas anteriores aún pueden requerir revisión manual. Pruebas sintéticas conservan la detención ante cambios locales, ausencia de pruebas o huella distinta. La Mac de prueba todavía usa el paquete anterior y se recuperó mediante respaldo manual; el ajuste nuevo no se ha probado en Obsidian ni en dispositivos físicos.
 
 - La exclusión por bóveda y dispositivo dentro del proceso también cubre la resolución manual de notas, revisión de adjuntos y preparación de cambios de ruta. Pruebas mantienen un ciclo o revisión en espera y comprueban que otra acción no abra los diarios hasta que termine; las recuperaciones internas anidadas siguen funcionando. Otras acciones manuales y procesos o ventanas separados aún necesitan coordinación.
 

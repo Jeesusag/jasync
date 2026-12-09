@@ -58,6 +58,26 @@ test("separate engine and migration calls cannot concurrently open the same devi
   unblock();await assert.rejects(first,/synthetic preflight failure/);
   f.transport.requireSyncCapabilities=async()=>{throw new Error("lease released");};await assert.rejects(syncV2(f.options),/lease released/);
 });
+test("v2 initial snapshot recognizes only an unchanged probe with matching local evidence",async()=>{
+  for(const mode of ["valid","edited","missing-proof","different-anchor"]){
+    const f=await fixture(),id=crypto.randomUUID(),path=`jasync-test-${id}.md`,content="Nota sintética de prueba de Jasync.\n",key=await f.key(device,"content");
+    const op=await sealPendingEnvelope(key,{vaultId:vault,fileId:id,operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode(JSON.stringify({version:1,path,content})));
+    await f.transport.submit(op);const revision=f.revisions[0];f.files.set(path,mode==="edited"?"human edit":content);
+    if(mode!=="missing-proof"){
+      const indexKey=await f.key(device,"index"),catalogKey=await f.key(device,"catalog");
+      const index=new EncryptedIndex(f.storage(`syn-idx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id),catalog=new EncryptedCatalog(f.storage(`syn-cat-${suffix}`),catalogKey,vault,device);
+      await index.put({fileId:id,revision:"1",path,content},null);await catalog.adopt(id,path);
+      const incoming=await DownloadJournal.load(f.storage(`syn-in-${suffix}`));await incoming.stage(mode==="different-anchor"?{...revision,operation_id:crypto.randomUUID()}:revision);await incoming.commit("1");
+    }
+    if(mode==="valid"){
+      await syncV2(f.options);assert.equal(f.files.get(path),content);assert.equal(f.revisions.length,1);
+      assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot().cursor,"1");
+    }else{
+      await assert.rejects(syncV2(f.options),/ruta inicial|Synthetic probe changed/);
+      assert.equal(f.files.get(path),mode==="edited"?"human edit":content);assert.equal(f.revisions.length,1);
+    }
+  }
+});
 
 test("v2 cycle uploads files, verifies their bases and resumes incremental sync",async()=>{
   const f=await fixture();f.files.set("note.md","synthetic note");f.files.set("file.bin",Uint8Array.of(1,2,3));
