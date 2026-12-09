@@ -36,7 +36,7 @@ Revisión iniciada el 5 de diciembre y actualizada parcialmente el 8 de diciembr
 | AC-16 | Pendiente: rotación y distribución de claves. |
 | AC-17 | Parcial: Compose aislado, reinicio de base y persistencia sintética en macOS; faltan actualización desde checkout limpio y verificación en servidor. |
 | AC-18 | Parcial: respaldo y restauración sintéticos hasta el esquema 013, incluidas etiquetas y reintentos versión 2 y acceso con rol limitado a bases restauradas; faltan recuperación criptográfica completa del formato nuevo, cambio de servicio y operación real. |
-| AC-19 | Parcial: validación de rutas y colisiones; faltan enlaces simbólicos y pruebas reales entre plataformas. |
+| AC-19 | Parcial: validación de rutas y colisiones, incluidos archivos que bloquean rutas descendientes en el inventario inicial; faltan serialización entre dispositivos, enlaces simbólicos y pruebas reales entre plataformas. |
 | AC-20 | Parcial: workflow prepara artefacto experimental con checksums; faltan ejecución remota del workflow y auditoría de secretos/dependencias. |
 | AC-21 | Pendiente: iOS/iPadOS físico, instalación y ciclo de vida. |
 | AC-22 | Pendiente: Mac y Windows físicos, instalación y actualización cruzadas. |

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findInitialQueuedCollisionV2,checkInitialQueuedPathsV2 } from "../src/preflight-initial.ts";
+import { findInitialQueuedCollision,findInitialQueuedCollisionV2,checkInitialQueuedPathsV2 } from "../src/preflight-initial.ts";
 import { sealFolderOperationV2 } from "../src/folder-operation.ts";
 import { sealPendingEnvelope } from "../src/pending-envelope.ts";
 
@@ -25,4 +25,26 @@ test("v2 initial inventory authenticates file contents before comparing paths",a
   assert.equal(found.path,"note.md");assert.equal(found.kind,"file");
   await assert.rejects(findInitialQueuedCollisionV2(vault,".obsidian",pending,catalog("note.md"),source({...r,payload_format:2}),async()=>key,check));
   assert.equal(await findInitialQueuedCollisionV2(vault,".obsidian",[{fileId:remoteId,baseRevision:"0"}],{list:async()=>[{fileId:remoteId,path:"note.md"}]},source(r),async()=>key,check),null);
+});
+
+test("initial inventory detects file ancestors but permits actual folder ancestry",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const note=await sealPendingEnvelope(key,{vaultId:vault,fileId:remoteId,operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"root.md","content":"synthetic"}'),{deviceId:device,payloadFormat:1});
+  const r=revision(note);
+  const child=await findInitialQueuedCollisionV2(vault,".obsidian",pending,catalog("ROOT.md/child.md"),source(r),async()=>key,check);
+  assert.equal(child.localFileId,localId);assert.equal(child.path,"root.md");
+  assert.ok(await findInitialQueuedCollisionV2(vault,".obsidian",pending,{list:async()=>[{fileId:localId,path:"root.md/sub",kind:"folder"}]},source(r),async()=>key,check));
+  assert.equal(await findInitialQueuedCollisionV2(vault,".obsidian",pending,catalog("root.md-other/child.md"),source(r),async()=>key,check),null);
+  const folder=await sealFolderOperationV2(key,vault,device,remoteId,"0",{version:4,type:"folder",action:"create",path:"root/child"});
+  const ancestor=await findInitialQueuedCollisionV2(vault,".obsidian",pending,catalog("root"),source(revision(folder)),async()=>key,check);
+  assert.equal(ancestor.localFileId,localId);assert.equal(ancestor.kind,"folder");
+  assert.equal(await findInitialQueuedCollisionV2(vault,".obsidian",pending,{list:async()=>[{fileId:localId,path:"root",kind:"folder"}]},source(revision(folder)),async()=>key,check),null);
+  const parentFolder=await sealFolderOperationV2(key,vault,device,remoteId,"0",{version:4,type:"folder",action:"create",path:"root"});
+  assert.equal(await findInitialQueuedCollisionV2(vault,".obsidian",pending,catalog("root/child.md"),source(revision(parentFolder)),async()=>key,check),null);
+  const nested=await sealPendingEnvelope(key,{vaultId:vault,fileId:remoteId,operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"root/note.md","content":"synthetic"}'),{deviceId:device,payloadFormat:1});
+  assert.equal(await findInitialQueuedCollisionV2(vault,".obsidian",pending,{list:async()=>[{fileId:localId,path:"root",kind:"folder"}]},source(revision(nested)),async()=>key,check),null);
+  const legacy=await sealPendingEnvelope(key,{vaultId:vault,fileId:remoteId,operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"root.md","content":"synthetic"}'));
+  const old=revision(legacy);delete old.payload_format;
+  const legacyConflict=await findInitialQueuedCollision(vault,".obsidian",pending,catalog("root.md/child.md"),source(old),async()=>key,check);
+  assert.equal(legacyConflict.localFileId,localId);
 });

@@ -170,3 +170,8 @@ const competing=await sealPendingEnvelope(key,{vaultId:vault,fileId:crypto.rando
 assert.equal(await transport.submit(competing),"6");
 await assert.rejects(syncV2(engineOptions),/colisión inicial/);
 assert.deepEqual(await (await OperationJournal.load(engineStorage(`out-${suffix}`))).pending(),pendingOffline);assert.equal(engineFiles.get("offline.md"),"local offline");assert.deepEqual(await transport.changes("6"),[]);
+const nestedCatalog=new EncryptedCatalog(empty(),catalogKey,vault,device,".obsidian",true),nestedQueue=await OperationJournal.load(empty());
+const nested=await sealPendingEnvelope(key,{vaultId:vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"offline.md/child.md","content":"synthetic"}'),{deviceId:device,payloadFormat:1});
+await nestedCatalog.adopt(nested.fileId,"offline.md/child.md");await nestedQueue.enqueue(nested);
+await assert.rejects(checkInitialQueuedPathsV2(vault,".obsidian",await nestedQueue.pending(),nestedCatalog,transport,async()=>key,()=>{}),/colisión inicial/);
+assert.deepEqual(await nestedQueue.pending(),[nested]);
