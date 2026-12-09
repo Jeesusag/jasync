@@ -9,6 +9,16 @@ export class PairingSettings extends PluginSettingTab {
     const {containerEl}=this;containerEl.empty();
     new Setting(containerEl).setName("Jasync experimental").setHeading();
     if(this.plugin.linkCorrupt){containerEl.createEl("p",{text:"La configuración está dañada o es incompatible. No se modificará automáticamente."});return;}
+    if(this.plugin.settingsReviewRequired){
+      const link=this.plugin.deviceLink;
+      containerEl.createEl("p",{text:"Una escritura de configuración no se confirmó. La sincronización está pausada. Revisa los valores cargados y cualquier vinculación pendiente antes de confirmar. Si los datos no coinciden, recarga y vuelve a revisar; no borres las credenciales."});
+      containerEl.createEl("p",{text:link?`Servidor: ${link.serverUrl}. Bóveda: ${link.vaultId}. Dispositivo: ${link.deviceId}. Sincronización automática: ${this.plugin.autoSync?"activada":"desactivada"}. Adjuntos: ${this.plugin.attachmentsEnabled?"activados":"desactivados"}.`:"No hay dispositivo vinculado en la configuración cargada."});
+      try{const pending=this.plugin.pendingPairing();if(pending)containerEl.createEl("p",{text:`Hay una vinculación pendiente para ${pending.serverUrl}, dispositivo ${pending.deviceId}; se conservará para revisión.`});}catch{containerEl.createEl("p",{text:"No se pudo leer la vinculación pendiente; conserva el almacén de secretos y revisa su estado."});return;}
+      new Setting(containerEl).addButton(button=>button.setButtonText("Confirmar revisión de configuración").onClick(()=>{
+        button.setDisabled(true);void this.plugin.confirmSettingsReview().then(()=>{new Notice("Jasync: revisión confirmada; la sincronización permanece pausada.",10000);this.display();})
+          .catch(()=>{new Notice("Jasync: no se pudo confirmar la revisión. Conserva la configuración y los diarios; recarga y revisa el almacenamiento.",15000);button.setDisabled(false);});
+      }));return;
+    }
     let pending:ReturnType<JasyncPlugin["pendingPairing"]>;
     try{pending=this.plugin.pendingPairing();}catch{containerEl.createEl("p",{text:"No se pudo leer la vinculación pendiente. Revisa el almacén de secretos antes de continuar."});return;}
     if(pending){

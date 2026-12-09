@@ -40,6 +40,11 @@ function validLink(value:unknown):value is DeviceLink {
   const link=value as Record<string,unknown>;
   return Object.keys(link).sort().join(",")==="deviceId,secretId,serverUrl,vaultId" && typeof link.serverUrl==="string" && typeof link.vaultId==="string" && deviceID.test(link.vaultId) && typeof link.deviceId==="string" && deviceID.test(link.deviceId) && link.secretId===`jasync-${link.deviceId.replace(/-/g,"")}`;
 }
+function sameSettings(value:unknown,link:DeviceLink,autoSync:boolean,attachmentsEnabled:boolean):boolean{
+  if(!value || typeof value!=="object" || Array.isArray(value))return false;
+  const saved=value as Record<string,unknown>,actual=saved.deviceLink;
+  return Object.keys(saved).sort().join(",")==="attachmentsEnabled,autoSync,deviceLink,version" && saved.version===1 && saved.autoSync===autoSync && saved.attachmentsEnabled===attachmentsEnabled && validLink(actual) && actual.serverUrl===link.serverUrl && actual.vaultId===link.vaultId && actual.deviceId===link.deviceId && actual.secretId===link.secretId;
+}
 
 // Fetch refuses redirects before credentials can be forwarded to another origin.
 // It uses browser CORS; Obsidian requestUrl does not expose a redirect policy.
@@ -102,20 +107,28 @@ export default class JasyncPlugin extends Plugin {
   private notifications:LiveNotifications|null=null;
   private settingsWrites:Promise<void>=Promise.resolve();
   private settingsFault=false;
+  private settingsReady=false;
+  private settingsGuard:LockedPathGuard|null=null;
 
   /** Serialize the complete settings record, including pairing, so concurrent
    * changes cannot overwrite one another with stale values. A rejected write
    * may still have reached disk; do not continue with uncertain settings. */
   private updateSettings(change:()=>Promise<void>):Promise<void>{
     const task=this.settingsWrites.then(async()=>{
-      if(this.settingsFault)throw new Error("La configuración requiere revisión y recarga");
+      if(!this.settingsReady || this.settingsFault)throw new Error("La configuración requiere revisión y recarga");
       await change();
     });
     this.settingsWrites=task.then(()=>undefined,()=>undefined);
     return task;
   }
   private async persistSettings(link:DeviceLink,autoSync:boolean,attachmentsEnabled:boolean):Promise<void>{
-    try{await this.saveData({version:1,deviceLink:link,autoSync,attachmentsEnabled});}
+    try{
+      const guard=this.settingsGuard;if(!guard)throw new Error("Settings guard unavailable");
+      await guard.observe();const marker=await guard.snapshot();
+      await this.saveData({version:1,deviceLink:link,autoSync,attachmentsEnabled});
+      if(!sameSettings(await this.loadData(),link,autoSync,attachmentsEnabled))throw new Error("Settings readback differs");
+      await guard.acknowledge(marker.generation);
+    }
     catch(error){
       this.settingsFault=true;this.autoPaused=true;this.statusMessage="Configuración requiere revisión";
       this.stopNotifications();this.renderStatus();throw error;
@@ -127,9 +140,13 @@ export default class JasyncPlugin extends Plugin {
     this.app.workspace.onLayoutReady(()=>{this.layoutReady=true;this.scheduleAutoSync();});
     const saved:unknown=await this.loadData();
     if(saved!==null && saved!==undefined) {
-      if(!saved || typeof saved!=="object" || Array.isArray(saved) || (saved as Record<string,unknown>).version!==1 || !validLink((saved as Record<string,unknown>).deviceLink)) this.linkCorrupt=true;
+      if(!saved || typeof saved!=="object" || Array.isArray(saved) || (saved as Record<string,unknown>).version!==1 || !validLink((saved as Record<string,unknown>).deviceLink) || ((saved as Record<string,unknown>).autoSync!==undefined && typeof (saved as Record<string,unknown>).autoSync!=="boolean") || ((saved as Record<string,unknown>).attachmentsEnabled!==undefined && typeof (saved as Record<string,unknown>).attachmentsEnabled!=="boolean")) this.linkCorrupt=true;
       else {this.deviceLink=(saved as {deviceLink:DeviceLink}).deviceLink;this.autoSync=(saved as {autoSync?:unknown}).autoSync===true;this.attachmentsEnabled=(saved as {attachmentsEnabled?:unknown}).attachmentsEnabled===true;}
     }
+    this.settingsGuard=new LockedPathGuard(new ObsidianJournalStorage(this.app.vault.adapter,`${this.app.vault.configDir}/plugins/jasync`,"settings-guard"));
+    try{if((await this.settingsGuard.snapshot()).dirty){this.settingsFault=true;this.autoPaused=true;}}
+    catch{this.settingsFault=true;this.autoPaused=true;}
+    this.settingsReady=true;
     this.linker=new LinkCoordinator(this.app.secretStorage,{
       get:async()=>{if(this.linkCorrupt)throw new Error("Invalid settings");return this.deviceLink;},
       save:link=>this.updateSettings(async()=>{await this.persistSettings(link,this.autoSync,this.attachmentsEnabled);this.deviceLink=link;})
@@ -404,6 +421,7 @@ export default class JasyncPlugin extends Plugin {
   }
 
   async linkDevice(server:string,code:string,allowLoopback:boolean):Promise<void> {
+    if(!this.settingsReady || this.settingsFault)throw new Error("La configuración requiere revisión");
     if(!this.linker)throw new Error("Plugin is unavailable");
     await this.linker.link(server,code,allowLoopback);
     this.lockedGuard=null;
@@ -412,12 +430,34 @@ export default class JasyncPlugin extends Plugin {
 
   pendingPairing():RetryPairingView|null{if(!this.linker)throw new Error("Plugin is unavailable");return this.linker.pendingLink();}
   async recoverPendingPairing(expected:RetryPairingView):Promise<boolean>{
+    if(!this.settingsReady || this.settingsFault)throw new Error("La configuración requiere revisión");
     if(!this.linker)throw new Error("Plugin is unavailable");
     const link=await this.linker.recoverPending(expected);if(link){this.lockedGuard=null;this.renderStatus();}return link!==null;
   }
   async cancelPendingPairing(expected:RetryPairingView):Promise<void>{
     if(!this.linker)throw new Error("Plugin is unavailable");
     await this.linker.cancelPending(expected);
+  }
+
+  get settingsReviewRequired():boolean{return this.settingsFault;}
+  /** The caller presents the loaded settings and requires explicit review.
+   * This never touches the separate pending pairing or its credentials. */
+  async confirmSettingsReview():Promise<void>{
+    const task=this.settingsWrites.then(async()=>{
+      if(!this.settingsReady || !this.settingsFault || this.linkCorrupt || !this.alive)throw new Error("Settings review unavailable");
+      const saved:unknown=await this.loadData(),link=this.deviceLink;
+      if(link){
+        if(!saved || typeof saved!=="object" || Array.isArray(saved))throw new Error("Settings changed during review");
+        const record=saved as Record<string,unknown>,actual=record.deviceLink;
+        if(record.version!==1 || !validLink(actual) || actual.serverUrl!==link.serverUrl || actual.vaultId!==link.vaultId || actual.deviceId!==link.deviceId || actual.secretId!==link.secretId || (record.autoSync??false)!==this.autoSync || (record.attachmentsEnabled??false)!==this.attachmentsEnabled)throw new Error("Settings changed during review");
+      }else if(saved!==null && saved!==undefined)throw new Error("Settings changed during review");
+      const guard=new LockedPathGuard(new ObsidianJournalStorage(this.app.vault.adapter,`${this.app.vault.configDir}/plugins/jasync`,"settings-guard"));
+      const marker=await guard.snapshot();
+      if(marker.dirty)await guard.acknowledge(marker.generation,()=>{if(!this.alive)throw new Error("Plugin unloaded during review");});
+      if(!this.alive)throw new Error("Plugin unloaded during review");
+      this.settingsGuard=guard;this.settingsFault=false;this.autoPaused=true;this.statusMessage="Revisión confirmada; sincronización pausada";this.renderStatus();
+    });
+    this.settingsWrites=task.then(()=>undefined,()=>undefined);return task;
   }
 
   recoveryTransport():Transport {
@@ -427,6 +467,7 @@ export default class JasyncPlugin extends Plugin {
   }
 
   async syntheticProbe():Promise<string> {
+    if(!this.settingsReady || this.settingsFault)throw new Error("La configuración requiere revisión");
     if(this.probeRunning || this.isSyncRunning)throw new Error("Synthetic test already running");
     if(!this.deviceLink)throw new Error("Device not linked");
     this.probeRunning=true;
@@ -435,7 +476,7 @@ export default class JasyncPlugin extends Plugin {
   }
 
   async syncTestVault():Promise<void>{
-    if(this.settingsFault)throw new Error("La configuración requiere revisión y recarga");
+    if(!this.settingsReady || this.settingsFault)throw new Error("La configuración requiere revisión y recarga");
     if(this.isSyncRunning || this.probeRunning)throw new Error("Ya hay una prueba en curso");
     if(!this.layoutReady || !this.alive)throw new Error("La bóveda aún no está lista");
     if(!this.keySession.isUnlocked || !this.deviceLink)throw new Error("Vincula el dispositivo y desbloquea la clave primero");
@@ -461,8 +502,8 @@ export default class JasyncPlugin extends Plugin {
     // A newly captured event can still be waiting for its asynchronous journal
     // write. Protect every observed path, not only events already deferred.
     const deferredPaths=this.observedMoves.map(move=>"from" in move?{from:move.from,to:move.to,folder:move.type==="folder-move"}:{from:move.path,folder:move.type==="folder-delete"});
-    if(this.settingsFault)throw new Error("La configuración requiere revisión y recarga");
-    return {vaultId:link.vaultId,deviceId:link.deviceId,configDir:this.app.vault.configDir,source:vault,vault,binary,deferredPaths,storage:prefix=>new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix),transport:this.recoveryTransport(),deviceKey:(id,purpose)=>this.keySession.deviceKey(id,purpose),isActive:()=>this.alive && !this.settingsFault && sessionActive() && observedGeneration===this.observedGeneration,approveNew:true};
+    if(!this.settingsReady || this.settingsFault)throw new Error("La configuración requiere revisión y recarga");
+    return {vaultId:link.vaultId,deviceId:link.deviceId,configDir:this.app.vault.configDir,source:vault,vault,binary,deferredPaths,storage:prefix=>new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix),transport:this.recoveryTransport(),deviceKey:(id,purpose)=>this.keySession.deviceKey(id,purpose),isActive:()=>this.alive && this.settingsReady && !this.settingsFault && sessionActive() && observedGeneration===this.observedGeneration,approveNew:true};
   }
 
   async resolveTestConflict():Promise<string>{
@@ -647,10 +688,10 @@ export default class JasyncPlugin extends Plugin {
   }
 
   private scheduleObservedMoves(delay=250):void{
-    if(!this.alive || this.observedBlocked || this.lockedReviewRequired || this.moveTimer!==null || !this.observedMoves.length)return;
+    if(!this.alive || !this.settingsReady || this.settingsFault || this.observedBlocked || this.lockedReviewRequired || this.moveTimer!==null || !this.observedMoves.length)return;
     this.moveTimer=window.setTimeout(()=>{
       this.moveTimer=null;
-      if(!this.alive || this.observedBlocked || this.lockedReviewRequired || !this.observedMoves.length)return;
+      if(!this.alive || !this.settingsReady || this.settingsFault || this.observedBlocked || this.lockedReviewRequired || !this.observedMoves.length)return;
       if(this.isSyncRunning || this.probeRunning){this.scheduleObservedMoves();return;}
       if(!this.layoutReady || !this.deviceLink || !this.keySession.isUnlocked)return;
       this.syncRunning=true;
@@ -673,7 +714,7 @@ export default class JasyncPlugin extends Plugin {
 
   scheduleAutoSync(delay=1500):void{
     if(this.alive && this.layoutReady && this.keySession.isUnlocked && !this.observedFault)void this.loadObservedPaths().then(()=>this.scheduleObservedMoves(),()=>undefined);
-    if(!this.alive || !this.layoutReady || !this.autoSync || this.autoPaused || this.settingsFault || this.observedBlocked || this.lockedReviewRequired || !this.keySession.isUnlocked){this.stopNotifications();return;}
+    if(!this.alive || !this.settingsReady || !this.layoutReady || !this.autoSync || this.autoPaused || this.settingsFault || this.observedBlocked || this.lockedReviewRequired || !this.keySession.isUnlocked){this.stopNotifications();return;}
     if(document.visibilityState==="visible" && navigator.onLine!==false)this.ensureNotifications();else this.stopNotifications();
     // Keep an existing timer, including the longer retry delay after outages.
     if(this.autoTimer!==null)return;

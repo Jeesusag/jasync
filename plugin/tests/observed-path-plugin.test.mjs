@@ -69,12 +69,55 @@ test("concurrent settings updates serialize complete records without losing eith
   const s=await setup();try{
     s.session.isUnlocked=false;
     let release,started;const entered=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
-    const saved=[];s.plugin.saveData=async value=>{saved.push(structuredClone(value));if(saved.length===1){started();await gate;}};
+    const saved=[];let disk=null;s.plugin.saveData=async value=>{saved.push(structuredClone(value));if(saved.length===1){started();await gate;}disk=structuredClone(value);};s.plugin.loadData=async()=>disk;
     const auto=s.plugin.setAutoSync(true);await entered;
     const attachments=s.plugin.setAttachmentsEnabled(true);
     assert.equal(saved.length,1);release();await Promise.all([auto,attachments]);
     assert.equal(saved.length,2);assert.equal(saved[1].autoSync,true);assert.equal(saved[1].attachmentsEnabled,true);
     assert.equal(s.plugin.autoSync,true);assert.equal(s.plugin.attachmentsEnabled,true);
+  }finally{s.restore();}
+});
+test("an interrupted settings save survives restart and needs explicit review",async()=>{
+  const s=await setup();try{
+    const link=structuredClone(s.plugin.deviceLink);let disk={version:1,deviceLink:link,autoSync:false,attachmentsEnabled:false};
+    s.plugin.loadData=async()=>structuredClone(disk);
+    s.plugin.saveData=async value=>{disk=structuredClone(value);throw new Error("lost acknowledgement");};
+    await assert.rejects(s.plugin.setAutoSync(true),/lost acknowledgement/);
+    const reopened=new Plugin(s.plugin.app);reopened.loadData=async()=>structuredClone(disk);await reopened.onload();
+    assert.equal(reopened.settingsReviewRequired,true);assert.equal(reopened.autoSync,true);assert.equal(reopened.autoPaused,true);
+    await assert.rejects(reopened.syncTestVault(),/configuración requiere revisión/);
+    await reopened.confirmSettingsReview();assert.equal(reopened.settingsReviewRequired,false);assert.equal(reopened.autoPaused,true);
+    const again=new Plugin(s.plugin.app);again.loadData=async()=>structuredClone(disk);await again.onload();assert.equal(again.settingsReviewRequired,false);
+  }finally{s.restore();}
+});
+test("a changed settings record cannot be accepted by a stale review",async()=>{
+  const s=await setup();try{
+    const link=structuredClone(s.plugin.deviceLink);let disk={version:1,deviceLink:link,autoSync:false,attachmentsEnabled:false};
+    s.plugin.loadData=async()=>structuredClone(disk);s.plugin.saveData=async value=>{disk=structuredClone(value);throw new Error("lost acknowledgement");};
+    await assert.rejects(s.plugin.setAutoSync(true));
+    await assert.rejects(s.plugin.confirmSettingsReview(),/changed during review/);
+    assert.equal(s.plugin.settingsReviewRequired,true);
+  }finally{s.restore();}
+});
+test("a failed intent write never changes settings, and a damaged guard blocks restart",async()=>{
+  const s=await setup();try{
+    let writes=0;s.plugin.saveData=async()=>{writes++;};s.failWrites(true);
+    await assert.rejects(s.plugin.setAutoSync(true),/disk full/);assert.equal(writes,0);
+    s.failWrites(false);s.files.set(".obsidian/plugins/jasync/settings-guard-a.json","broken");
+    const reopened=new Plugin(s.plugin.app);await reopened.onload();
+    assert.equal(reopened.settingsReviewRequired,true);
+    await assert.rejects(reopened.confirmSettingsReview(),/damaged/);
+    await assert.rejects(reopened.syntheticProbe(),/configuración requiere revisión/);
+  }finally{s.restore();}
+});
+test("a successful save with mismatching readback remains pending across restart",async()=>{
+  const s=await setup();try{
+    const disk={version:1,deviceLink:structuredClone(s.plugin.deviceLink),autoSync:false,attachmentsEnabled:false};
+    s.plugin.loadData=async()=>structuredClone(disk);s.plugin.saveData=async()=>{};
+    await assert.rejects(s.plugin.setAutoSync(true),/readback differs/);
+    const reopened=new Plugin(s.plugin.app);reopened.loadData=async()=>structuredClone(disk);await reopened.onload();
+    assert.equal(reopened.settingsReviewRequired,true);assert.equal(reopened.autoSync,false);
+    await reopened.confirmSettingsReview();assert.equal(reopened.settingsReviewRequired,false);
   }finally{s.restore();}
 });
 test("an ambiguous settings write pauses synchronization and rejects later writes",async()=>{

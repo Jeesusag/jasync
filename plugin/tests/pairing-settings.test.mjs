@@ -55,3 +55,13 @@ test("cancelling a pending pairing requires explicit confirmation",async()=>{
   globalThis.__pairButtons.find(item=>item.label==="Confirmar cancelación").callback();await new Promise(resolve=>setImmediate(resolve));
   assert.equal(cancelled,true);assert.match(globalThis.__pairNotices.at(-1),/vinculación cancelada/i);
 });
+test("settings review precedes pending pairing recovery and leaves the pending record intact",async()=>{
+  globalThis.__pairButtons=[];globalThis.__pairNotices=[];
+  const pending={serverUrl:"https://example.test",vaultId:null,deviceId:"synthetic-device"};let reviews=0;
+  const plugin={settingsReviewRequired:true,deviceLink:null,linkCorrupt:false,pendingPairing:()=>pending,confirmSettingsReview:async()=>{reviews++;plugin.settingsReviewRequired=false;}};
+  const settings=new PairingSettings({},plugin);settings.display();
+  assert.ok(!globalThis.__pairButtons.some(button=>button.label==="Reintentar vinculación"));
+  globalThis.__pairButtons.find(button=>button.label==="Confirmar revisión de configuración").callback();
+  await new Promise(resolve=>setImmediate(resolve));assert.equal(reviews,1);assert.equal(plugin.pendingPairing(),pending);
+  assert.ok(globalThis.__pairButtons.some(button=>button.label==="Reintentar vinculación"));
+});
