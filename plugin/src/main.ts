@@ -100,6 +100,27 @@ export default class JasyncPlugin extends Plugin {
   private lockedReviewInProgress=false;
   private moveTimer:number|null=null;
   private notifications:LiveNotifications|null=null;
+  private settingsWrites:Promise<void>=Promise.resolve();
+  private settingsFault=false;
+
+  /** Serialize the complete settings record, including pairing, so concurrent
+   * changes cannot overwrite one another with stale values. A rejected write
+   * may still have reached disk; do not continue with uncertain settings. */
+  private updateSettings(change:()=>Promise<void>):Promise<void>{
+    const task=this.settingsWrites.then(async()=>{
+      if(this.settingsFault)throw new Error("La configuración requiere revisión y recarga");
+      await change();
+    });
+    this.settingsWrites=task.then(()=>undefined,()=>undefined);
+    return task;
+  }
+  private async persistSettings(link:DeviceLink,autoSync:boolean,attachmentsEnabled:boolean):Promise<void>{
+    try{await this.saveData({version:1,deviceLink:link,autoSync,attachmentsEnabled});}
+    catch(error){
+      this.settingsFault=true;this.autoPaused=true;this.statusMessage="Configuración requiere revisión";
+      this.stopNotifications();this.renderStatus();throw error;
+    }
+  }
 
   async onload(): Promise<void> {
     this.statusItem=this.addStatusBarItem();this.renderStatus();
@@ -111,7 +132,7 @@ export default class JasyncPlugin extends Plugin {
     }
     this.linker=new LinkCoordinator(this.app.secretStorage,{
       get:async()=>{if(this.linkCorrupt)throw new Error("Invalid settings");return this.deviceLink;},
-      save:async link=>{await this.saveData({version:1,deviceLink:link,autoSync:this.autoSync,attachmentsEnabled:this.attachmentsEnabled});this.deviceLink=link;}
+      save:link=>this.updateSettings(async()=>{await this.persistSettings(link,this.autoSync,this.attachmentsEnabled);this.deviceLink=link;})
     },strictRequester);
     this.addSettingTab(new PairingSettings(this.app,this));
     this.renderStatus();
@@ -414,6 +435,7 @@ export default class JasyncPlugin extends Plugin {
   }
 
   async syncTestVault():Promise<void>{
+    if(this.settingsFault)throw new Error("La configuración requiere revisión y recarga");
     if(this.isSyncRunning || this.probeRunning)throw new Error("Ya hay una prueba en curso");
     if(!this.layoutReady || !this.alive)throw new Error("La bóveda aún no está lista");
     if(!this.keySession.isUnlocked || !this.deviceLink)throw new Error("Vincula el dispositivo y desbloquea la clave primero");
@@ -422,6 +444,7 @@ export default class JasyncPlugin extends Plugin {
       await this.lockedWrites;await this.loadObservedPaths();await this.observedWrites;
       if(this.observedFault)throw new Error("El diario de rutas requiere recuperación");
       await syncMarkdown(this.syncOptions());
+      if(this.settingsFault)throw new Error("La configuración requiere revisión y recarga");
       this.autoPaused=this.observedBlocked;this.lastSyncAt=new Date();
       const emptyFolders=this.unsynchronizedEmptyFolders();
       this.statusMessage=this.observedMoves.length?"Cambios de ruta pendientes":emptyFolders?`${emptyFolders} carpeta(s) vacía(s) sin sincronizar`:"Ciclo de prueba completado";
@@ -438,7 +461,8 @@ export default class JasyncPlugin extends Plugin {
     // A newly captured event can still be waiting for its asynchronous journal
     // write. Protect every observed path, not only events already deferred.
     const deferredPaths=this.observedMoves.map(move=>"from" in move?{from:move.from,to:move.to,folder:move.type==="folder-move"}:{from:move.path,folder:move.type==="folder-delete"});
-    return {vaultId:link.vaultId,deviceId:link.deviceId,configDir:this.app.vault.configDir,source:vault,vault,binary,deferredPaths,storage:prefix=>new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix),transport:this.recoveryTransport(),deviceKey:(id,purpose)=>this.keySession.deviceKey(id,purpose),isActive:()=>this.alive && sessionActive() && observedGeneration===this.observedGeneration,approveNew:true};
+    if(this.settingsFault)throw new Error("La configuración requiere revisión y recarga");
+    return {vaultId:link.vaultId,deviceId:link.deviceId,configDir:this.app.vault.configDir,source:vault,vault,binary,deferredPaths,storage:prefix=>new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix),transport:this.recoveryTransport(),deviceKey:(id,purpose)=>this.keySession.deviceKey(id,purpose),isActive:()=>this.alive && !this.settingsFault && sessionActive() && observedGeneration===this.observedGeneration,approveNew:true};
   }
 
   async resolveTestConflict():Promise<string>{
@@ -466,7 +490,7 @@ export default class JasyncPlugin extends Plugin {
 
   renderStatus():void{
     if(!this.statusItem)return;
-    const status=!this.deviceLink?"Sin vincular":!this.keySession.isUnlocked?"Clave bloqueada":this.syncRunning?"Sincronizando":this.autoPaused?"Pausado":this.statusMessage;
+    const status=this.settingsFault?"Configuración requiere revisión":!this.deviceLink?"Sin vincular":!this.keySession.isUnlocked?"Clave bloqueada":this.syncRunning?"Sincronizando":this.autoPaused?"Pausado":this.statusMessage;
     this.statusItem.setText(`Jasync: ${status}`);
   }
 
@@ -516,12 +540,14 @@ export default class JasyncPlugin extends Plugin {
   }
 
   async setAutoSync(enabled:boolean):Promise<void>{
-    if(!this.deviceLink)throw new Error("Device not linked");
-    await this.saveData({version:1,deviceLink:this.deviceLink,autoSync:enabled,attachmentsEnabled:this.attachmentsEnabled});
-    this.autoSync=enabled;this.autoPaused=false;
-    if(!enabled)this.stopNotifications();
-    if(!enabled && this.autoTimer!==null){window.clearTimeout(this.autoTimer);this.autoTimer=null;}
-    if(enabled)this.scheduleAutoSync();
+    return this.updateSettings(async()=>{
+      const link=this.deviceLink;if(!link)throw new Error("Device not linked");
+      await this.persistSettings(link,enabled,this.attachmentsEnabled);
+      this.autoSync=enabled;this.autoPaused=false;
+      if(!enabled)this.stopNotifications();
+      if(!enabled && this.autoTimer!==null){window.clearTimeout(this.autoTimer);this.autoTimer=null;}
+      if(enabled)this.scheduleAutoSync();
+    });
   }
 
   stopNotifications():void{const current=this.notifications;this.notifications=null;current?.stop();}
@@ -538,9 +564,11 @@ export default class JasyncPlugin extends Plugin {
   }
 
   async setAttachmentsEnabled(enabled:boolean):Promise<void>{
-    if(!this.deviceLink || this.isSyncRunning || this.probeRunning)throw new Error("Sync session unavailable");
-    await this.saveData({version:1,deviceLink:this.deviceLink,autoSync:this.autoSync,attachmentsEnabled:enabled});
-    this.attachmentsEnabled=enabled;this.autoPaused=false;if(enabled)this.scheduleAutoSync();
+    return this.updateSettings(async()=>{
+      const link=this.deviceLink;if(!link || this.isSyncRunning || this.probeRunning)throw new Error("Sync session unavailable");
+      await this.persistSettings(link,this.autoSync,enabled);
+      this.attachmentsEnabled=enabled;this.autoPaused=false;if(enabled)this.scheduleAutoSync();
+    });
   }
 
   private observedStorageFailure():void{
@@ -645,7 +673,7 @@ export default class JasyncPlugin extends Plugin {
 
   scheduleAutoSync(delay=1500):void{
     if(this.alive && this.layoutReady && this.keySession.isUnlocked && !this.observedFault)void this.loadObservedPaths().then(()=>this.scheduleObservedMoves(),()=>undefined);
-    if(!this.alive || !this.layoutReady || !this.autoSync || this.autoPaused || this.observedBlocked || this.lockedReviewRequired || !this.keySession.isUnlocked){this.stopNotifications();return;}
+    if(!this.alive || !this.layoutReady || !this.autoSync || this.autoPaused || this.settingsFault || this.observedBlocked || this.lockedReviewRequired || !this.keySession.isUnlocked){this.stopNotifications();return;}
     if(document.visibilityState==="visible" && navigator.onLine!==false)this.ensureNotifications();else this.stopNotifications();
     // Keep an existing timer, including the longer retry delay after outages.
     if(this.autoTimer!==null)return;

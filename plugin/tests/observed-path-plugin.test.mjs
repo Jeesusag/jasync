@@ -65,6 +65,29 @@ test("device capability report is not shown after the linked device changes",asy
     await assert.rejects(pending,/Device changed/);assert.equal(globalThis.__jasyncLastModal,null);
   }finally{s.restore();}
 });
+test("concurrent settings updates serialize complete records without losing either choice",async()=>{
+  const s=await setup();try{
+    s.session.isUnlocked=false;
+    let release,started;const entered=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+    const saved=[];s.plugin.saveData=async value=>{saved.push(structuredClone(value));if(saved.length===1){started();await gate;}};
+    const auto=s.plugin.setAutoSync(true);await entered;
+    const attachments=s.plugin.setAttachmentsEnabled(true);
+    assert.equal(saved.length,1);release();await Promise.all([auto,attachments]);
+    assert.equal(saved.length,2);assert.equal(saved[1].autoSync,true);assert.equal(saved[1].attachmentsEnabled,true);
+    assert.equal(s.plugin.autoSync,true);assert.equal(s.plugin.attachmentsEnabled,true);
+  }finally{s.restore();}
+});
+test("an ambiguous settings write pauses synchronization and rejects later writes",async()=>{
+  const s=await setup();try{
+    let writes=0;s.plugin.saveData=async()=>{writes++;throw new Error("response lost after write");};
+    const options=s.plugin.syncOptions();assert.equal(options.isActive(),true);
+    await assert.rejects(s.plugin.setAutoSync(true),/response lost/);
+    assert.equal(options.isActive(),false);assert.equal(s.plugin.autoPaused,true);
+    await assert.rejects(s.plugin.setAttachmentsEnabled(true),/configuración requiere revisión/);
+    await assert.rejects(s.plugin.syncTestVault(),/configuración requiere revisión/);
+    assert.equal(writes,1);
+  }finally{s.restore();}
+});
 test("preserved operation inventory shows identifiers without claiming authentication",async()=>{
   const s=await setup();try{
     const device=s.plugin.deviceLink.deviceId.replaceAll("-",""),id="30000000-0000-4000-8000-000000000001";
