@@ -6,6 +6,7 @@ import { sealPendingEnvelope } from "../src/pending-envelope.ts";
 import { inspectPendingPayload } from "../src/pending-operation-version.ts";
 import { migrateLegacyOperation } from "../src/legacy-migration.ts";
 import { CancellationConflictError } from "../src/transport.ts";
+import { sealFolderOperation } from "../src/folder-operation.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",deviceId="20000000-0000-4000-8000-000000000001",fileId="40000000-0000-4000-8000-000000000001",operationId="30000000-0000-4000-8000-000000000001";
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -39,4 +40,11 @@ test("archive failure leaves the original operation uploadable and never contact
   const source={requireSyncCapabilities:async()=>{},revision:async()=>{throw new Error("unexpected");},history:async()=>[],cancelOperation:async()=>{cancellations++;}};
   await assert.rejects(migrateLegacyOperation({journal,download,snapshot:new Storage(),source,committer:{prepare:async()=>{},commit:async()=>{}},archive:async()=>{throw new Error("archive full");},key,vaultId,deviceId,operationId,isActive:()=>true}),/archive full/);
   assert.equal(cancellations,0);assert.deepEqual(await journal.pendingForUpload(),[old]);assert.equal(await journal.cancellation(),null);
+});
+test("legacy folder migration stops before archival or server cancellation",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),storage=new Storage(),journal=await OperationJournal.load(storage),download=await DownloadJournal.loadV2(new Storage());
+  const old=await sealFolderOperation(key,vaultId,fileId,"0",{version:4,type:"folder",action:"create",path:"synthetic"});await journal.enqueue(old);let sideEffects=0;
+  const source={requireSyncCapabilities:async()=>{},revision:async()=>{throw new Error("unexpected");},history:async()=>[],cancelOperation:async()=>{sideEffects++;}};
+  await assert.rejects(migrateLegacyOperation({journal,download,snapshot:new Storage(),source,committer:{prepare:async()=>{},commit:async()=>{}},archive:async()=>{sideEffects++;},key,vaultId,deviceId,operationId:old.operationId,isActive:()=>true}),/folder migration requires separate recovery/);
+  assert.equal(sideEffects,0);assert.deepEqual(await journal.pendingForUpload(),[old]);
 });

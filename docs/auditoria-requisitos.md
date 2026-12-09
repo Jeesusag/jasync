@@ -16,7 +16,7 @@ Los ciclos también vuelven a consultar el corte guardado antes de intercambiar 
 
 Si una operación antigua ya fue confirmada, el ciclo experimental puede identificarla por lectura del historial y confirmar la cola tras comparar sus bytes; no reenvía la operación. Las no encontradas siguen pendientes y requieren una conversión y recuperación seguras.
 
-Existe un coordinador experimental de conversión con intención y reemplazo durable; requiere archivado verificado proporcionado por el llamador y validación completa del contenido. Sus pruebas usan un archivador simulado y no está conectado al complemento ni al flujo de transición; no se considera completada la migración.
+Existe un coordinador experimental de conversión con intención y reemplazo durable; requiere archivado verificado proporcionado por el llamador y validación completa del contenido. Un adaptador experimental de archivos usa el archivador cifrado real y conserva la base; todavía no está conectado al complemento ni al flujo de transición, y las carpetas antiguas siguen bloqueadas. No se considera completada la migración.
 
 | Requisito | Estado y trabajo pendiente |
 | --- | --- |

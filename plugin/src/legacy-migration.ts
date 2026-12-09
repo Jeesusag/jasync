@@ -1,6 +1,6 @@
 import { CancellationConflictError } from "./transport.ts";
 import { findCommittedLegacy } from "./legacy-committed.ts";
-import { inspectPendingPayload } from "./pending-operation-version.ts";
+import { inspectPendingPayload,pendingOperationVersion } from "./pending-operation-version.ts";
 import { sealPendingEnvelope } from "./pending-envelope.ts";
 import { recoverCancellation } from "./cancellation-recovery.ts";
 import { claimOperationJournal } from "./operation-journal-lease.ts";
@@ -21,6 +21,7 @@ export async function migrateLegacyOperation(args:{journal:OperationJournal;down
     await verifyReviewCheckpoints(args.download,args.source,args.snapshot,true);check();
     const pending=(await args.journal.pending()).find(op=>op.operationId===args.operationId);
     if(!pending || pending.protocolVersion!==1)throw new Error("Legacy migration unavailable");
+    if(await pendingOperationVersion(args.key,args.vaultId,pending)===4)throw new Error("Legacy folder migration requires separate recovery");
     if(!args.committer.prepare)throw new Error("Operation validation unavailable");
     await args.committer.prepare(pending);check();
     await args.archive(pending);check();

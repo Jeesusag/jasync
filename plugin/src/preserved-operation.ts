@@ -40,7 +40,7 @@ export async function listPreservedOperations(device:string|null,directory:strin
 }
 /** Retain the original ciphertext independently of an editable review copy.
  * It is never sent automatically or removed by this module. */
-export async function preserveOperation(options:SyncEngineOptions,operation:PendingOperation,base?:IndexEntry):Promise<void>{
+export async function preserveOperation(options:Pick<SyncEngineOptions,"isActive"|"deviceId"|"deviceKey"|"vaultId"|"storage"|"configDir">,operation:PendingOperation,base?:IndexEntry):Promise<void>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};check();
   if(operation.kind==="delete" && !base)throw new Error("Preserved deletion requires its authenticated base");
   if(base){
