@@ -30,7 +30,7 @@ def main() -> None:
     with deploy.deployment_lock():
         env = {k: v for k, v in os.environ.items() if not k.startswith("JASYNC_")}
         deploy.verify_local_docker(env)
-        deploy.prepare(private, env, args.host)
+        deploy.prepare(private, env, args.host, allow_create=False)
         deploy.verify_project_owner(private, env)
         deploy.verify_existing_volume(env)
         directory = deploy.backup_directory(private)

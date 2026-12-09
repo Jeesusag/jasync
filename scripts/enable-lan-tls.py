@@ -58,7 +58,7 @@ def enable(args, address):
         raise RuntimeError("deployment is not initialized; no files were changed")
     env = {k: v for k, v in os.environ.items() if not k.startswith("JASYNC_")}
     deploy.verify_local_docker(env)
-    state = deploy.prepare(private, env, args.host)
+    state = deploy.prepare(private, env, args.host, allow_create=False)
     deploy.verify_project_owner(private, env)
     deploy.verify_existing_volume(env)
     deploy.verify_proxy(state)
