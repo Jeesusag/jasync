@@ -15,6 +15,7 @@ import { OperationJournal } from "../src/queue.ts";
 import { ObservedPathJournal } from "../src/observed-path-journal.ts";
 import { LockedPathGuard } from "../src/locked-path-guard.ts";
 import { enqueueLocalMarkdown } from "../src/local-upload.ts";
+import { enqueuePathChange } from "../src/local-path-operation.ts";
 import { EncryptedIndex } from "../src/encrypted-index.ts";
 import { sealPendingEnvelope } from "../src/pending-envelope.ts";
 import { RevisionConflictError } from "../src/transport.ts";
@@ -117,6 +118,22 @@ test("v2 retries a committed conditional creation after a lost acknowledgement",
   const pending=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();assert.equal(pending.length,1);assert.equal(f.revisions.length,1);
   await syncV2(f.options);assert.equal(f.revisions.length,1);assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[]);
   assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot().cursor,"1");assert.equal(f.files.get("note.md"),"local");
+});
+
+test("v2 preserves a queued move when a remote destination appears after inventory",async()=>{
+  const f=await fixture();f.files.set("old.md","local");await syncV2(f.options);
+  f.files.delete("old.md");f.files.set("new.md","local");
+  const content=await f.key(device,"content"),indexKey=await f.key(device,"index"),catalogKey=await f.key(device,"catalog");
+  const catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true),journal=await OperationJournal.load(f.storage(`out-${suffix}`));
+  const indexFor=async id=>new EncryptedIndex(f.storage(`idx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id);
+  const source={listPaths:async()=>[...f.files.keys()],readContent:async path=>f.files.get(path)};
+  const move=await enqueuePathChange(source,catalog,indexFor,journal,content,vault,{type:"move",from:"old.md",to:"new.md"},".obsidian",{deviceId:device});
+  const remote=await sealPendingEnvelope(content,{vaultId:vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"new.md","content":"remote"}'),{deviceId:device,payloadFormat:1});
+  const conditional=f.transport.submitConditional;let cutSeen;
+  f.transport.submitConditional=async(op,cut)=>{cutSeen=cut;await f.transport.submit(remote);return conditional(op,cut);};
+  await assert.rejects(syncV2(f.options));assert.equal(cutSeen,"1");
+  assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[move]);
+  assert.equal(f.files.get("new.md"),"local");assert.equal(f.revisions.length,2);assert.equal(f.revisions[1].operation_id,remote.operationId);
 });
 
 test("offline work cannot establish v2 from an absent or legacy journal",async()=>{

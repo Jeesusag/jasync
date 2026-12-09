@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findInitialQueuedCollision,findInitialQueuedCollisionV2,checkInitialQueuedPathsV2 } from "../src/preflight-initial.ts";
+import { findInitialQueuedCollision,findInitialQueuedCollisionV2,checkInitialQueuedPathsV2,checkQueuedTargetV2 } from "../src/preflight-initial.ts";
 import { sealFolderOperationV2 } from "../src/folder-operation.ts";
 import { sealPendingEnvelope } from "../src/pending-envelope.ts";
 
@@ -48,4 +48,13 @@ test("initial inventory detects file ancestors but permits actual folder ancestr
   const old=revision(legacy);delete old.payload_format;
   const legacyConflict=await findInitialQueuedCollision(vault,".obsidian",pending,catalog("root.md/child.md"),source(old),async()=>key,check);
   assert.equal(legacyConflict.localFileId,localId);
+});
+
+test("move destinations reject remote descendants while valid parent folders remain allowed",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const note=await sealPendingEnvelope(key,{vaultId:vault,fileId:remoteId,operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"target/note.md","content":"synthetic"}'),{deviceId:device,payloadFormat:1});
+  const target={id:localId,path:"target",folder:true};
+  await assert.rejects(checkQueuedTargetV2(vault,".obsidian",target,catalog("old"),source(revision(note)),async()=>key,check),/conflicto/);
+  const folder=await sealFolderOperationV2(key,vault,device,remoteId,"0",{version:4,type:"folder",action:"create",path:"target"});
+  assert.equal(await checkQueuedTargetV2(vault,".obsidian",{id:localId,path:"target/moved",folder:false},catalog("old"),source(revision(folder)),async()=>key,check),"1");
 });

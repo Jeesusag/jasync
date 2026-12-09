@@ -17,13 +17,14 @@ import { OutgoingIndexer } from "./outgoing-indexer.ts";
 import { CoordinatedApplier } from "./coordinated-applier.ts";
 import { SnapshotApplier } from "./snapshot-applier.ts";
 import { bootstrapSnapshotV2,checkSnapshotCheckpointV2,snapshotPendingV2 } from "./snapshot-bootstrap.ts";
-import { checkInitialQueuedPathsV2 } from "./preflight-initial.ts";
+import { checkInitialQueuedPathsV2,checkQueuedTargetV2 } from "./preflight-initial.ts";
 import { enqueueLocalMarkdown } from "./local-upload.ts";
 import { enqueueAttachment } from "./local-attachment.ts";
 import { scanMarkdown } from "./scan.ts";
 import { scanAttachments } from "./scan-attachments.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { openPathOperation } from "./path-operation.ts";
+import { openCompatibleFolderOperation } from "./folder-operation.ts";
 import { encodeBase64 } from "./base64.ts";
 import { recoverCancellation } from "./cancellation-recovery.ts";
 import { ObservedPathJournal } from "./observed-path-journal.ts";
@@ -117,9 +118,14 @@ export async function syncV2(options:SyncV2Options):Promise<void>{
     if(!attachment)throw new Error("Unsupported encrypted revision");await attachment.apply(revision);
   }};
   const conditionalSubmitter={submit:async(op:PendingOperation)=>{
-    if(op.baseRevision!=="0")return transport.submit(op);
-    if(op.protocolVersion!==2)throw new Error("Initial creation requires protocol 2");
-    const cut=await checkInitialQueuedPathsV2(vaultId,configDir,[op],catalog,transport,keyFor,check);check();
+    if(op.protocolVersion!==2){if(op.baseRevision==="0")throw new Error("Initial creation requires protocol 2");return transport.submit(op);}
+    let cut:string|null=null;
+    if(op.baseRevision==="0")cut=await checkInitialQueuedPathsV2(vaultId,configDir,[op],catalog,transport,keyFor,check);
+    else if(op.payloadFormat===3){const change=await openPathOperation(contentKey,vaultId,pendingRevision(op),configDir);check();if(change.type!=="delete")cut=await checkQueuedTargetV2(vaultId,configDir,{id:op.fileId,path:change.path,folder:false},catalog,transport,keyFor,check);}
+    else if(op.payloadFormat===4){const change=await openCompatibleFolderOperation(contentKey,vaultId,pendingRevision(op) as CompatibleFolderRevision,configDir);check();if(change.action==="move" || change.action==="restore")cut=await checkQueuedTargetV2(vaultId,configDir,{id:op.fileId,path:change.path,folder:true},catalog,transport,keyFor,check);}
+    else return transport.submit(op);
+    check();
+    if(cut===null && op.baseRevision!=="0")return transport.submit(op);
     if(cut===null)throw new Error("Initial inventory cut unavailable");
     return transport.submitConditional(op,cut);
   }};

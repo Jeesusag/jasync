@@ -11,12 +11,12 @@ import type { CompatibleRevision,TransportV2 } from "./transport-v2";
 import { inspectFolderSnapshot } from "./folder-snapshot-history.ts";
 import type { CompatibleFolderRevision } from "./folder-operation";
 
-type LocalCreation={id:string;folder:boolean};
+type LocalCreation={id:string;folder:boolean;exclusiveSubtree?:boolean};
 /** Exact matches and file/descendant conflicts; folder ancestry is valid. */
 function conflictingCreation(local:Map<string,LocalCreation>,sorted:string[],remotePath:string,remoteId:string,remoteKind:"file"|"folder"):string|null{
   const exact=local.get(remotePath);if(exact && exact.id!==remoteId)return exact.id;
   let slash=remotePath.indexOf("/");
-  while(slash!==-1){const ancestor=local.get(remotePath.slice(0,slash));if(ancestor && !ancestor.folder && ancestor.id!==remoteId)return ancestor.id;slash=remotePath.indexOf("/",slash+1);}
+  while(slash!==-1){const ancestor=local.get(remotePath.slice(0,slash));if(ancestor && (!ancestor.folder || ancestor.exclusiveSubtree) && ancestor.id!==remoteId)return ancestor.id;slash=remotePath.indexOf("/",slash+1);}
   if(remoteKind==="file"){
     const prefix=remotePath+"/";let lo=0,hi=sorted.length;
     while(lo<hi){const mid=(lo+hi)>>>1;if(sorted[mid]<prefix)lo=mid+1;else hi=mid;}
@@ -57,8 +57,8 @@ export async function checkInitialQueuedPaths(vaultId:string,configDir:string,pe
 
 /** Version 2 inventory includes folder identities as well as file identities. */
 type InitialCollisionV2={localFileId:string;revision:CompatibleRevision;path:string;kind:"file"|"folder"};
-async function inventoryInitialV2(vaultId:string,configDir:string,pending:PendingOperation[],catalog:EncryptedCatalog,transport:Pick<TransportV2,"snapshot"|"revision">,keyFor:(id:string)=>Promise<CryptoKey>,check:()=>void):Promise<{collision:InitialCollisionV2|null;cut:string|null}>{
-  const {local,sorted}=await localCreations(pending,catalog,configDir,check);if(!local.size)return {collision:null,cut:null};
+async function inventoryInitialV2(vaultId:string,configDir:string,pending:PendingOperation[],catalog:EncryptedCatalog,transport:Pick<TransportV2,"snapshot"|"revision">,keyFor:(id:string)=>Promise<CryptoKey>,check:()=>void,target?:{id:string;path:string;folder:boolean}):Promise<{collision:InitialCollisionV2|null;cut:string|null}>{
+  const {local,sorted}=target?{local:new Map([[collisionKey(target.path,configDir),{id:target.id,folder:target.folder,exclusiveSubtree:target.folder}]]),sorted:[collisionKey(target.path,configDir)]}:await localCreations(pending,catalog,configDir,check);if(!local.size)return {collision:null,cut:null};
   let cut:string|undefined,after:string|undefined,count=0;
   for(;;){
     check();const page=await transport.snapshot(cut,after);check();
@@ -85,5 +85,14 @@ export async function findInitialQueuedCollisionV2(vaultId:string,configDir:stri
 export async function checkInitialQueuedPathsV2(vaultId:string,configDir:string,pending:PendingOperation[],catalog:EncryptedCatalog,transport:Pick<TransportV2,"snapshot"|"revision">,keyFor:(id:string)=>Promise<CryptoKey>,check:()=>void):Promise<string|null>{
   const {collision,cut}=await inventoryInitialV2(vaultId,configDir,pending,catalog,transport,keyFor,check);
   if(collision)throw new LocalConflict(`La ruta ${collision.path} ya existe en el servidor. Se conservó la cola; esta colisión inicial requiere recuperación manual.`);
+  return cut;
+}
+
+/** Check an authenticated move or restore destination against the whole cut.
+ * A folder destination must also have no unrelated remote descendants. */
+export async function checkQueuedTargetV2(vaultId:string,configDir:string,target:{id:string;path:string;folder:boolean},catalog:EncryptedCatalog,transport:Pick<TransportV2,"snapshot"|"revision">,keyFor:(id:string)=>Promise<CryptoKey>,check:()=>void):Promise<string>{
+  const {collision,cut}=await inventoryInitialV2(vaultId,configDir,[],catalog,transport,keyFor,check,target);
+  if(collision)throw new LocalConflict(`La ruta ${collision.path} entra en conflicto con el destino. Se conservó la cola; requiere recuperación manual.`);
+  if(cut===null)throw new Error("Target inventory cut unavailable");
   return cut;
 }
