@@ -2,6 +2,8 @@
 
 Jasync sigue siendo experimental. No usar bóvedas reales ni exponer el servidor públicamente.
 
+El objetivo está pausado por solicitud del usuario. El estado operativo, los ensayos físicos y los pasos para retomarlo se encuentran en [continuación del 10 de diciembre](retomar-2026-12-10.md). Los cambios se guardan solo en commits locales; no hacer push.
+
 - La API admite una lista explícita de orígenes para HTTP y WebSocket y rechaza configuraciones con comodines o entradas inválidas. Pruebas locales cubren varios orígenes y rechazos; falta verificar el origen real y TLS de cada dispositivo y desplegar el cambio en el servidor de prueba. Durante el intento Android la API activa seguía configurada solo para el origen de escritorio; la invitación continuaba sin usarse ni cancelarse al consultar la base. El fallo concreto de conexión aún no se ha identificado.
 - Una ejecución Compose en un proyecto y volumen efímeros verificó solicitudes CORS para dos orígenes y rechazó otro, además de comprobar reinicios y aislamiento de la base. El proyecto temporal se eliminó al finalizar; no verifica conexiones reales de Android ni modificó el servidor de prueba activo.
 - Una prueba local adicional solicitó tickets autenticados y estableció WebSocket con tres orígenes explícitos. No verifica WSS en dispositivos físicos ni el origen efectivo que usa la instalación Android.

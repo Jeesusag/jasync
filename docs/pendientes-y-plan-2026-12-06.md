@@ -1,5 +1,7 @@
 # Jasync: pendientes y siguientes pasos
 
+Para el estado más reciente y la continuación prevista, consultar [cierre del 9 de diciembre](retomar-2026-12-10.md) y [objetivo para retomar](goal-2026-12-10.md). El usuario solicitó solo commits locales y ninguna subida a GitHub.
+
 Revisión original del 5 de diciembre de 2026; para el cierre y los pasos de continuación del 8 de diciembre, consultar [retomar el proyecto](retomar-2026-12-08.md). Los requisitos completos están en [Jasync_Requerimientos.md](../Jasync_Requerimientos.md); la evidencia y sus límites están en [estado.md](estado.md) y la matriz en [auditoria-requisitos.md](auditoria-requisitos.md).
 
 **Estado: experimental. No usar con bóvedas reales ni exponer la API públicamente.** Los flujos nuevos se probaron con datos sintéticos; no se han validado de extremo a extremo en los dispositivos reales. No se ha accedido al servidor Linux del usuario ni modificado sus servicios.
