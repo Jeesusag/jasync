@@ -31,6 +31,7 @@ import { copyRemoteAttachmentForReview,prepareQueuedAttachmentForReview,preserve
 import { preparePathReview } from "../src/review-path-operation.ts";
 import { enqueueReviewedFolderOperation } from "../src/local-folder-operation.ts";
 import { inspectFolderCreationCollision } from "../src/folder-collision-review.ts";
+import { cancelCollidingFolderCreation,inspectPreservedFolderCreation } from "../src/folder-collision-resolve.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001",suffix=device.replaceAll("-","");
 class Storage{data=null;async read(){return this.data;}async replace(value){this.data=value;}}
@@ -96,6 +97,61 @@ test("concurrent folder creation keeps the losing operation for review",async()=
   const changing={...f.transport,snapshot:async(...args)=>{if(!fenced){fenced=true;await reopened.beginCancellation(local.operationId);}return snapshot(...args);}};
   await assert.rejects(inspectFolderCreationCollision({vaultId:vault,deviceId:device,path:"shared",catalog,journal:reopened,contentKey:key,transport:changing,keyFor:id=>f.key(id,"content"),isActive:()=>true}),/changed during review/);
   assert.deepEqual(await reopened.pending(),[local]);assert.equal((await reopened.cancellation()).operation.operationId,local.operationId);
+});
+
+test("folder collision cancellation archives ciphertext and recovers a lost response",async()=>{
+  const f=await fixture();await syncV2(f.options);f.folders.add("shared");
+  const contentKey=await f.key(device,"content"),catalogKey=await f.key(device,"catalog"),indexKey=await f.key(device,"index");
+  const catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true);
+  const indexFor=async id=>new EncryptedFolderIndex(f.storage(`fidx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id);
+  let journal=await OperationJournal.load(f.storage(`out-${suffix}`));
+  const local=await enqueueReviewedFolderOperation({vaultId:vault,deviceId:device,source:f.folderSource,catalog,indexFor,journal,contentKey,isActive:()=>true},{version:4,type:"folder",action:"create",path:"shared"},2);
+  const other="20000000-0000-4000-8000-000000000002",otherKey=await f.key(other,"content"),remote=await sealFolderOperationV2(otherKey,vault,other,crypto.randomUUID(),"0",{version:4,type:"folder",action:"create",path:"shared"});
+  f.revisions.push({cursor:"1",file_id:remote.fileId,operation_id:remote.operationId,device_id:other,base_revision:"0",kind:remote.kind,protocol_version:2,payload_format:4,nonce:remote.nonce,ciphertext:remote.ciphertext});
+  let calls=0;const transport={...f.transport,cancelOperation:async()=>{calls++;if(calls===1)throw new NetworkError();}};
+  const options=()=>({vaultId:vault,deviceId:device,path:"shared",source:f.folderSource,catalog,journal,contentKey,indexFor,storage:f.storage,deviceKey:f.key,transport,keyFor:id=>f.key(id,"content"),isActive:()=>true});
+  const review=await inspectFolderCreationCollision(options());
+  await assert.rejects(cancelCollidingFolderCreation(options(),review),/requires review/);
+  assert.equal(calls,0);assert.deepEqual(await journal.pending(),[local]);
+  f.folders.delete("shared");
+  const archiveStorage=f.storage(`keep-${suffix}-${local.operationId.replaceAll("-","")}`),writeArchive=archiveStorage.replace.bind(archiveStorage);
+  archiveStorage.replace=async()=>{throw new Error("synthetic archive failure");};
+  await assert.rejects(cancelCollidingFolderCreation(options(),review),/archive failure/);
+  assert.equal(calls,0);assert.equal(await journal.cancellation(),null);assert.deepEqual(await journal.pending(),[local]);archiveStorage.replace=writeArchive;
+  await assert.rejects(cancelCollidingFolderCreation(options(),review),NetworkError);
+  assert.equal(calls,1);assert.deepEqual(await journal.pending(),[local]);assert.equal((await journal.cancellation()).confirmed,false);
+  const archived=await OperationJournal.load(f.storage(`keep-${suffix}-${local.operationId.replaceAll("-","")}`));assert.deepEqual(await archived.pending(),[local]);
+  journal=await OperationJournal.load(f.storage(`out-${suffix}`));
+  journal.finishCancellation=async()=>{throw new Error("synthetic finalization failure");};
+  await assert.rejects(cancelCollidingFolderCreation(options(),review),/finalization failure/);
+  assert.equal(calls,2);assert.equal((await journal.cancellation()).confirmed,true);assert.deepEqual(await journal.pending(),[local]);
+  assert.equal((await catalog.list()).some(item=>item.fileId===local.fileId),false);
+  journal=await OperationJournal.load(f.storage(`out-${suffix}`));
+  assert.deepEqual(await cancelCollidingFolderCreation(options(),review),{archivedOperationId:local.operationId});
+  assert.equal(calls,3);assert.deepEqual(await journal.pending(),[]);assert.equal(await journal.cancellation(),null);
+  assert.equal((await catalog.list()).some(item=>item.fileId===local.fileId),false);assert.deepEqual(await archived.pending(),[local]);
+  assert.equal(f.revisions.length,1);assert.equal(f.revisions[0].operation_id,remote.operationId);
+  assert.deepEqual(await inspectPreservedFolderCreation({...options(),configDir:".obsidian"},local.operationId),{operationId:local.operationId,folderId:local.fileId,path:"shared"});
+  await assert.rejects(inspectPreservedFolderCreation({...options(),configDir:".obsidian",deviceKey:async()=>otherKey},local.operationId));
+});
+
+test("a committed folder cancellation conflict remains recoverable and never clears local intent",async()=>{
+  const f=await fixture(),contentKey=await f.key(device,"content"),catalogKey=await f.key(device,"catalog"),indexKey=await f.key(device,"index");
+  f.folders.add("shared");
+  const catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true);
+  const indexFor=async id=>new EncryptedFolderIndex(f.storage(`fidx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id);
+  const journal=await OperationJournal.load(f.storage(`out-${suffix}`));
+  const local=await enqueueReviewedFolderOperation({vaultId:vault,deviceId:device,source:f.folderSource,catalog,indexFor,journal,contentKey,isActive:()=>true},{version:4,type:"folder",action:"create",path:"shared"},2);
+  const other="20000000-0000-4000-8000-000000000002",otherKey=await f.key(other,"content"),remote=await sealFolderOperationV2(otherKey,vault,other,crypto.randomUUID(),"0",{version:4,type:"folder",action:"create",path:"shared"});
+  f.revisions.push({cursor:"1",file_id:remote.fileId,operation_id:remote.operationId,device_id:other,base_revision:"0",kind:remote.kind,protocol_version:2,payload_format:4,nonce:remote.nonce,ciphertext:remote.ciphertext});
+  let calls=0;const transport={...f.transport,cancelOperation:async()=>{calls++;throw new CancellationConflictError();}};
+  const options={vaultId:vault,deviceId:device,path:"shared",source:f.folderSource,catalog,journal,contentKey,indexFor,storage:f.storage,deviceKey:f.key,transport,keyFor:id=>f.key(id,"content"),isActive:()=>true};
+  const review=await inspectFolderCreationCollision(options);f.folders.delete("shared");
+  for(let i=0;i<2;i++)await assert.rejects(cancelCollidingFolderCreation(options,review),CancellationConflictError);
+  assert.equal(calls,2);assert.deepEqual(await journal.pending(),[local]);assert.equal((await journal.cancellation()).confirmed,false);
+  assert.equal((await catalog.list()).some(item=>item.fileId===local.fileId),true);
+  assert.deepEqual(await inspectPreservedFolderCreation({...options,configDir:".obsidian"},local.operationId),{operationId:local.operationId,folderId:local.fileId,path:"shared"});
+  assert.equal(f.revisions[0].operation_id,remote.operationId);
 });
 
 test("separate engine and migration calls cannot concurrently open the same device journals",async()=>{

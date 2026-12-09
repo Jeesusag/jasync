@@ -94,6 +94,16 @@ export class EncryptedCatalog {
     if(current.path!==path)throw new Error("Catalog path changed");
     await this.write(entries.filter(entry=>entry.fileId!==fileId));
   });}
+  /** Only after a confirmed cancellation and a separately verified archive. */
+  releaseCancelledFolderCreation(fileId:string,path:string):Promise<void>{return this.run(async()=>{
+    if(!this.allowFolders || !uuid.test(fileId))throw new Error("Folder catalog unavailable");
+    validatePath(path,this.configDir);
+    const entries=await this.read(),current=entries.find(entry=>entry.fileId===fileId),target=collisionKey(path,this.configDir);
+    if(entries.some(entry=>entry.fileId!==fileId && (collisionKey(entry.path,this.configDir)===target || collisionKey(entry.path,this.configDir).startsWith(target+"/"))))throw new Error("Folder path or descendants require review");
+    if(!current)return;
+    if(current.kind!=="folder" || current.path!==path)throw new Error("Folder catalog changed");
+    await this.write(entries.filter(entry=>entry.fileId!==fileId));
+  });}
   /** Check a move without mutating state; a replay may already be at the target. */
   checkRelocation(fileId:string,from:string,to:string):Promise<void>{return this.run(async()=>{
     if(!uuid.test(fileId))throw new Error("Invalid file ID");
