@@ -72,6 +72,21 @@ test("ambiguous completed write poisons the instance and reopening discovers the
   const reopened=new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
   assert.equal(await reopened.read(),"new");
 });
+test("a competing change to the other valid slot prevents a write acknowledgement",async()=>{
+  const adapter=new Adapter(),storage=new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
+  await storage.read();await storage.replace("old");const write=adapter.write.bind(adapter);
+  adapter.write=async(path,value)=>{
+    await write(path,value);
+    const other=[...adapter.files.keys()].find(candidate=>candidate!==path),record=JSON.parse(adapter.files.get(other));
+    record.payload="other writer";
+    const bytes=new TextEncoder().encode(JSON.stringify(["jasync-journal",1,record.sequence,record.payload]));
+    record.checksum=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+    adapter.files.set(other,JSON.stringify(record));
+  };
+  await assert.rejects(storage.replace("new"),/slots changed/);await assert.rejects(storage.read(),/must be reopened/);
+  assert.equal([...adapter.files.values()].some(text=>JSON.parse(text).payload==="other writer"),true);
+  assert.equal([...adapter.files.values()].some(text=>JSON.parse(text).payload==="new"),true);
+});
 test("waiting readers observe complete slots after the writer releases the lock",async()=>{
   const adapter=new Adapter(),first=new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync"),second=new ObsidianJournalStorage(adapter,".obsidian/plugins/jasync");
   await first.read();let release,entered;const waiting=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{entered=resolve;});

@@ -93,6 +93,16 @@ export class ObsidianJournalStorage implements AtomicStorage {
     return record.checksum;
   }
 
+  private async verifyPair(expected:Array<{index:number;sequence:number;checksum:string;payload:string}>):Promise<void>{
+    for(const item of expected){
+      if(!await this.adapter.exists(this.paths[item.index]))throw new Error("Journal slots changed during writing; reload required");
+      let value:unknown;try{value=parseFlatJson(await this.adapter.read(this.paths[item.index]));}catch{throw new Error("Journal slots changed during writing; reload required");}
+      if(!value || typeof value!=="object" || Array.isArray(value))throw new Error("Journal slots changed during writing; reload required");
+      const record=value as RecordFile;
+      if(Object.keys(record).sort().join(",")!=="checksum,payload,sequence,version" || record.version!==1 || record.sequence!==item.sequence || record.checksum!==item.checksum || record.payload!==item.payload)throw new Error("Journal slots changed during writing; reload required");
+    }
+  }
+
   async replace(payload: string): Promise<void> {
     return withJournalLock(this.adapter,this.paths[0],async()=>{
       if(this.poisoned)throw new Error("Journal storage must be reopened after a write failure");
@@ -104,15 +114,18 @@ export class ObsidianJournalStorage implements AtomicStorage {
         if(records.length===0){
           // Both initial slots contain the same payload; losing the second one
           // cannot silently roll a committed operation back to an empty journal.
-          await this.write(0,1,payload);const digest=await this.write(1,2,payload);
+          const first=await this.write(0,1,payload),digest=await this.write(1,2,payload);
+          await this.verifyPair([{index:0,sequence:1,checksum:first,payload},{index:1,sequence:2,checksum:digest,payload}]);
           this.observed=`2:${digest}`;return;
         }
         if(records.length===1){
           // Upgrade an older one-slot journal before recording a new state.
-          await this.write(1-records[0].index,2,records[0].record.payload);
+          const previous=records[0],index=1-previous.index,digest=await this.write(index,2,previous.record.payload);
+          await this.verifyPair([{index,sequence:2,checksum:digest,payload:previous.record.payload},{index:previous.index,sequence:previous.record.sequence,checksum:previous.record.checksum,payload:previous.record.payload}]);
           records=await this.slots();
         }
-        const sequence=records[0].record.sequence+1,digest=await this.write(1-records[0].index,sequence,payload);
+        const previous=records[0],index=1-previous.index,sequence=previous.record.sequence+1,digest=await this.write(index,sequence,payload);
+        await this.verifyPair([{index,sequence,checksum:digest,payload},{index:previous.index,sequence:previous.record.sequence,checksum:previous.record.checksum,payload:previous.record.payload}]);
         this.observed=`${sequence}:${digest}`;
       }catch(error){this.poisoned=true;throw error;}
     });
