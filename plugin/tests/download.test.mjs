@@ -21,12 +21,12 @@ test("a changed staged revision blocks application and remains available for rec
   const remote={changes:async cursor=>cursor==="0"?[revision]:[],revision:async()=>altered?{...revision,ciphertext:"AQAAAAAAAAAAAAAAAAAAAA=="}:revision};
   await assert.rejects(new Downloader(journal,remote,{apply:async()=>{applied++;}}).drain(),/differs from staged/);
   assert.equal(applied,0);assert.deepEqual((await DownloadJournal.load(storage)).snapshot().inflight,revision);
-  await assert.rejects(verifyStagedRevision(journal,async()=>({...revision,device_id:"20000000-0000-4000-8000-000000000002"})),/differs from staged/);
+  await assert.rejects(verifyStagedRevision(journal,{revision:async()=>({...revision,device_id:"20000000-0000-4000-8000-000000000002"})}),/differs from staged/);
   altered=false;assert.equal(await new Downloader(journal,remote,{apply:async()=>{applied++;}}).drain(),1);assert.equal(applied,1);assert.equal(journal.snapshot().cursor,"1");
 });
 test("v2 staged revision verification rejects a changed authenticated format",async()=>{
   const journal=await DownloadJournal.loadV2(new Storage());await journal.stage(v2);
-  await assert.rejects(verifyStagedRevision(journal,async()=>({...v2,payload_format:3})),/differs from staged/);
+  await assert.rejects(verifyStagedRevision(journal,{revision:async()=>({...v2,payload_format:3})}),/differs from staged/);
   assert.deepEqual(journal.snapshot().inflight,v2);
 });
 

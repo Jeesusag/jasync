@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { TransportV2 } from "../src/transport-v2.ts";
+import { operationDigest } from "../src/transport.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { Uploader } from "../src/upload.ts";
 
@@ -101,6 +102,24 @@ test("v2 compact cursor read is strict and falls back only on 404",async()=>{
   for(const text of ['{"cursor":"01"}','{"cursor":"1","cursor":"1"}','{"cursor":"1","extra":true}']){response={status:200,text};await assert.rejects(t.vaultCursor(),/Invalid server response/);}
   response={status:403,text:""};calls=[];await assert.rejects(t.vaultCursor());assert.equal(calls.length,1);
   response={status:404,text:""};calls=[];assert.equal(await t.vaultCursor(),"0");assert.equal(calls.length,2);
+});
+test("v2 staged revisions verify a compact digest or exact fallback",async()=>{
+  let mode="ok",calls=[];
+  const t=new TransportV2("https://example.test",vault,device,token,async r=>{
+    calls.push(r.url);
+    if(r.url.endsWith("/digest"))return mode==="missing"?{status:404,text:""}:{status:200,text:JSON.stringify({cursor:"1",digest:mode==="changed"?digest({...op,payloadFormat:3}):digest()})};
+    return {status:200,text:JSON.stringify(revision)};
+  });
+  await t.verifyRevision(revision);assert.equal(calls.length,1);assert.ok(calls[0].endsWith("/digest"));
+  mode="changed";await assert.rejects(t.verifyRevision(revision),/differs from staged/);
+  mode="missing";calls=[];await t.verifyRevision(revision);assert.equal(calls.length,2);
+});
+test("v2 staged verification accepts a historical version 1 digest",async()=>{
+  const {payload_format:_,...historical}=revision;historical.protocol_version=1;
+  const {payloadFormat:__,...legacy}=op;legacy.protocolVersion=1;
+  const expected=await operationDigest(vault,device,legacy);
+  const t=new TransportV2("https://example.test",vault,device,token,async()=>({status:200,text:JSON.stringify({cursor:"1",digest:expected})}));
+  await t.verifyRevision(historical);
 });
 
 test("v2 cancellation requires advertised support and readback",async()=>{

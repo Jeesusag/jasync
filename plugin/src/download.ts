@@ -4,6 +4,7 @@ import { validRemoteRevision } from "./transport.ts";
 import { validCompatibleRevision } from "./transport-v2.ts";
 import type { CompatibleRevision } from "./transport-v2";
 import { parseUniqueJson } from "./unique-json.ts";
+import { sameEncryptedRevision } from "./revision-identity.ts";
 
 type DownloadState<T extends CompatibleRevision> = {version: 1; cursor: string; inflight: T | null};
 const integer=/^(0|[1-9][0-9]{0,18})$/;
@@ -77,7 +78,8 @@ export class DownloadJournal<T extends CompatibleRevision=RemoteRevision> {
   }
 }
 
-export interface ChangeSource<T extends CompatibleRevision=RemoteRevision> { changes(after:string):Promise<T[]>; revision?(cursor:string):Promise<T> }
+/** verifyRevision must reject unless the server still stores this exact revision. */
+export interface ChangeSource<T extends CompatibleRevision=RemoteRevision> { changes(after:string):Promise<T[]>; revision?(cursor:string):Promise<T>; verifyRevision?(revision:T):Promise<void> }
 /** Do not upload to a server whose observed cursor precedes durable local
  * download progress, including a revision already staged for application. */
 export function assertRemoteCutNotBehind<T extends CompatibleRevision>(journal:DownloadJournal<T>,cut:string):void {
@@ -87,11 +89,12 @@ export function assertRemoteCutNotBehind<T extends CompatibleRevision>(journal:D
 }
 /** A staged revision is durable local evidence. Refuse to apply or upload
  * when the server no longer returns exactly the same encrypted revision. */
-export async function verifyStagedRevision<T extends CompatibleRevision>(journal:DownloadJournal<T>,read:(cursor:string)=>Promise<T>):Promise<void>{
+export async function verifyStagedRevision<T extends CompatibleRevision>(journal:DownloadJournal<T>,source:{revision(cursor:string):Promise<T>;verifyRevision?(revision:T):Promise<void>}):Promise<void>{
   const staged=journal.snapshot().inflight;
   if(!staged)return;
-  const remote=await read(staged.cursor);
-  if(!validCompatibleRevision(remote) || remote.cursor!==staged.cursor || remote.file_id!==staged.file_id || remote.operation_id!==staged.operation_id || remote.device_id!==staged.device_id || remote.base_revision!==staged.base_revision || remote.kind!==staged.kind || remote.protocol_version!==staged.protocol_version || remote.nonce!==staged.nonce || remote.ciphertext!==staged.ciphertext || (remote.protocol_version===2 && (staged.protocol_version!==2 || remote.payload_format!==staged.payload_format)))throw new Error("Server revision differs from staged download; recovery required");
+  if(source.verifyRevision){await source.verifyRevision(staged);return;}
+  const remote=await source.revision(staged.cursor);
+  if(!validCompatibleRevision(remote) || !sameEncryptedRevision(remote,staged))throw new Error("Server revision differs from staged download; recovery required");
 }
 export interface RevisionApplier<T extends CompatibleRevision=RemoteRevision> {
   /** Must authenticate before mutation, durably preserve conflicts, and be idempotent across restart. */
@@ -125,7 +128,7 @@ export class Downloader<T extends CompatibleRevision=RemoteRevision> {
           revision=page[0];await this.journal.stage(revision);
         }
         if(!revision)throw new Error("Missing staged revision");
-        if(this.source.revision)await verifyStagedRevision(this.journal,cursor=>this.source.revision!(cursor));
+        if(this.source.revision)await verifyStagedRevision(this.journal,{revision:cursor=>this.source.revision!(cursor),...(this.source.verifyRevision?{verifyRevision:item=>this.source.verifyRevision!(item)}:{})});
         const revisionCursor=revision.cursor;
         await this.applier.apply(revision);
         await this.journal.commit(revisionCursor);

@@ -4,6 +4,7 @@ import { CancellationConflictError,CancellationQuotaError,operationDigest,QuotaE
 import type { RemoteRevision,Requester } from "./transport";
 import { isCanonicalBase64 } from "./base64.ts";
 import { parseUniqueJson } from "./unique-json.ts";
+import { sameEncryptedRevision } from "./revision-identity.ts";
 
 export type RemoteRevisionV2=Omit<RemoteRevision,"protocol_version"> & {protocol_version:2;payload_format:1|2|3|4};
 export type CompatibleRevision=RemoteRevision|RemoteRevisionV2;
@@ -67,6 +68,19 @@ export class TransportV2 {
     const value=this.parsed(response.text,35_001_000);
     if(response.status!==200 || !validCompatibleRevision(value) || value.cursor!==id)throw new Error("Invalid server response");
     return value;
+  }
+  async verifyRevision(input:CompatibleRevision):Promise<void>{
+    const revision={...input};if(!validCompatibleRevision(revision))throw new Error("Invalid staged revision");
+    const response=await this.call("GET",`revisions/${revision.cursor}/digest`);
+    if(response.status===404){if(!sameEncryptedRevision(await this.revision(revision.cursor),revision))throw new Error("Server revision differs from staged download; recovery required");return;}
+    if(response.status<200 || response.status>=300)throw new TransportError(response.status);
+    const value=this.parsed(response.text,1024);
+    if(response.status!==200 || !value || typeof value!=="object" || Array.isArray(value) || Object.keys(value).sort().join(",")!=="cursor,digest")throw new Error("Invalid server response");
+    const result=value as Record<string,unknown>;
+    if(result.cursor!==revision.cursor || typeof result.digest!=="string" || result.digest.length!==44 || !isCanonicalBase64(result.digest))throw new Error("Invalid server response");
+    const fields={operationId:revision.operation_id,fileId:revision.file_id,baseRevision:revision.base_revision,kind:revision.kind,nonce:revision.nonce,ciphertext:revision.ciphertext};
+    const op:PendingOperation=revision.protocol_version===2?{...fields,protocolVersion:2,payloadFormat:revision.payload_format}:{...fields,protocolVersion:1};
+    if(result.digest!==await operationDigest(this.vault,revision.device_id,op))throw new Error("Server revision differs from staged download; recovery required");
   }
   async changes(after:string):Promise<CompatibleRevision[]>{
     if(!validCursor(after))throw new Error("Invalid cursor");

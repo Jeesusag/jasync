@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CancellationConflictError,CancellationQuotaError,QuotaError,RevisionConflictError,Transport, TransportError, redeemPairing, redeemPairingRetryable, cancelPairingRetryable } from "../src/transport.ts";
+import { CancellationConflictError,CancellationQuotaError,QuotaError,RevisionConflictError,Transport, TransportError, operationDigest, redeemPairing, redeemPairingRetryable, cancelPairingRetryable } from "../src/transport.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { Uploader } from "../src/upload.ts";
 import { createHash } from "node:crypto";
@@ -37,6 +37,18 @@ test("compact cursor read is strict and only falls back on an absent endpoint",a
   for(const text of ['{"cursor":"01"}','{"cursor":"1","cursor":"1"}','{"cursor":"1","other":0}']){response={status:200,text};await assert.rejects(t.vaultCursor(),/Invalid server response/);}
   response={status:401,text:"unauthorized"};calls=[];await assert.rejects(t.vaultCursor(),TransportError);assert.equal(calls.length,1);
   response={status:404,text:"not found"};calls=[];assert.equal(await t.vaultCursor(),"0");assert.equal(calls.length,2);
+});
+test("legacy staged revisions use a compact digest and reject different history",async()=>{
+  let mode="ok",calls=[];const digest=await operationDigest(vault,device,op);
+  const t=new Transport("https://example.test",vault,token,async r=>{
+    calls.push(r.url);
+    if(r.url.endsWith("/capabilities"))return {status:200,text:'{"version":1,"revision_protocol":1,"snapshot":1,"operation_cancellation":1,"revision_digest":1}'};
+    if(r.url.endsWith("/digest"))return mode==="missing"?{status:404,text:""}:{status:200,text:JSON.stringify({cursor:"1",digest:mode==="changed"?"A".repeat(43)+"=":digest})};
+    return {status:200,text:JSON.stringify(confirmed)};
+  },false,device);
+  await t.requireSyncCapabilities();calls=[];await t.verifyRevision(confirmed);assert.equal(calls.length,1);assert.ok(calls[0].endsWith("/digest"));
+  mode="changed";await assert.rejects(t.verifyRevision(confirmed),/differs from staged/);
+  mode="missing";calls=[];await t.verifyRevision(confirmed);assert.equal(calls.length,2);
 });
 test("ambiguous revision acknowledgements never confirm queued operations",async()=>{
   const storage={data:null,async read(){return this.data;},async replace(value){this.data=value;}};

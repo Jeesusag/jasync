@@ -5,6 +5,7 @@ import { decodeBase64,encodeBase64,isCanonicalBase64 } from "./base64.ts";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { parseFlatJson } from "./flat-json.ts";
 import { parseUniqueJson } from "./unique-json.ts";
+import { sameEncryptedRevision } from "./revision-identity.ts";
 
 type Request = {url: string; method: "GET" | "POST" | "PUT"; headers: Record<string,string>; body?: string; throw: false};
 type Response = {status: number; text: string};
@@ -325,6 +326,24 @@ export class Transport {
     const result=await this.call("GET",`revisions/${id}`);
     if(!validRemoteRevision(result) || result.cursor!==id)throw new Error("Invalid server response");
     return result;
+  }
+  /** Verify a staged revision with a compact digest where advertised. */
+  async verifyRevision(input:RemoteRevision):Promise<void>{
+    const revision={...input};if(!validRemoteRevision(revision))throw new Error("Invalid staged revision");
+    if(this.digestAvailable){
+      let value:unknown;
+      try{value=await this.call("GET",`revisions/${revision.cursor}/digest`,undefined,false,false,true);}
+      catch(error){if(!(error instanceof TransportError && error.status===404))throw error;value=null;}
+      if(value!==null){
+        if(!value || typeof value!=="object" || Array.isArray(value) || Object.keys(value).sort().join(",")!=="cursor,digest")throw new Error("Invalid server response");
+        const result=value as Record<string,unknown>;
+        if(result.cursor!==revision.cursor || typeof result.digest!=="string" || result.digest.length!==44 || !isCanonicalBase64(result.digest))throw new Error("Invalid server response");
+        const op:PendingOperation={operationId:revision.operation_id,fileId:revision.file_id,baseRevision:revision.base_revision,kind:revision.kind,protocolVersion:1,nonce:revision.nonce,ciphertext:revision.ciphertext};
+        if(result.digest!==await operationDigest(this.vault,revision.device_id,op))throw new Error("Server revision differs from staged download; recovery required");
+        return;
+      }
+    }
+    if(!sameEncryptedRevision(await this.revision(revision.cursor),revision))throw new Error("Server revision differs from staged download; recovery required");
   }
   async history(fileId:string,before="0"):Promise<RemoteRevision[]> {
     if(!uuid.test(fileId) || !validCursor(before))throw new Error("Invalid history request");

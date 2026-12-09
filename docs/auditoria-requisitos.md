@@ -76,3 +76,5 @@ La migración 015 amplía la barrera de cursor a toda nueva revisión versión 2
 Los ciclos detienen envíos condicionados si el cursor del servidor retrocede por debajo del diario de descargas, incluida una revisión preparada. El cursor por sí solo no detecta una historia divergente con valor igual o mayor; siguen pendientes identidad de historia y recuperación operativa.
 
 Si hay una revisión preparada, los ciclos la contrastan con la revisión individual del servidor antes de enviar y el descargador antes de aplicarla cuando el transporte ofrece esa lectura. Una prueba conserva ambos diarios ante ciphertext diferente. No se verifica así el historial ya confirmado y hay una lectura adicional por revisión; faltan identidad durable, mediciones y recuperación operativa.
+
+La comparación puede utilizar la huella compacta del servidor y conserva una lectura completa como alternativa cuando no existe el endpoint. Esto reduce transferencia, pero no elimina la solicitud ni verifica el historial confirmado; faltan mediciones y recuperación operativa.

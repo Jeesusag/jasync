@@ -127,7 +127,7 @@ export async function syncV2(options:SyncV2Options):Promise<void>{
     check();
     if(cut===null)throw new Error("Initial inventory cut unavailable");
     assertRemoteCutNotBehind(downloads,cut);
-    await verifyStagedRevision(downloads,cursor=>transport.revision(cursor));check();
+    await verifyStagedRevision(downloads,transport);check();
     return transport.submitConditional(op,cut);
   }};
   const downloader=new Downloader(downloads,transport,new CoordinatedApplier(route,journal,committer,deviceId)),uploader=new Uploader(journal,conditionalSubmitter,committer);
