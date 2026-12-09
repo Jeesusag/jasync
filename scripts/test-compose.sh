@@ -65,7 +65,13 @@ if printf '%s\n' "$mounts" | grep -Fx /run/secrets/database_url >/dev/null; then
   exit 1
 fi
 docker exec "$db" psql -U jasync -d jasync -v ON_ERROR_STOP=1 -c "INSERT INTO vaults(id) VALUES ('10000000-0000-4000-8000-000000000099')" >/dev/null
-compose restart db
+api_started=$(docker inspect --format '{{.State.StartedAt}}' "$api")
+compose stop db
+if docker exec "$api" /jasync-health >/dev/null 2>&1; then
+  printf 'API readiness unexpectedly succeeded while the database was stopped.\n' >&2
+  exit 1
+fi
+compose start db
 ready=false
 for attempt in $(seq 1 30); do
   if docker exec "$db" pg_isready -U jasync -d jasync >/dev/null 2>&1; then ready=true; break; fi
@@ -74,6 +80,15 @@ done
 test "$ready" = true
 count=$(docker exec "$db" psql -U jasync -d jasync -At -c "SELECT count(*) FROM vaults WHERE id='10000000-0000-4000-8000-000000000099'")
 test "$count" = 1
+# The existing API must recover its connection without a restart or redeploy.
+ready=false
+for attempt in $(seq 1 30); do
+  if docker exec "$api" /jasync-health >/dev/null 2>&1; then ready=true; break; fi
+  sleep 1
+done
+test "$ready" = true
+test "$(compose ps -q api)" = "$api"
+test "$(docker inspect --format '{{.State.StartedAt}}' "$api")" = "$api_started"
 compose restart api
 ready=false
 for attempt in $(seq 1 30); do
