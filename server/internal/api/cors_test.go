@@ -36,3 +36,42 @@ func TestCORSRequiresExplicitOrigin(t *testing.T) {
 		t.Fatal("unexpected header accepted")
 	}
 }
+
+func TestMultipleExactOriginsAndInvalidConfiguration(t *testing.T) {
+	const config = "app://obsidian.md, http://localhost,capacitor://localhost,https://[::1]:4321"
+	origins, err := ParseAllowedOrigins(config)
+	if err != nil || len(origins) != 4 {
+		t.Fatalf("origins: %v %v", origins, err)
+	}
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	for _, origin := range []string{"app://obsidian.md", "http://localhost", "capacitor://localhost", "https://[::1]:4321"} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		CORS(next, config).ServeHTTP(w, r)
+		if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != origin {
+			t.Fatalf("origin %s: %d", origin, w.Code)
+		}
+	}
+	for _, invalid := range []string{"*", "https://allowed.example,*", "https://*.example", "https://example.test/path", "https://example.test/", "null", "http://user@example.test", "http://localhost,", "http://localhost,http://localhost"} {
+		if _, err := ParseAllowedOrigins(invalid); err == nil {
+			t.Fatalf("accepted %q", invalid)
+		}
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("Origin", "http://localhost")
+		w := httptest.NewRecorder()
+		CORS(next, invalid).ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Fatalf("invalid config %q was not rejected", invalid)
+		}
+	}
+	for _, origin := range []string{"https://localhost", "http://localhost.evil.test", "null"} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		CORS(next, config).ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Fatalf("accepted origin %q", origin)
+		}
+	}
+}

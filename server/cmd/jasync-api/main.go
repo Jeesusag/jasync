@@ -52,6 +52,9 @@ func main() {
 }
 
 func run() error {
+	if _, err := api.ParseAllowedOrigins(os.Getenv("JASYNC_ALLOWED_ORIGIN")); err != nil {
+		return err
+	}
 	url, err := config.Secret("JASYNC_DATABASE_URL")
 	if err != nil {
 		return err

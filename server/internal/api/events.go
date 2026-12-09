@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -166,9 +167,17 @@ func (a API) eventStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "too many requests", http.StatusTooManyRequests)
 		return
 	}
+	origins, err := ParseAllowedOrigins(a.events.origin)
+	if err != nil || (r.Header.Get("Origin") != "" && !matchesOrigin(origins, r.Header.Get("Origin"))) {
+		http.Error(w, "origin not allowed", http.StatusForbidden)
+		return
+	}
 	options := &websocket.AcceptOptions{}
-	if a.events.origin != "" && a.events.origin != "*" {
-		options.OriginPatterns = []string{a.events.origin}
+	for _, origin := range origins {
+		// The library uses path.Match patterns. Escape metacharacters so an
+		// explicitly allowed IPv6 address never becomes a pattern.
+		escaped := strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `*`, `\*`, `?`, `\?`).Replace(origin)
+		options.OriginPatterns = append(options.OriginPatterns, escaped)
 	}
 	conn, err := websocket.Accept(w, r, options)
 	if err != nil {

@@ -220,3 +220,26 @@ func TestWebSocketOriginMustMatchConfiguredOrigin(t *testing.T) {
 		conn.CloseNow()
 	}
 }
+
+func TestWebSocketAllowsOnlyExplicitMultipleOrigins(t *testing.T) {
+	backend := &eventTestBackend{active: true}
+	config := "app://obsidian.md,http://localhost,capacitor://localhost,https://[::1]:4321"
+	server := httptest.NewServer(CORS((API{Backend: backend, AllowedOrigin: config}).Handler(), config))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	address := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/vaults/" + vault + "/events"
+	for _, origin := range []string{"app://obsidian.md", "http://localhost", "capacitor://localhost", "https://[::1]:4321"} {
+		conn, _, err := websocket.Dial(ctx, address, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{origin}}})
+		if err != nil {
+			t.Fatalf("origin %s rejected: %v", origin, err)
+		}
+		conn.CloseNow()
+	}
+	for _, origin := range []string{"https://localhost", "http://localhost.evil.test"} {
+		_, response, err := websocket.Dial(ctx, address, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{origin}}})
+		if err == nil || response == nil || response.StatusCode != http.StatusForbidden {
+			t.Fatalf("origin %s accepted", origin)
+		}
+	}
+}
