@@ -1,6 +1,6 @@
 # Estado de verificación
 
-- El usuario activó la sincronización automática en ambos equipos y confirmó que ediciones ficticias de una nota existente llegaron en ambos sentidos sin ejecutar comandos manuales, con Obsidian visible en cada equipo. Antes también había confirmado cada envío automático con recepción manual. Esta evidencia no demuestra reinicio con automática activa, aplicación en segundo plano, movimientos sin revisión, cambios simultáneos ni ausencia de conflictos.
+- El usuario activó la sincronización automática en ambos equipos y confirmó que ediciones ficticias de una nota existente llegaron en ambos sentidos sin ejecutar comandos manuales, con Obsidian visible en cada equipo. También reinició Obsidian por separado en Windows y Mac, confirmó la automática activa, desbloqueó la clave y observó una edición en el otro equipo sin comandos. Esta evidencia no demuestra reinicio del sistema, aplicación en segundo plano, movimientos sin revisión, cambios simultáneos ni ausencia de conflictos.
 
 - En la prueba física Mac/Windows, el usuario confirmó que una tabla dependía de un archivo `Untitled.base` en Windows. Tras activar adjuntos en ambos dispositivos y ejecutar ciclos manuales, informó que la tabla apareció en la Mac. Se trata de una creación de adjunto y una tabla concretas: no verifica reemplazos, ediciones simultáneas, todas las funciones de Bases ni sincronización automática. Las rutas y copias de revisión siguen conservadas.
 
