@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- `restore-lan.py` conecta la configuración privada del despliegue al restaurador de bases nuevas. Una prueba Docker sintética restauró un respaldo del despliegue, verificó un registro en ambas bases y rechazó reemplazar el destino existente; pasaron 26 pruebas Python. La base nueva comparte PostgreSQL y volumen con la activa, no se activa automáticamente y todavía no se han probado el descifrado de esa copia concreta ni el procedimiento en Ubuntu.
+
 - La restauración Python ahora compara SHA-256 antes y después de inspeccionar y restaurar el archivo abierto; anteriormente la documentación afirmaba esa comprobación, pero el código solo contrastaba metadatos. Una prueba detectó un cambio aunque la comprobación de metadatos se simulara constante. Pasaron 26 pruebas Python y la restauración sintética con PostgreSQL aislado y descifrado. El hash no autentica el respaldo ni evita cambios concurrentes entre comprobaciones; faltan pruebas en el servidor Ubuntu y recuperación operativa real.
 
 - La recuperación rechaza campos base64url de longitud incorrecta antes de decodificarlos o ejecutar Argon2; una prueba sintética usa entradas de un millón de caracteres. Pasaron 477 pruebas, tipos y compilación. Esto no implementa rotación de claves ni sustituye la revisión criptográfica y las mediciones en móviles.

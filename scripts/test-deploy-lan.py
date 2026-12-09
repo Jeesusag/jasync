@@ -22,6 +22,9 @@ spec.loader.exec_module(deploy)
 invite_spec = importlib.util.spec_from_file_location("invite_lan_smoke", ROOT / "scripts/invite-lan.py")
 invite = importlib.util.module_from_spec(invite_spec)
 invite_spec.loader.exec_module(invite)
+restore_spec = importlib.util.spec_from_file_location("restore_lan_smoke", ROOT / "scripts/restore-lan.py")
+restore = importlib.util.module_from_spec(restore_spec)
+restore_spec.loader.exec_module(restore)
 real_command = deploy.command
 
 
@@ -81,6 +84,20 @@ def main():
                 count = command(compose + ["exec", "-T", "db", "psql", "-U", "jasync", "-d", "jasync", "-Atc", "SELECT count(*) FROM vaults WHERE id='10000000-0000-4000-8000-000000000099'"], env=env, capture_output=True, text=True).stdout.strip()
                 if count != "1" or len(list((private / "backups").glob("*.dump"))) != 2:
                     raise RuntimeError("data or backups were not retained")
+            archive = max((private / "backups").glob("*.dump"), key=lambda path: path.stat().st_mtime_ns)
+            restore_argv = ["restore-lan.py", "--private-dir", str(private), "--backup", str(archive), "--target-database", "jasync_restore_test"]
+            with mock.patch.object(restore.deploy, "PROJECT", project), mock.patch.object(restore.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(restore.sys, "platform", "linux"), mock.patch.object(restore.sys, "argv", restore_argv):
+                restore.main()
+                try:
+                    restore.main()
+                except subprocess.CalledProcessError:
+                    pass
+                else:
+                    raise RuntimeError("restore replaced an existing database")
+            for database in ("jasync", "jasync_restore_test"):
+                count = command(compose + ["exec", "-T", "db", "psql", "-U", "jasync", "-d", database, "-Atc", "SELECT count(*) FROM vaults WHERE id='10000000-0000-4000-8000-000000000099'"], env=env, capture_output=True, text=True).stdout.strip()
+                if count != "1":
+                    raise RuntimeError("active or restored database differs")
             invite_argv = ["invite-lan.py", "--private-dir", str(private)]
             with mock.patch.object(invite.deploy, "PROJECT", project), mock.patch.object(invite.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(invite.sys, "platform", "linux"), mock.patch.object(invite.sys, "argv", invite_argv):
                 invite.main()
