@@ -156,6 +156,18 @@ test("folder deletion refuses a base changed during the final path checks",async
   await assert.rejects(enqueueFolderDelete(s.source,s.catalog,async()=>index,s.journal,s.content,vault,"folder"),/Folder operation base changed/);
   assert.deepEqual(await (await OperationJournal.load(s.store)).pending(),[]);assert.equal((await index.get()).content,"new base");
 });
+test("folder batches reject a different base even if its revision number is unchanged",async()=>{
+  for(const action of ["move","delete"]){
+    const s=await setup(),path="folder/a.md",entry=await s.catalog.reserve(path),index=new EncryptedIndex(new Storage(),s.indexKey,vault,entry.fileId);
+    await index.put({fileId:entry.fileId,revision:"1",path,content:"base"},null);await s.journal.advanceBase(entry.fileId,"1");
+    const original=await index.get(),alternate={...original,content:"alternate"};let changed=false,scans=0;
+    const indexFor=async()=>({get:async()=>changed?alternate:original});
+    s.source.listPaths=async()=>{if(++scans===(action==="move"?2:3))changed=true;return action==="move"?["renamed/a.md"]:[];};
+    s.source.readContent=async()=>changed?"alternate":"base";
+    const run=()=>action==="move"?enqueueFolderMove(s.source,s.catalog,indexFor,s.journal,s.content,vault,"folder","renamed"):enqueueFolderDelete(s.source,s.catalog,indexFor,s.journal,s.content,vault,"folder");
+    await assert.rejects(run(),/Folder operation base changed/);assert.deepEqual(await (await OperationJournal.load(s.store)).pending(),[]);
+  }
+});
 test("folder deletion refuses a descendant that reappears during preparation",async()=>{
   const s=await setup(),path="folder/a.md",entry=await s.catalog.reserve(path);
   const index=new EncryptedIndex(new Storage(),s.indexKey,vault,entry.fileId);

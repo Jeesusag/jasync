@@ -1,7 +1,7 @@
 import { collisionKey,validatePath } from "./paths.ts";
 import { sealPathOperation } from "./path-operation.ts";
 import type { CatalogEntry,EncryptedCatalog } from "./catalog";
-import type { EncryptedIndex } from "./encrypted-index";
+import type { EncryptedIndex,IndexEntry } from "./encrypted-index";
 import type { OperationJournal,PendingOperation } from "./queue";
 import { OperationJournal as Journal } from "./queue.ts";
 import { DownloadJournal } from "./download.ts";
@@ -19,7 +19,7 @@ export interface PathOperationSource {
 }
 export type ExplicitPathChange={type:"move";from:string;to:string}|{type:"delete";path:string};
 type FolderSnapshot={entries:CatalogEntry[];byPath:Map<string,CatalogEntry>;byKey:Map<string,CatalogEntry>;paths:string[];pathsByKey:Map<string,string[]>;pendingIds:Set<string>};
-type PreparedPathChange={operation:PendingOperation;verify:()=>Promise<void>};
+type PreparedPathChange={operation:PendingOperation;base:IndexEntry;verify:()=>Promise<void>};
 
 async function folderSnapshot(source:PathOperationSource,catalog:EncryptedCatalog,journal:OperationJournal,configDir:string):Promise<FolderSnapshot>{
   const entries=await catalog.list(),paths=await source.listPaths(),pending=await journal.pending();
@@ -79,7 +79,7 @@ async function preparePathChange(source:PathOperationSource,catalog:EncryptedCat
       if(await source.readContent(change.to,from.toLowerCase().endsWith(".md")?"markdown":"attachment")!==base.content)throw new Error("Moved file changed; review required");
     }
   };
-  return {operation,verify};
+  return {operation,base:{...base},verify};
 }
 
 /** Group tracked descendants into one durable journal write after a confirmed folder move. */
@@ -115,13 +115,13 @@ async function enqueueFolderChange(source:PathOperationSource,catalog:EncryptedC
     entries=live;
   }
   if(!entries.length)throw new Error("No tracked descendants; empty folders are not synchronized");
-  const operations:PendingOperation[]=[];
+  const operations:PendingOperation[]=[],bases:IndexEntry[]=[];
   let ciphertextChars=0;
   for(const entry of entries){
     const change:ExplicitPathChange=to===null?{type:"delete",path:entry.path}:{type:"move",from:entry.path,to:to+entry.path.slice(from.length)};
-    const {operation}=await preparePathChange(source,catalog,indexFor,journal,key,vaultId,change,configDir,snapshot,v2);
+    const {operation,base}=await preparePathChange(source,catalog,indexFor,journal,key,vaultId,change,configDir,snapshot,v2);
     ciphertextChars+=operation.ciphertext.length;if(ciphertextChars>40_000_000)throw new Error("Folder move exceeds the encrypted batch size limit");
-    operations.push(operation);
+    operations.push(operation);bases.push(base);
   }
   // Preparing encrypted operations can take time. Do not queue deletion if
   // any descendant, including an untracked one, reappeared during preparation.
@@ -137,7 +137,7 @@ async function enqueueFolderChange(source:PathOperationSource,catalog:EncryptedC
   // checks. A changed base must not be submitted as an old deletion intent.
   for(let i=0;i<entries.length;i++){
     const entry=entries[i],base=await (await indexFor(entry.fileId)).get();
-    if(!base || base.deleted || base.path!==entry.path || base.revision!==operations[i].baseRevision)throw new Error("Folder operation base changed; review required");
+    if(!base || base.deleted || base.fileId!==bases[i].fileId || base.path!==bases[i].path || base.revision!==bases[i].revision || base.content!==bases[i].content)throw new Error("Folder operation base changed; review required");
     if(to!==null){
       const format=entry.path.toLowerCase().endsWith(".md")?"markdown":"attachment";
       if(await source.readContent(to+entry.path.slice(from.length),format)!==base.content)throw new Error("Moved file changed; review required");
