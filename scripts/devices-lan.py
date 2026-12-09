@@ -22,6 +22,7 @@ def main() -> None:
     parser.add_argument("--host", default=deploy.HOST)
     parser.add_argument("--vault-name", help="operator label of an additional vault")
     parser.add_argument("--recovery-id", help="select a recovered administrative credential")
+    parser.add_argument("--deployment-recovery-id", help="select a recovered initial administrative credential")
     parser.add_argument("--revoke", metavar="DEVICE_UUID")
     parser.add_argument("--confirm-device", metavar="DEVICE_UUID")
     args = parser.parse_args()
@@ -45,8 +46,9 @@ def main() -> None:
         deployment_owner = deploy.read_owner(private)
         if deployment_owner is None:
             raise RuntimeError("falta la credencial administrativa privada")
-        deploy.verify_owner(deployment_owner, state)
-        owner = deploy.read_additional_owner(private, args.vault_name) if args.vault_name is not None else deployment_owner
+        active_owner = deploy.read_initial_recovery_owner(private, args.deployment_recovery_id) if args.deployment_recovery_id is not None else deployment_owner
+        deploy.verify_owner(active_owner, state)
+        owner = deploy.read_additional_owner(private, args.vault_name) if args.vault_name is not None else active_owner
         if args.vault_name is not None:
             if owner["vault_id"] == deployment_owner["vault_id"]:
                 raise RuntimeError("la credencial adicional apunta a la bóveda inicial")

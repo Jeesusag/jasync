@@ -180,6 +180,25 @@ def read_additional_recovery_owner(private: Path, name: str, recovery_id: str):
     return recovered
 
 
+def initial_recovery_path(private: Path, recovery_id: str) -> Path:
+    # Reuse the private-directory and identifier checks without sharing names
+    # with an operator-supplied additional-vault label.
+    directory = additional_owner_path(private, "initial").parent
+    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", recovery_id):
+        raise ValueError("invalid recovery identifier")
+    return directory / ("deployment-recovery-" + recovery_id + ".jasync-secret.json")
+
+
+def read_initial_recovery_owner(private: Path, recovery_id: str):
+    original = read_owner(private)
+    if original is None:
+        raise RuntimeError("deployment owner credential is missing")
+    recovered = read_vault_credential(initial_recovery_path(private, recovery_id))
+    if recovered["vault_id"] != original["vault_id"]:
+        raise RuntimeError("recovery credential belongs to another vault")
+    return recovered
+
+
 def verify_owner(owner, state):
     request = Request(f"http://127.0.0.1:{state['api_port']}/v1/vaults/{owner['vault_id']}/capabilities", headers={"Authorization": "Bearer " + owner["token"]})
     with build_opener(ProxyHandler({})).open(request, timeout=5) as response:
@@ -245,6 +264,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--private-dir", type=Path, default=Path.home() / ".jasync-lan")
     parser.add_argument("--host", default=HOST)
+    parser.add_argument("--deployment-recovery-id", help="explicitly select a recovered initial administrative credential")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--origin", action="append", help="exact observed client origin; repeat to replace the complete list")
     group.add_argument("--clear-origins", action="store_true", help="explicitly deny all browser origins")
@@ -267,10 +287,15 @@ def deploy(args):
     verify_local_docker(env)
     command(["sudo", "-v"], env=env)
     fresh = not private.exists() and not private.is_symlink()
+    recovery_id = getattr(args, "deployment_recovery_id", None)
+    if fresh and recovery_id is not None:
+        raise RuntimeError("a new deployment cannot select a recovery credential")
     state = prepare(private, env, args.host)
     verify_project_owner(private, env)
     if not fresh:
         verify_existing_volume(env)
+        if recovery_id is not None:
+            read_initial_recovery_owner(private, recovery_id)
     backup_dir = backup_directory(private, create=True)
     if args.origin is not None or args.clear_origins:
         origin_config.write(private, args.origin if args.origin is not None else [])
@@ -297,6 +322,8 @@ def deploy(args):
     owner = read_owner(private)
     if owner is None:
         raise RuntimeError("owner credential was not created")
+    if recovery_id is not None:
+        owner = read_initial_recovery_owner(private, recovery_id)
     command(compose + ["up", "-d", "--no-deps", "--no-build", "--wait", "api"], env=env)
     verify_owner(owner, state)
     command(["sudo", "/usr/bin/python3", str(ROOT / "scripts/install-loopback-nginx.py"), "--host", state["host"], "--port", str(state["proxy_port"]), "--api-port", str(state["api_port"])], env=env)

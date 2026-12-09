@@ -42,6 +42,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--private-dir", type=Path, default=Path.home() / ".jasync-lan")
     parser.add_argument("--host", default=deploy.HOST)
+    parser.add_argument("--deployment-recovery-id", help="select a recovered initial administrative credential")
     parser.add_argument("--tls-address", help="dirección IPv4 privada de la ruta HTTPS")
     parser.add_argument("--tls-port", type=int, help="puerto de la ruta HTTPS")
     args = parser.parse_args()
@@ -73,6 +74,8 @@ def main() -> None:
         owner = deploy.read_owner(private)
         if owner is None:
             raise RuntimeError("no se encontró la credencial administrativa privada")
+        if args.deployment_recovery_id is not None:
+            owner = deploy.read_initial_recovery_owner(private, args.deployment_recovery_id)
         deploy.verify_owner(owner, state)
         deploy.verify_proxy(state)
         origins = deploy.origin_config.read(private)

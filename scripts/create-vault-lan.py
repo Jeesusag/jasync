@@ -17,6 +17,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--private-dir", type=Path, default=Path.home() / ".jasync-lan")
     parser.add_argument("--host", default=deploy.HOST)
+    parser.add_argument("--deployment-recovery-id", help="select a recovered initial administrative credential")
     parser.add_argument("--name", required=True, help="non-sensitive operator label for the new vault")
     args = parser.parse_args()
     if sys.platform != "linux" or os.getuid() == 0:
@@ -33,6 +34,8 @@ def main():
         owner = deploy.read_owner(private)
         if owner is None:
             raise RuntimeError("deployment owner credential is missing")
+        if args.deployment_recovery_id is not None:
+            owner = deploy.read_initial_recovery_owner(private, args.deployment_recovery_id)
         deploy.verify_owner(owner, state)
         path = deploy.additional_owner_path(private, args.name)
         if path.exists() or path.is_symlink():

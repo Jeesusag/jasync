@@ -39,6 +39,7 @@ def main() -> None:
     parser.add_argument("--new", action="store_true", help="create another invitation after reviewing previous attempts")
     parser.add_argument("--vault-name", help="operator label of an additional vault")
     parser.add_argument("--recovery-id", help="select a recovered administrative credential")
+    parser.add_argument("--deployment-recovery-id", help="select a recovered initial administrative credential")
     args = parser.parse_args()
     if args.recovery_id is not None and args.vault_name is None:
         raise ValueError("recovery ID requires an additional vault label")
@@ -58,8 +59,9 @@ def main() -> None:
         deployment_owner = deploy.read_owner(private)
         if deployment_owner is None:
             raise RuntimeError("owner credential is missing; no invitation was created")
-        deploy.verify_owner(deployment_owner, state)
-        owner = deploy.read_additional_owner(private, args.vault_name) if args.vault_name is not None else deployment_owner
+        active_owner = deploy.read_initial_recovery_owner(private, args.deployment_recovery_id) if args.deployment_recovery_id is not None else deployment_owner
+        deploy.verify_owner(active_owner, state)
+        owner = deploy.read_additional_owner(private, args.vault_name) if args.vault_name is not None else active_owner
         if args.vault_name is not None:
             if owner["vault_id"] == deployment_owner["vault_id"]:
                 raise RuntimeError("additional vault credential points to the deployment owner's vault")
