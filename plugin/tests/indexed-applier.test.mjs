@@ -22,6 +22,20 @@ async function setup(){
   async function revision(cursor,base,content){const operationId=`30000000-0000-4000-8000-${cursor.padStart(12,"0")}`;const e=await seal(contentKey,{vaultId,fileId,operationId,baseRevision:base,kind:"put"},new TextEncoder().encode(JSON.stringify({version:1,path:"synthetic.md",content})));return {cursor,file_id:fileId,operation_id:operationId,device_id:deviceId,base_revision:base,kind:"put",protocol_version:1,nonce:encode(e.nonce),ciphertext:encode(e.ciphertext)};}
   return {v,indexKey,indexStorage,intentStorage,downloadStorage,catalogStorage,index,intent,catalog,applier,revision};
 }
+test("encrypted index and apply intent capture inputs before asynchronous storage reads",async()=>{
+  for(const mode of ["index","intent"])for(const moment of ["before-validation","during-read"]){
+    const s=await setup(),storage=mode==="index"?s.indexStorage:s.intentStorage,originalRead=storage.read.bind(storage);
+    let release,started;const entered=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+    storage.read=async()=>{started();await gate;return originalRead();};
+    const input=mode==="index"?{fileId,revision:"1",path:"synthetic.md",content:"original"}:{fileId,revision:"1",baseRevision:"0",path:"synthetic.md",expected:null,desired:"original"};
+    const expected={...input},pending=mode==="index"?s.index().put(input,null):s.intent().begin(input);
+    if(moment==="during-read")await entered;
+    input.path="changed.md";if(mode==="index")input.content="changed";else input.desired="changed";
+    if(moment==="before-validation")await entered;
+    release();await pending;storage.read=originalRead;
+    assert.deepEqual(mode==="index"?await s.index().get():await s.intent().get(),expected);
+  }
+});
 test("replays a create safely after index write failure and commits only afterwards",async()=>{
   const s=await setup(),rev=await s.revision("1","0","remote");s.indexStorage.fail=true;
   const journal=await DownloadJournal.load(s.downloadStorage),source={changes:async after=>after==="0"?[rev]:[]};

@@ -44,6 +44,6 @@ export class EncryptedApplyIntent {
     const plain=encoder.encode(JSON.stringify(value)),nonce=crypto.getRandomValues(new Uint8Array(12));
     try{if(plain.byteLength>2*limit+4080)throw new Error("Encoded apply intent too large");const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,additionalData:this.aad,tagLength:128},this.key,plain);try{await this.storage.replace(JSON.stringify({version:1,nonce:b64(nonce),ciphertext:b64(new Uint8Array(cipher))}));}catch(error){this.poisoned=true;throw error;}}finally{plain.fill(0);}
   }
-  begin(intent:ApplyIntent):Promise<void>{return this.run(async()=>{check(intent,this.fileId,this.configDir);if(await this.read())throw new Error("An apply intent is already pending");await this.write(intent);});}
+  begin(intent:ApplyIntent):Promise<void>{const captured={...intent};return this.run(async()=>{check(captured,this.fileId,this.configDir);if(await this.read())throw new Error("An apply intent is already pending");await this.write(captured);});}
   clear(revision:string):Promise<void>{return this.run(async()=>{const current=await this.read();if(!current || current.revision!==revision)throw new Error("Unexpected apply intent");await this.write(null);});}
 }

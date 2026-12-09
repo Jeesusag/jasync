@@ -63,11 +63,12 @@ export class EncryptedIndex {
   }
   get():Promise<IndexEntry|null>{return this.run(()=>this.read());}
   put(entry:IndexEntry,expectedRevision:string|null):Promise<void>{
+    const captured={...entry};
     return this.run(async()=>{
-      validateIndexEntry(entry,this.fileId,this.configDir);const existing=await this.read();
+      validateIndexEntry(captured,this.fileId,this.configDir);const existing=await this.read();
       if((existing?.revision??null)!==expectedRevision)throw new Error("Index base changed");
-      if(existing && BigInt(entry.revision)<=BigInt(existing.revision))throw new Error("Index revision must advance");
-      const plain=enc.encode(JSON.stringify(entry)),nonce=crypto.getRandomValues(new Uint8Array(12));
+      if(existing && BigInt(captured.revision)<=BigInt(existing.revision))throw new Error("Index revision must advance");
+      const plain=enc.encode(JSON.stringify(captured)),nonce=crypto.getRandomValues(new Uint8Array(12));
       try{
         const ciphertext=await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,additionalData:this.context,tagLength:128},this.key,plain);
         try{await this.storage.replace(JSON.stringify({version:1,nonce:b64(nonce),ciphertext:b64(new Uint8Array(ciphertext))}));}
