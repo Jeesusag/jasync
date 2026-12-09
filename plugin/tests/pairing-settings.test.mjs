@@ -65,3 +65,11 @@ test("settings review precedes pending pairing recovery and leaves the pending r
   await new Promise(resolve=>setImmediate(resolve));assert.equal(reviews,1);assert.equal(plugin.pendingPairing(),pending);
   assert.ok(globalThis.__pairButtons.some(button=>button.label==="Reintentar vinculación"));
 });
+
+test("pairing failure suggests connection checks without exposing error details",async()=>{
+  globalThis.__pairButtons=[];globalThis.__pairNotices=[];
+  const plugin={settingsReviewRequired:false,deviceLink:null,linkCorrupt:false,pendingPairing:()=>null,linkDevice:async()=>{throw new Error("synthetic secret detail");}};
+  const settings=new PairingSettings({},plugin);settings.display();
+  globalThis.__pairButtons.find(item=>item.label==="Vincular dispositivo de prueba").callback();await new Promise(resolve=>setImmediate(resolve));
+  const notice=globalThis.__pairNotices.at(-1);assert.match(notice,/conexión, el certificado y el origen/);assert.match(notice,/vinculación pendiente/);assert.doesNotMatch(notice,/synthetic secret detail/);
+});

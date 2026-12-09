@@ -52,7 +52,7 @@ export class PairingSettings extends PluginSettingTab {
     new Setting(containerEl).addButton(button=>button.setButtonText("Vincular dispositivo de prueba").onClick(()=>{
       button.setDisabled(true);
       void this.plugin.linkDevice(server,code,server.startsWith("http://")).then(()=>{code="";new Notice("Jasync: revisa el destino y finaliza la vinculación.");this.display();})
-        .catch(()=>{new Notice("Jasync: no se pudo completar la vinculación. Revisa la vinculación pendiente y conserva el almacén de secretos.",12000);this.display();});
+        .catch(()=>{new Notice("Jasync: no se pudo completar la vinculación. Revisa la conexión, el certificado y el origen permitido; también revisa la vinculación pendiente y conserva el almacén de secretos.",15000);this.display();});
     }));
   }
 
