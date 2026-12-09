@@ -34,7 +34,7 @@ async function setup(){
   const app={vault:{adapter,configDir:".obsidian",on:(name,fn)=>{handlers.set(name,fn);return {};},getFiles:()=>[],getAllLoadedFiles:()=>[]},workspace:{onLayoutReady:fn=>fn()},secretStorage:{getSecret:()=>"A".repeat(43)}};
   const plugin=new Plugin(app);await plugin.onload();
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
-  const session={isUnlocked:true,deviceKey:async()=>key,lock(){this.isUnlocked=false;}};plugin.keySession=session;
+  const session={isUnlocked:true,generation:0,deviceKey:async()=>key,lock(){this.isUnlocked=false;this.generation++;},activeFor(){const generation=this.generation,unlocked=this.isUnlocked;return ()=>unlocked && this.isUnlocked && this.generation===generation;}};plugin.keySession=session;
   plugin.deviceLink={serverUrl:"https://example.test",vaultId:"10000000-0000-4000-8000-000000000001",deviceId:"20000000-0000-4000-8000-000000000001",secretId:"jasync-20000000000040008000000000000001"};
   return {plugin,session,handlers,files,runTimer:()=>{const fn=timers.shift();if(!fn)throw new Error("missing timer");fn();},failWrites:value=>{fail=value;},holdWrites:()=>{let release;writeGate=new Promise(resolve=>{release=resolve;});const done=()=>{writeGate=null;release();};done.entered=new Promise(resolve=>{writeStarted=resolve;});return done;},restore:()=>{globalThis.window=oldWindow;globalThis.document=oldDocument;}};
 }
@@ -192,5 +192,11 @@ test("locked path acknowledgement cannot start during sync or a probe",async()=>
       await assert.rejects(s.plugin.acknowledgeLockedPathReview(guard,state.generation,s.plugin.observedGeneration),/operación en curso/);
       s.plugin[field]=false;assert.equal((await guard.snapshot()).dirty,true);
     }
+  }finally{s.restore();}
+});
+test("a running synthetic probe prevents locking its key session",async()=>{
+  const s=await setup();try{
+    s.plugin.probeRunning=true;assert.throws(()=>s.plugin.lockKeySession(),/operación/);assert.equal(s.session.isUnlocked,true);
+    s.plugin.probeRunning=false;s.plugin.lockKeySession();assert.equal(s.session.isUnlocked,false);
   }finally{s.restore();}
 });

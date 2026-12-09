@@ -460,7 +460,7 @@ export default class JasyncPlugin extends Plugin {
   get isSyncRunning():boolean{return this.syncRunning || this.lockedReviewInProgress || this.observedSaving>0 || this.lockedSaving>0 || this.observedLoad!==null || this.observedFault;}
 
   lockKeySession():void{
-    if(this.isSyncRunning)throw new Error("Hay cambios de ruta o almacenamiento pendientes de revisión");
+    if(this.isSyncRunning || this.probeRunning)throw new Error("Hay una operación o cambios de ruta pendientes de revisión");
     this.stopNotifications();this.observedWorker=null;this.observedMoves=[];this.keySession.lock();this.renderStatus();
   }
 

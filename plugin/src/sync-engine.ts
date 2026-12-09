@@ -177,10 +177,11 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
         for(const from of sources){deferredSources.add(from);pendingPaths.add(from);if(event.to){const to=event.folder?event.to+from.slice(event.from.length):event.to;pendingDestinations.add(to);pendingPaths.add(to);}}
       }
       for(const operation of pending){
+        check();
         requireLegacyOperation(operation);
         const revision={cursor:(BigInt(operation.baseRevision)+1n).toString(),file_id:operation.fileId,operation_id:operation.operationId,device_id:deviceId,base_revision:operation.baseRevision,kind:operation.kind,protocol_version:operation.protocolVersion,nonce:operation.nonce,ciphertext:operation.ciphertext};
         try{const change=await openPathOperation(contentKey,vaultId,revision,configDir);if(change.type==="move"){pendingDestinations.add(change.path);pendingPaths.add(change.path);stagedPaths.add(change.path);}}
-        catch{/* Non-path operations have already been validated by prepare. */}
+        catch{check();/* Non-path operations have already been validated by prepare. */}
       }
       const scanCatalog=binary?{list:async()=> (await catalog.list()).filter(item=>item.path.toLowerCase().endsWith(".md"))}:catalog;
       const plan=await scanMarkdown(source,scanCatalog,indexFor,true,configDir);check();
