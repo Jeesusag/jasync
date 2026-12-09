@@ -2,6 +2,8 @@
 
 Jasync sigue siendo experimental. No usar bóvedas reales ni exponer el servidor públicamente.
 
+- Los diarios de descarga guardan una huella SHA-256 de la última revisión incremental confirmada; antes de descargar o enviar, los ciclos comprueban esa revisión cuando existe la huella. Una prueba cubre ambos protocolos, reinicio, respuesta divergente y huella dañada. Diarios anteriores y checkpoints de instantánea no tienen esa evidencia hasta una confirmación incremental posterior; no se debe obtener del servidor para fingir una migración verificada. La revisión manual aún no la comprueba. La huella no encadena las revisiones anteriores, no detecta toda historia divergente ni protege contra la sustitución del diario, y añade lectura completa y cálculo cuyo costo móvil falta medir. Un cliente antiguo no entiende el campo nuevo.
+
 - La revisión experimental de carpetas vuelve a comprobar la revisión tras aplicar metadatos y antes de confirmar el cursor. Una prueba simula un cambio durante la aplicación: el índice puede quedar aplicado, pero el diario conserva la revisión preparada y permite reintentar al recuperarse la revisión original. La comprobación no es atómica y no resuelve historias divergentes ni integra carpetas con la interfaz.
 
 - La revisión experimental de carpetas exige verificar la revisión preparada al comenzar y antes de aplicar sus metadatos. Una prueba cambia la respuesta del servidor entre ambas lecturas y confirma que no se avanza el diario ni se aplica el índice. Pasaron 415 pruebas del complemento, tipos y compilación. La operación aún no está integrada con la interfaz ni modifica directorios; la comprobación no es atómica con el servidor y no verifica el historial confirmado.

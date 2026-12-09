@@ -5,8 +5,10 @@ import { validCompatibleRevision } from "./transport-v2.ts";
 import type { CompatibleRevision } from "./transport-v2";
 import { parseUniqueJson } from "./unique-json.ts";
 import { sameEncryptedRevision } from "./revision-identity.ts";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { encodeBase64,isCanonicalBase64 } from "./base64.ts";
 
-type DownloadState<T extends CompatibleRevision> = {version: 1; cursor: string; inflight: T | null};
+type DownloadState<T extends CompatibleRevision> = {version: 1; cursor: string; inflight: T | null; anchor?:string};
 const integer=/^(0|[1-9][0-9]{0,18})$/;
 function validCursor(value: unknown): value is string { return typeof value === "string" && integer.test(value) && BigInt(value)<=9223372036854775807n; }
 function validRevision(value: unknown, after: string, allowV2:boolean): value is CompatibleRevision {
@@ -18,11 +20,25 @@ function parse(raw:string|null,allowV2:boolean): {state:DownloadState<Compatible
   const value:unknown=parseUniqueJson(raw);
   if(!value || typeof value!=="object" || Array.isArray(value)) throw new Error("Invalid download journal");
   const state=value as Record<string,unknown>;
-  const legacy=Object.keys(state).sort().join(",")==="cursor,inflight,version" && state.version===1;
-  const previous=allowV2 && Object.keys(state).sort().join(",")==="cursor,inflight,protocol,version" && state.version===2 && state.protocol===2;
-  const current=allowV2 && Object.keys(state).sort().join(",")==="cursor,inflight,initial_inventory_pending,protocol,version" && state.version===2 && state.protocol===2 && typeof state.initial_inventory_pending==="boolean";
+  const keys=Object.keys(state).filter(key=>key!=="anchor").sort().join(",");
+  const legacy=keys==="cursor,inflight,version" && state.version===1;
+  const previous=allowV2 && keys==="cursor,inflight,protocol,version" && state.version===2 && state.protocol===2;
+  const current=allowV2 && keys==="cursor,inflight,initial_inventory_pending,protocol,version" && state.version===2 && state.protocol===2 && typeof state.initial_inventory_pending==="boolean";
+  if("anchor" in state && (typeof state.anchor!=="string" || !/^[A-Za-z0-9+/]{43}=$/.test(state.anchor) || !isCanonicalBase64(state.anchor) || state.cursor==="0"))throw new Error("Invalid download journal");
   if((!legacy && !previous && !current) || !validCursor(state.cursor) || (state.inflight!==null && !validRevision(state.inflight,state.cursor,previous||current))) throw new Error("Invalid download journal");
-  return {state:{version:1,cursor:state.cursor,inflight:state.inflight as CompatibleRevision|null},v2:current,established:previous||current,initialPending:current?state.initial_inventory_pending as boolean:state.cursor==="0"};
+  return {state:{version:1,cursor:state.cursor,inflight:state.inflight as CompatibleRevision|null,...(typeof state.anchor==="string"?{anchor:state.anchor}:{})},v2:current,established:previous||current,initialPending:current?state.initial_inventory_pending as boolean:state.cursor==="0"};
+}
+
+/** Domain-separated digest over a fixed ordering of validated revision fields. */
+async function revisionAnchor(revision:CompatibleRevision):Promise<string>{
+  const fields=["jasync-confirmed-revision-v1",revision.cursor,revision.file_id,revision.operation_id,revision.device_id,revision.base_revision,revision.kind,revision.protocol_version,revision.protocol_version===2?revision.payload_format:null,revision.nonce];
+  const hash=sha256.create(),encoder=new TextEncoder();hash.update(encoder.encode(JSON.stringify(fields)));
+  const chunk=32768;let nextYield=1048576;
+  for(let start=0;start<revision.ciphertext.length;start+=chunk){
+    hash.update(encoder.encode(revision.ciphertext.slice(start,start+chunk)));
+    if(start+chunk<revision.ciphertext.length && start+chunk>=nextYield){nextYield=start+chunk+1048576;await new Promise<void>(resolve=>setTimeout(resolve,0));}
+  }
+  return encodeBase64(hash.digest());
 }
 
 /** Writes only opaque encrypted payloads. Storage must provide durable replacement. */
@@ -56,6 +72,7 @@ export class DownloadJournal<T extends CompatibleRevision=RemoteRevision> {
     if(this.initialPending)await this.persist(this.state,false);
   }
   snapshot():DownloadState<T> { if(this.poisoned) throw new Error("Download journal must be reloaded"); return {version:1,cursor:this.state.cursor,inflight:this.state.inflight ? {...this.state.inflight} : null}; }
+  confirmedAnchor():{cursor:string;digest:string}|null{if(this.poisoned)throw new Error("Download journal must be reloaded");return this.state.anchor?{cursor:this.state.cursor,digest:this.state.anchor}:null;}
   claim():void { if(this.claimed)throw new Error("Download journal already in use"); this.claimed=true; }
   release():void { this.claimed=false; }
   private async persist(next:DownloadState<T>,initialPending=this.initialPending):Promise<void>{
@@ -69,7 +86,7 @@ export class DownloadJournal<T extends CompatibleRevision=RemoteRevision> {
   }
   async commit(cursor:string):Promise<void>{
     if(!this.state.inflight || this.state.inflight.cursor!==cursor)throw new Error("Unexpected commit");
-    await this.persist({version:1,cursor,inflight:null});
+    await this.persist({version:1,cursor,inflight:null,anchor:await revisionAnchor(this.state.inflight)});
   }
   /** Called only after a durable, complete initial snapshot has been applied. */
   async completeSnapshot(cut:string):Promise<void>{
@@ -96,6 +113,12 @@ export async function verifyStagedRevision<T extends CompatibleRevision>(journal
   const remote=await source.revision(staged.cursor);
   if(!validCompatibleRevision(remote) || !sameEncryptedRevision(remote,staged))throw new Error("Server revision differs from staged download; recovery required");
 }
+/** A legacy journal or a snapshot checkpoint without an anchor remains unverified. */
+export async function verifyConfirmedRevision<T extends CompatibleRevision>(journal:DownloadJournal<T>,source:{revision(cursor:string):Promise<T>}):Promise<void>{
+  const anchor=journal.confirmedAnchor();if(!anchor)return;
+  const remote=await source.revision(anchor.cursor);
+  if(!validCompatibleRevision(remote) || remote.cursor!==anchor.cursor || await revisionAnchor(remote)!==anchor.digest)throw new Error("Server revision differs from confirmed download; recovery required");
+}
 export interface RevisionApplier<T extends CompatibleRevision=RemoteRevision> {
   /** Must authenticate before mutation, durably preserve conflicts, and be idempotent across restart. */
   apply(revision:T):Promise<void>;
@@ -117,6 +140,7 @@ export class Downloader<T extends CompatibleRevision=RemoteRevision> {
   private async run(limit:number):Promise<number>{
     this.journal.claim();
     try {
+      if(this.source.revision)await verifyConfirmedRevision(this.journal,{revision:cursor=>this.source.revision!(cursor)});
       let applied=0;
       while(applied<limit){
         const state=this.journal.snapshot();
