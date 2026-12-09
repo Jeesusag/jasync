@@ -64,6 +64,7 @@ def main() -> None:
         path = output / name
         check_invitation(path)
         print(f"Invitation saved privately: {path}")
+        print(f"Expected vault identifier: {owner['vault_id']}")
         print("The code expires in 10 minutes. Do not share it in chat or delete pending pairing records.")
 
 

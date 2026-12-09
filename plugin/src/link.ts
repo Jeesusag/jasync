@@ -24,7 +24,7 @@ function parsePending(raw:string|null):Pending|null{
 }
 function asLink(p:Pending):DeviceLink{return {serverUrl:p.serverUrl,vaultId:p.vaultId,deviceId:p.deviceId,secretId:p.secretId};}
 function same(a:DeviceLink,b:DeviceLink):boolean{return a.serverUrl===b.serverUrl && a.vaultId===b.vaultId && a.deviceId===b.deviceId && a.secretId===b.secretId;}
-function sameView(a:RetryPairingView,b:RetryPairingView):boolean{return a.serverUrl===b.serverUrl && a.vaultId===b.vaultId && a.deviceId===b.deviceId && a.secretId===b.secretId && !!a.cancelPending===!!b.cancelPending;}
+function sameView(a:RetryPairingView,b:RetryPairingView):boolean{return a.serverUrl===b.serverUrl && a.vaultId===b.vaultId && a.deviceId===b.deviceId && a.secretId===b.secretId && a.expectedVaultId===b.expectedVaultId && !!a.cancelPending===!!b.cancelPending;}
 
 /** The code and resulting token must never be put in settings or error text. */
 export class LinkCoordinator {
@@ -39,7 +39,7 @@ export class LinkCoordinator {
   private pending(raw:string|null=this.readSecret(pendingId)):Pending|RetryPairingRecord|null{
     if(raw===null || raw==="")return null;
     let value:unknown;try{value=parseFlatJson(raw);}catch{throw new Error("Invalid pending pairing");}
-    if(value && typeof value==="object" && [2,3].includes((value as {version?:number}).version??0))return parseRetryPairingRecord(raw);
+    if(value && typeof value==="object" && [2,3,4,5].includes((value as {version?:number}).version??0))return parseRetryPairingRecord(raw);
     return parsePending(raw);
   }
   pendingLink():RetryPairingView|null{const pending=this.pending();return pending?(pending.version===1?asLink(pending):retryPairingView(pending)):null;}
@@ -62,9 +62,9 @@ export class LinkCoordinator {
       const raw=this.readSecret(pendingId),pending=this.pending(raw);if(!pending || raw===null || !sameView(pending.version===1?asLink(pending):retryPairingView(pending),expected))throw new Error("Pending pairing changed");
       if(pending.version!==1 && pending.vaultId===null){
         if(await this.settings.get())throw new Error("Device already linked");
-        const result=await redeemPairingRetryable(pending.serverUrl,pending.code,pending.deviceId,pending.token,this.request,pending.serverUrl.startsWith("http://"));
+        const result=await redeemPairingRetryable(pending.serverUrl,pending.code,pending.deviceId,pending.token,this.request,pending.serverUrl.startsWith("http://"),pending.expectedVaultId);
         const journal=new RetryPairingJournal(this.secrets);
-        if(pending.version===3)journal.recoverCancelledAttempt(pending,result.vaultId);else journal.confirm(pending,result.vaultId);
+        if(pending.version===3 || pending.version===5)journal.recoverCancelledAttempt(pending,result.vaultId);else journal.confirm(pending,result.vaultId);
         return null; // The destination must be shown before finalizing.
       }
       const p:Pending=pending.version===1?pending:{version:1,serverUrl:pending.serverUrl,vaultId:pending.vaultId!,deviceId:pending.deviceId,secretId:pending.secretId,token:pending.token};
@@ -80,20 +80,20 @@ export class LinkCoordinator {
       if(pending.vaultId!==null || await this.settings.get())throw new Error("Pairing is already confirmed");
       const journal=new RetryPairingJournal(this.secrets),marked=journal.startCancellation(pending),markedRaw=this.readSecret(pendingId);
       if(markedRaw===null || JSON.stringify(marked)!==markedRaw)throw new Error("Pending pairing changed");
-      await cancelPairingRetryable(marked.serverUrl,marked.code,marked.deviceId,marked.token,this.request,marked.serverUrl.startsWith("http://"));
+      await cancelPairingRetryable(marked.serverUrl,marked.code,marked.deviceId,marked.token,this.request,marked.serverUrl.startsWith("http://"),marked.expectedVaultId);
       if(await this.settings.get() || this.readSecret(pendingId)!==markedRaw)throw new Error("Pending pairing changed");
       this.writeSecret(pendingId,"");
       const remaining=this.readSecret(pendingId);if(remaining!==null && remaining!=="")throw new Error("Could not finalize pairing cancellation");
     }finally{this.busy=false;activeStores.delete(this.secrets);}
   }
-  async link(serverUrl:string,code:string,allowLoopbackHttp=false):Promise<RetryPairingView>{
+  async link(serverUrl:string,code:string,allowLoopbackHttp=false,expectedVaultId?:string):Promise<RetryPairingView>{
     if(this.busy || activeStores.has(this.secrets))throw new Error("A pairing is already in progress");
     this.busy=true;activeStores.add(this.secrets);
     try {
       if(await this.settings.get())throw new Error("Device already linked");
-      const journal=new RetryPairingJournal(this.secrets),pending=journal.prepare(serverUrl,code,allowLoopbackHttp);
+      const journal=new RetryPairingJournal(this.secrets),pending=journal.prepare(serverUrl,code,allowLoopbackHttp,expectedVaultId);
       if(await this.settings.get())throw new Error("Device already linked");
-      const result=await redeemPairingRetryable(pending.serverUrl,pending.code,pending.deviceId,pending.token,this.request,allowLoopbackHttp);
+      const result=await redeemPairingRetryable(pending.serverUrl,pending.code,pending.deviceId,pending.token,this.request,allowLoopbackHttp,pending.expectedVaultId);
       return retryPairingView(journal.confirm(pending,result.vaultId));
     } finally { this.busy=false;activeStores.delete(this.secrets); }
   }

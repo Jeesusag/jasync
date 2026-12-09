@@ -62,6 +62,17 @@ var pairingDeviceID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[
 // cancellation after an uncertain response. A prior redemption is a conflict;
 // this operation never revokes or deletes a device.
 func (s Store) CancelPairingRetryable(ctx context.Context, code []byte, deviceID string, token []byte) error {
+	return s.cancelPairingRetryable(ctx, code, deviceID, token, "")
+}
+
+func (s Store) CancelPairingForVault(ctx context.Context, code []byte, deviceID string, token []byte, expectedVault string) error {
+	if !pairingDeviceID.MatchString(expectedVault) {
+		return ErrUnauthorized
+	}
+	return s.cancelPairingRetryable(ctx, code, deviceID, token, expectedVault)
+}
+
+func (s Store) cancelPairingRetryable(ctx context.Context, code []byte, deviceID string, token []byte, expectedVault string) error {
 	if len(code) != 32 || len(token) != 32 || !pairingDeviceID.MatchString(deviceID) {
 		return ErrUnauthorized
 	}
@@ -86,6 +97,9 @@ func (s Store) CancelPairingRetryable(ctx context.Context, code []byte, deviceID
 	}
 	if err != nil {
 		return err
+	}
+	if expectedVault != "" && vaultID != expectedVault {
+		return ErrUnauthorized
 	}
 	var cursor int64
 	if err = tx.QueryRow(ctx, `SELECT cursor FROM vaults WHERE id=$1 FOR UPDATE`, vaultID).Scan(&cursor); err != nil {
@@ -124,7 +138,16 @@ func (s Store) CancelPairingRetryable(ctx context.Context, code []byte, deviceID
 // after invitation expiry; it never creates or reactivates a second device.
 // The experimental API exposes this separately from the legacy redemption.
 func (s Store) RedeemPairingRetryable(ctx context.Context, code []byte, deviceID string, token []byte) (PairingResult, error) {
-	return s.redeemPairingWithFolderSupport(ctx, code, deviceID, token, false)
+	return s.redeemPairingWithFolderSupport(ctx, code, deviceID, token, false, "")
+}
+
+// RedeemPairingForVault rejects a mismatched destination before consuming the
+// invitation or creating a device, including on retries.
+func (s Store) RedeemPairingForVault(ctx context.Context, code []byte, deviceID string, token []byte, expectedVault string) (PairingResult, error) {
+	if !pairingDeviceID.MatchString(expectedVault) {
+		return PairingResult{}, ErrUnauthorized
+	}
+	return s.redeemPairingWithFolderSupport(ctx, code, deviceID, token, false, expectedVault)
 }
 
 // RedeemPairingWithFolderSupport is an experimental store primitive for a
@@ -132,10 +155,10 @@ func (s Store) RedeemPairingRetryable(ctx context.Context, code []byte, deviceID
 // declaration is part of the immutable redemption receipt. It is not exposed
 // by the current API and must not be used as an attestation.
 func (s Store) RedeemPairingWithFolderSupport(ctx context.Context, code []byte, deviceID string, token []byte) (PairingResult, error) {
-	return s.redeemPairingWithFolderSupport(ctx, code, deviceID, token, true)
+	return s.redeemPairingWithFolderSupport(ctx, code, deviceID, token, true, "")
 }
 
-func (s Store) redeemPairingWithFolderSupport(ctx context.Context, code []byte, deviceID string, token []byte, folderSupport bool) (PairingResult, error) {
+func (s Store) redeemPairingWithFolderSupport(ctx context.Context, code []byte, deviceID string, token []byte, folderSupport bool, expectedVault string) (PairingResult, error) {
 	if len(code) != 32 || len(token) != 32 || !pairingDeviceID.MatchString(deviceID) {
 		return PairingResult{}, ErrUnauthorized
 	}
@@ -155,6 +178,9 @@ func (s Store) redeemPairingWithFolderSupport(ctx context.Context, code []byte, 
 	}
 	if err != nil {
 		return PairingResult{}, err
+	}
+	if expectedVault != "" && vaultID != expectedVault {
+		return PairingResult{}, ErrUnauthorized
 	}
 	var cursor int64
 	if err = tx.QueryRow(ctx, `SELECT cursor FROM vaults WHERE id=$1 FOR UPDATE`, vaultID).Scan(&cursor); err != nil {

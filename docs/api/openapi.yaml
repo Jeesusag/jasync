@@ -87,6 +87,68 @@ paths:
         '401': {description: Invitación, identidad o credencial no aceptadas}
         '429': {description: Límite experimental compartido por conexión}
         '503': {description: Servicio no disponible}
+  /v1/vaults/{vault}/pair/redeem-retryable:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    post:
+      security: []
+      description: >-
+        Canje reintentable limitado a la bóveda indicada. Un destino que no
+        coincide con la invitación se rechaza antes de crear el dispositivo o
+        consumir el código. El cliente conserva los datos antes de enviar y
+        no debe recurrir automáticamente a la ruta sin destino.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, device_id, token]
+              properties:
+                code: {$ref: '#/components/schemas/Token'}
+                device_id: {$ref: '#/components/schemas/UUID'}
+                token: {$ref: '#/components/schemas/Token'}
+      responses:
+        '200':
+          description: Dispositivo vinculado o confirmado en la bóveda solicitada.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [vault_id, device_id]
+                properties:
+                  vault_id: {$ref: '#/components/schemas/UUID'}
+                  device_id: {$ref: '#/components/schemas/UUID'}
+        '400': {description: Solicitud inválida}
+        '401': {description: Invitación, bóveda, identidad o credencial no aceptadas}
+        '429': {description: Límite experimental compartido por conexión}
+        '503': {description: Servicio no disponible}
+  /v1/vaults/{vault}/pair/cancel-retryable:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    post:
+      security: []
+      description: Cancela el intento solo si la invitación pertenece a la bóveda indicada; no modifica una invitación de otra bóveda.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, device_id, token]
+              properties:
+                code: {$ref: '#/components/schemas/Token'}
+                device_id: {$ref: '#/components/schemas/UUID'}
+                token: {$ref: '#/components/schemas/Token'}
+      responses:
+        '204': {description: Cancelación registrada o confirmada}
+        '400': {description: Solicitud inválida}
+        '401': {description: Invitación, bóveda o credencial no aceptadas}
+        '409': {description: Invitación ya consumida por un dispositivo}
+        '429': {description: Límite experimental compartido por conexión}
+        '503': {description: Servicio no disponible}
   /v1/pair/redeem-folder-v4:
     post:
       security: []

@@ -41,6 +41,16 @@ test("cancellation intent survives reopening and cannot be silently confirmed",(
   assert.throws(()=>reopened.startCancellation(recovered),/already confirmed/);
 });
 
+test("scoped cancellation survives restart and only recovers the expected vault",()=>{
+  const secrets=new Secrets(),journal=new RetryPairingJournal(secrets),pending=journal.prepare("https://example.test",code,false,vault);
+  const marked=journal.startCancellation(pending);assert.equal(marked.version,5);
+  const reopened=new RetryPairingJournal(secrets),read=reopened.read();
+  assert.equal(retryPairingView(read).expectedVaultId,vault);assert.equal(retryPairingView(read).cancelPending,true);
+  assert.throws(()=>reopened.recoverCancelledAttempt(read,"10000000-0000-4000-8000-000000000002"),/destination changed/);
+  const recovered=reopened.recoverCancelledAttempt(read,vault);assert.equal(recovered.version,4);assert.equal(recovered.vaultId,vault);
+  assert.deepEqual(new RetryPairingJournal(secrets).read(),recovered);
+});
+
 test("failed credential encoding clears the temporary bytes and stores no pending record",()=>{
   const secrets=new Secrets(),originalRandom=crypto.getRandomValues,native=Object.getOwnPropertyDescriptor(Uint8Array.prototype,"toBase64");let allocated;
   try{

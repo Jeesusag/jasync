@@ -7,6 +7,35 @@ class Secrets {values=new Map();getSecret(id){return this.values.get(id)??null;}
 class Settings {value=null;async get(){return this.value;}async save(value){this.value=value;}}
 function server(){let accepted=null,calls=0,lose=false;return {get calls(){return calls;},loseNext(){lose=true;},async request(r){calls++;const input=JSON.parse(r.body);if(accepted && JSON.stringify(accepted)!==JSON.stringify(input))return {status:401,text:""};accepted=input;if(lose){lose=false;throw new Error("simulated lost response");}return {status:200,text:JSON.stringify({vault_id:vault,device_id:input.device_id})};}};}
 
+test("scoped pairing preserves its destination across lost responses and never falls back",async()=>{
+  const secrets=new Secrets(),settings=new Settings(),paths=[];let lost=true;
+  const request=async r=>{paths.push(r.url);if(lost){lost=false;throw new Error("lost");}const input=JSON.parse(r.body);return {status:200,text:JSON.stringify({vault_id:vault,device_id:input.device_id})};};
+  const coordinator=new LinkCoordinator(secrets,settings,request);
+  await assert.rejects(coordinator.link("https://example.test",code,false,vault),/result is unknown/);
+  const pending=coordinator.pendingLink();assert.equal(pending.expectedVaultId,vault);
+  assert.equal(await new LinkCoordinator(secrets,settings,request).recoverPending(pending),null);
+  assert.deepEqual(paths,[`https://example.test/v1/vaults/${vault}/pair/redeem-retryable`,`https://example.test/v1/vaults/${vault}/pair/redeem-retryable`]);
+  assert.equal(coordinator.pendingLink().vaultId,vault);
+});
+
+test("scoped pairing rejects a mismatched server response and retains recovery state",async()=>{
+  const secrets=new Secrets(),settings=new Settings(),other="10000000-0000-4000-8000-000000000002";
+  const coordinator=new LinkCoordinator(secrets,settings,async r=>({status:200,text:JSON.stringify({vault_id:other,device_id:JSON.parse(r.body).device_id})}));
+  await assert.rejects(coordinator.link("https://example.test",code,false,vault),/Invalid server response/);
+  assert.equal(coordinator.pendingLink().expectedVaultId,vault);assert.equal(coordinator.pendingLink().vaultId,null);assert.equal(settings.value,null);
+});
+
+test("scoped cancellation and retry keep the expected vault after restart",async()=>{
+  const secrets=new Secrets(),settings=new Settings(),paths=[];
+  const request=async r=>{paths.push(r.url);return {status:r.url.includes("cancel")?204:401,text:""};};
+  const coordinator=new LinkCoordinator(secrets,settings,request);
+  await assert.rejects(coordinator.link("https://example.test",code,false,vault),error=>error.status===401);
+  const pending=coordinator.pendingLink();
+  await new LinkCoordinator(secrets,settings,request).cancelPending(pending);
+  assert.deepEqual(paths,[`https://example.test/v1/vaults/${vault}/pair/redeem-retryable`,`https://example.test/v1/vaults/${vault}/pair/cancel-retryable`]);
+  assert.equal(coordinator.pendingLink(),null);
+});
+
 test("pairing persists before request and requires destination confirmation",async()=>{
   const secrets=new Secrets(),settings=new Settings(),remote=server();let sent;
   const coordinator=new LinkCoordinator(secrets,settings,async r=>{sent=JSON.parse(r.body);assert.ok(secrets.getSecret("jasync-pairing-pending"));return remote.request(r);});

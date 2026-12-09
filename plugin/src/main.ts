@@ -473,10 +473,10 @@ export default class JasyncPlugin extends Plugin {
     new Notice("Jasync experimental: solo para bóvedas de prueba.");
   }
 
-  async linkDevice(server:string,code:string,allowLoopback:boolean):Promise<void> {
+  async linkDevice(server:string,code:string,allowLoopback:boolean,expectedVaultId:string):Promise<void> {
     if(!this.settingsReady || this.settingsFault)throw new Error("La configuración requiere revisión");
     if(!this.linker)throw new Error("Plugin is unavailable");
-    await this.linker.link(server,code,allowLoopback);
+    await this.linker.link(server,code,allowLoopback,expectedVaultId);
     this.lockedGuard=null;this.lastSyncAt=null;this.syncTimeFault=false;
     this.renderStatus();
   }

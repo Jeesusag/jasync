@@ -23,10 +23,10 @@ export class PairingSettings extends PluginSettingTab {
     let pending:ReturnType<JasyncPlugin["pendingPairing"]>;
     try{pending=this.plugin.pendingPairing();}catch{containerEl.createEl("p",{text:"No se pudo leer la vinculación pendiente. Revisa el almacén de secretos antes de continuar."});return;}
     if(pending){
-      new Setting(containerEl).setName("Vinculación pendiente").setDesc(`Servidor: ${pending.serverUrl}. Bóveda: ${pending.vaultId??"por confirmar"}. Dispositivo: ${pending.deviceId}.${pending.cancelPending?" Hay una cancelación pendiente.":""}`).addButton(button=>button.setButtonText(pending.cancelPending?"Intentar recuperar vínculo":pending.vaultId===null?"Reintentar vinculación":"Finalizar vinculación").onClick(()=>{
+      new Setting(containerEl).setName("Vinculación pendiente").setDesc(`Servidor: ${pending.serverUrl}. Bóveda: ${pending.vaultId??"por confirmar"}.${pending.expectedVaultId?` Destino esperado: ${pending.expectedVaultId}.`:" Intento anterior sin destino fijado; verifica la bóveda antes de finalizar."} Dispositivo: ${pending.deviceId}.${pending.cancelPending?" Hay una cancelación pendiente.":""}`).addButton(button=>button.setButtonText(pending.cancelPending?"Intentar recuperar vínculo":pending.vaultId===null?"Reintentar vinculación":"Finalizar vinculación").onClick(()=>{
         button.setDisabled(true);
         void this.plugin.recoverPendingPairing(pending!).then(done=>{new Notice(done?"Jasync: vinculación recuperada.":"Jasync: revisa el destino y finaliza la vinculación.");this.display();})
-        .catch(()=>{new Notice("Jasync: no se pudo completar la vinculación pendiente; conserva el almacén de secretos y revisa la configuración.",12000);button.setDisabled(false);});
+        .catch(()=>{new Notice("Jasync: no se pudo completar la vinculación pendiente. Verifica el destino y la versión del servidor; conserva el almacén de secretos y el intento para revisión.",12000);button.setDisabled(false);});
       }));
       if(pending.vaultId===null){
         new Setting(containerEl).setName("Cancelar intento").setDesc("La invitación quedará inutilizada si el servidor confirma la cancelación. Si ya se creó el dispositivo, conserva la vinculación pendiente.").addButton(button=>button.setButtonText(pending!.cancelPending?"Reintentar cancelación":"Cancelar vinculación").onClick(()=>{
@@ -46,14 +46,15 @@ export class PairingSettings extends PluginSettingTab {
       this.recoveryControls();return;
     }
     containerEl.createEl("p",{text:"Solo para pruebas sintéticas. La vinculación no activa la sincronización ni configura la clave de cifrado."});
-    let server="",code="";
+    let server="",code="",expectedVault="";
     new Setting(containerEl).setName("URL del servidor").setDesc("HTTPS obligatorio fuera de pruebas locales.").addText(text=>text.setPlaceholder("https://servidor.example").onChange(value=>{server=value.trim();}));
     new Setting(containerEl).setName("Código de vinculación").setDesc("Un solo uso; no es la clave de recuperación.").addText(text=>{text.inputEl.type="password";text.inputEl.autocomplete="off";text.onChange(value=>{code=value.trim();});});
+    new Setting(containerEl).setName("Identificador de la bóveda").setDesc("Confirma el UUID con el administrador por un canal confiable antes de vincular.").addText(text=>text.onChange(value=>{expectedVault=value.trim();}));
     containerEl.createEl("p",{text:"Para pruebas locales se admite una URL HTTP de loopback; para cualquier servidor remoto se requiere HTTPS."});
     new Setting(containerEl).addButton(button=>button.setButtonText("Vincular dispositivo de prueba").onClick(()=>{
       button.setDisabled(true);
-      void this.plugin.linkDevice(server,code,server.startsWith("http://")).then(()=>{code="";new Notice("Jasync: revisa el destino y finaliza la vinculación.");this.display();})
-        .catch(()=>{new Notice("Jasync: no se pudo completar la vinculación. Revisa la conexión, el certificado y el origen permitido; también revisa la vinculación pendiente y conserva el almacén de secretos.",15000);this.display();});
+      void this.plugin.linkDevice(server,code,server.startsWith("http://"),expectedVault).then(()=>{code="";new Notice("Jasync: revisa el destino y finaliza la vinculación.");this.display();})
+        .catch(()=>{new Notice("Jasync: no se pudo completar la vinculación. Verifica el identificador, la versión del servidor, la conexión, el certificado y el origen permitido; revisa la vinculación pendiente y conserva el almacén de secretos.",15000);this.display();});
     }));
   }
 

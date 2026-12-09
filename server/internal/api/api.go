@@ -56,6 +56,8 @@ func (a API) Handler() http.Handler {
 	pairing := newPairingLimiter()
 	mux.HandleFunc("POST /v1/pair/redeem", pairing.wrap(a.redeem))
 	mux.HandleFunc("POST /v1/pair/redeem-retryable", pairing.wrap(a.redeemRetryable))
+	mux.HandleFunc("POST /v1/vaults/{vault}/pair/redeem-retryable", pairing.wrap(a.redeemForVault))
+	mux.HandleFunc("POST /v1/vaults/{vault}/pair/cancel-retryable", pairing.wrap(a.cancelPairingForVault))
 	mux.HandleFunc("POST /v1/pair/redeem-folder-v4", pairing.wrap(a.redeemFolderV4))
 	mux.HandleFunc("POST /v1/pair/cancel-retryable", pairing.wrap(a.cancelPairingRetryable))
 	mux.HandleFunc("POST /v1/vaults/{vault}/ws-ticket", tickets.wrap(a.issueEventTicket))
@@ -528,19 +530,43 @@ func pairingRequest(w http.ResponseWriter, r *http.Request) (code []byte, device
 }
 
 func (a API) cancelPairingRetryable(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
 	backend, ok := a.Backend.(cancelPairingBackend)
 	if !ok {
+		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	a.cancelPairingBound(w, r, backend.CancelPairingRetryable)
+}
+
+func (a API) cancelPairingForVault(w http.ResponseWriter, r *http.Request) {
+	backend, ok := a.Backend.(interface {
+		CancelPairingForVault(context.Context, []byte, string, []byte, string) error
+	})
+	vault := r.PathValue("vault")
+	if !ok || !uuidPattern.MatchString(vault) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !ok {
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		} else {
+			http.Error(w, "invalid pairing", http.StatusUnauthorized)
+		}
+		return
+	}
+	a.cancelPairingBound(w, r, func(ctx context.Context, code []byte, device string, token []byte) error {
+		return backend.CancelPairingForVault(ctx, code, device, token, vault)
+	})
+}
+
+func (a API) cancelPairingBound(w http.ResponseWriter, r *http.Request, cancel func(context.Context, []byte, string, []byte) error) {
+	w.Header().Set("Cache-Control", "no-store")
 	code, device, token, ok := pairingRequest(w, r)
 	if !ok {
 		return
 	}
 	defer clear(code)
 	defer clear(token)
-	if err := backend.CancelPairingRetryable(r.Context(), code, device, token); err != nil {
+	if err := cancel(r.Context(), code, device, token); err != nil {
 		switch {
 		case errors.Is(err, store.ErrUnauthorized):
 			http.Error(w, "invalid pairing", http.StatusUnauthorized)
@@ -564,6 +590,30 @@ func (a API) redeemRetryable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.redeemBound(w, r, backend.RedeemPairingRetryable)
+}
+
+func (a API) redeemForVault(w http.ResponseWriter, r *http.Request) {
+	backend, ok := a.Backend.(interface {
+		RedeemPairingForVault(context.Context, []byte, string, []byte, string) (store.PairingResult, error)
+	})
+	if !ok {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	vault := r.PathValue("vault")
+	if !uuidPattern.MatchString(vault) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "invalid pairing", http.StatusUnauthorized)
+		return
+	}
+	a.redeemBound(w, r, func(ctx context.Context, code []byte, device string, token []byte) (store.PairingResult, error) {
+		result, err := backend.RedeemPairingForVault(ctx, code, device, token, vault)
+		if err == nil && result.VaultID != vault {
+			return store.PairingResult{}, store.ErrUnauthorized
+		}
+		return result, err
+	})
 }
 
 // This separate route binds a folder-v4 declaration to the redemption. It is
