@@ -16,6 +16,13 @@ if(data.mode==="seed"){
   await transport.storeRecovery(recovery.envelope);
   await transport.submit({operationId:context.operationId,fileId:context.fileId,baseRevision:"0",kind:"put",protocolVersion:1,nonce:encode(sealed.nonce),ciphertext:encode(sealed.ciphertext)});
   process.stdout.write(JSON.stringify({code:recovery.code}));
+}else if(data.mode==="live-verify"){
+  const transport=new Transport(data.url,data.vault,data.token,async request=>{const response=await fetch(request.url,{method:request.method,headers:request.headers,body:request.body});return {status:response.status,text:await response.text()};},true,data.device);
+  const envelope=await transport.recovery(),revision=await transport.revision("1");
+  assert.equal(revision.device_id,data.writer);assert.equal(revision.operation_id,context.operationId);
+  const raw=await recoverMasterKey(data.code,envelope,data.vault),root=await importVaultRoot(raw);raw.fill(0);
+  const key=await deriveDeviceKey(root,data.vault,data.writer,"content"),plain=await open(key,context,{version:1,nonce:decode(revision.nonce),ciphertext:decode(revision.ciphertext)});
+  assert.equal(new TextDecoder().decode(plain),"synthetic LAN restore");plain.fill(0);
 }else if(data.mode==="verify"){
   const wrong=(data.code[0]==="A"?"B":"A")+data.code.slice(1);
   await assert.rejects(recoverMasterKey(wrong,data.envelope,data.vault));

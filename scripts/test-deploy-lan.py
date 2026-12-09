@@ -36,6 +36,9 @@ status_spec.loader.exec_module(status)
 devices_spec = importlib.util.spec_from_file_location("devices_lan_smoke", ROOT / "scripts/devices-lan.py")
 devices = importlib.util.module_from_spec(devices_spec)
 devices_spec.loader.exec_module(devices)
+vault_access_spec = importlib.util.spec_from_file_location("vault_access_lan_smoke", ROOT / "scripts/vault-access-lan.py")
+vault_access = importlib.util.module_from_spec(vault_access_spec)
+vault_access_spec.loader.exec_module(vault_access)
 real_command = deploy.command
 
 
@@ -75,6 +78,7 @@ def main():
                 deploy.main()
                 credential = private / "admin-output/owner.jasync-secret.json"
                 original = credential.read_bytes()
+                owner_bytes = original
                 owner = json.loads(original)
                 port = json.loads((private / "deployment.json").read_text())["api_port"]
                 fixture = {"mode": "seed", "vault": owner["vault_id"], "device": owner["device_id"], "token": owner["token"], "url": f"http://127.0.0.1:{port}"}
@@ -226,6 +230,51 @@ def main():
                         raise
                 else:
                     raise RuntimeError("revoked synthetic device retained access")
+            # Exercise the initial vault's administrative recovery using only
+            # this isolated project. Preserve the original credential and retry
+            # the same disable and recovery identifiers to prove idempotence.
+            disable_id, recovery_id = str(uuid.uuid4()), str(uuid.uuid4())
+            access_base = ["vault-access-lan.py", "--private-dir", str(private), "--initial", "--vault", owner["vault_id"], "--confirm-vault", owner["vault_id"]]
+            with mock.patch.object(vault_access.deploy, "PROJECT", project), mock.patch.object(vault_access.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(vault_access.sys, "platform", "linux"):
+                with mock.patch.object(vault_access.sys, "argv", access_base + ["disable", "--operation", disable_id]), contextlib.redirect_stdout(io.StringIO()):
+                    vault_access.main(); vault_access.main()
+                try:
+                    deploy.verify_owner(owner, json.loads((private / "deployment.json").read_text()))
+                except HTTPError as error:
+                    if error.code != 401:
+                        raise
+                else:
+                    raise RuntimeError("disabled initial credential remained authorized")
+                with mock.patch.object(vault_access.sys, "argv", access_base + ["recover", "--recovery-id", recovery_id]), contextlib.redirect_stdout(io.StringIO()):
+                    vault_access.main()
+                recovered_path = vault_access.deploy.initial_recovery_path(private, recovery_id)
+                recovered_bytes = recovered_path.read_bytes()
+                with mock.patch.object(vault_access.sys, "argv", access_base + ["recover", "--recovery-id", recovery_id, "--resume"]), contextlib.redirect_stdout(io.StringIO()):
+                    vault_access.main()
+                if recovered_path.read_bytes() != recovered_bytes or credential.read_bytes() != owner_bytes:
+                    raise RuntimeError("recovery replaced an administrative credential")
+            recovered = json.loads(recovered_bytes)
+            if recovered["vault_id"] != owner["vault_id"] or recovered["device_id"] == owner["device_id"]:
+                raise RuntimeError("initial recovery selected an incorrect identity")
+            recovery_flag = ["--deployment-recovery-id", recovery_id]
+            with mock.patch.object(devices.deploy, "PROJECT", project), mock.patch.object(devices.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(devices.sys, "platform", "linux"), mock.patch.object(devices.sys, "argv", device_args + recovery_flag), contextlib.redirect_stdout(io.StringIO()) as output:
+                devices.main()
+                if not any(item["device_id"] == recovered["device_id"] and item["revoked_at"] is None for item in json.loads(output.getvalue())):
+                    raise RuntimeError("recovered initial device was not listed")
+            with mock.patch.object(invite.deploy, "PROJECT", project), mock.patch.object(invite.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(invite.sys, "platform", "linux"), mock.patch.object(invite.sys, "argv", invite_argv + recovery_flag + ["--new"]), contextlib.redirect_stdout(io.StringIO()):
+                invite.main()
+            with mock.patch.object(status.deploy, "PROJECT", project), mock.patch.object(status.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(status.deploy, "verify_proxy"), mock.patch.object(status.sys, "platform", "linux"), mock.patch.object(status.sys, "argv", status_argv + recovery_flag), contextlib.redirect_stdout(io.StringIO()):
+                status.main()
+            with mock.patch.object(deploy, "PROJECT", project), mock.patch.object(deploy, "command", side_effect=command), mock.patch.object(deploy, "verify_proxy"), mock.patch.object(deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(deploy.sys, "platform", "linux"), mock.patch.object(deploy.sys, "argv", ["deploy-lan.py", "--private-dir", str(private), *recovery_flag]), contextlib.redirect_stdout(io.StringIO()):
+                deploy.main()
+            if credential.read_bytes() != owner_bytes or recovered_path.read_bytes() != recovered_bytes:
+                raise RuntimeError("deployment changed a preserved credential")
+            deploy.verify_owner(recovered, json.loads((private / "deployment.json").read_text()))
+            live_verification = {"mode": "live-verify", "vault": owner["vault_id"], "device": recovered["device_id"], "writer": owner["device_id"], "token": recovered["token"], "code": synthetic_code, "url": f"http://127.0.0.1:{port}"}
+            command(["node", str(crypto_test)], input=json.dumps(live_verification), capture_output=True, text=True)
+            count = command(compose + ["exec", "-T", "db", "psql", "-U", "jasync", "-d", "jasync", "-Atc", "SELECT count(*) FROM vaults WHERE id='10000000-0000-4000-8000-000000000099'"], env=env, capture_output=True, text=True).stdout.strip()
+            if count != "1":
+                raise RuntimeError("initial vault recovery changed another synthetic vault")
             print("Synthetic deployment and update preserved the database and backups; host Nginx was not modified.")
         finally:
             if (private / "compose.env").is_file():
