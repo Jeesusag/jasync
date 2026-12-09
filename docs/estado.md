@@ -16,6 +16,8 @@
 
 - El aviso de una vinculación fallida sugiere revisar conexión, certificado y origen permitido sin atribuir una causa concreta ni mostrar el error interno; conserva la indicación de revisar cualquier vínculo pendiente. Una prueba de interfaz simulada verificó el aviso y que no incluya detalles del error. Pasaron 499 pruebas, tipos, compilación y comprobación de checksums del paquete; falta probar la interfaz y el origen real en Obsidian.
 
+- La preparación de una credencial de vinculación limpia su arreglo temporal incluso si falla la generación o codificación; una prueba inyectó un fallo de codificación y comprobó que no se guardó una vinculación pendiente. Pasaron 500 pruebas, tipos y compilación. No garantiza borrar copias internas de JavaScript; el complemento instalado en la bóveda de prueba no se ha actualizado durante la vinculación.
+
 - La interfaz simulada de la recuperación de colisiones comprobó que el botón registra la ruta original y la copia confirmada, rechaza una sesión cerrada y advierte que la operación podría estar en cola tras un error. Esta prueba usa dependencias simuladas; la interacción y el ciclo de vida reales de Obsidian siguen pendientes de verificación.
 
 - La consulta de estado conserva la identidad del vínculo durante sus lecturas y no muestra resultados si cambia el dispositivo; una prueba interrumpe tanto la lectura de la cola como la de la hora. También consulta solo el número de operaciones. Pasaron 490 pruebas, tipos y compilación; falta verificar la interfaz en Obsidian real.

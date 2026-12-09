@@ -40,3 +40,15 @@ test("cancellation intent survives reopening and cannot be silently confirmed",(
   const recovered=reopened.recoverCancelledAttempt(marked,vault);assert.equal(recovered.version,2);assert.equal(recovered.vaultId,vault);
   assert.throws(()=>reopened.startCancellation(recovered),/already confirmed/);
 });
+
+test("failed credential encoding clears the temporary bytes and stores no pending record",()=>{
+  const secrets=new Secrets(),originalRandom=crypto.getRandomValues,native=Object.getOwnPropertyDescriptor(Uint8Array.prototype,"toBase64");let allocated;
+  try{
+    crypto.getRandomValues=function(bytes){allocated=bytes;bytes.fill(0xa5);return bytes;};
+    Object.defineProperty(Uint8Array.prototype,"toBase64",{value(){throw new Error("synthetic encoding failure");},configurable:true});
+    assert.throws(()=>new RetryPairingJournal(secrets).prepare("https://example.test",code),/synthetic encoding failure/);
+    assert.ok(allocated);assert.ok(allocated.every(value=>value===0));assert.equal(secrets.getSecret(pairingPendingSecretId),null);
+  }finally{
+    crypto.getRandomValues=originalRandom;if(native)Object.defineProperty(Uint8Array.prototype,"toBase64",native);else delete Uint8Array.prototype.toBase64;
+  }
+});

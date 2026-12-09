@@ -42,8 +42,9 @@ export class RetryPairingJournal{
     const serverUrl=normalizeServer(base,allowLoopbackHttp);
     if(!canonical.test(code))throw new Error("Invalid pairing code");
     const previous=this.raw();if(previous!==null && previous!=="")throw new Error("Pending pairing requires recovery");
-    const deviceId=crypto.randomUUID(),bytes=crypto.getRandomValues(new Uint8Array(32));
-    const token=encodeBase64(bytes).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");bytes.fill(0);
+    const deviceId=crypto.randomUUID(),bytes=new Uint8Array(32);let token:string;
+    try{crypto.getRandomValues(bytes);token=encodeBase64(bytes).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
+    finally{bytes.fill(0);}
     const record:RetryPairingRecord={version:2,serverUrl,deviceId,secretId:`jasync-${deviceId.replace(/-/g,"")}`,code,token,vaultId:null};
     this.write(record);return record;
   }
