@@ -1,6 +1,7 @@
 import { sealPendingEnvelope } from "./pending-envelope.ts";
 import { collisionKey,validatePath } from "./paths.ts";
 import { excludedPath } from "./scan.ts";
+import { exceedsUtf8Limit } from "./utf8-limit.ts";
 import type { EncryptedCatalog } from "./catalog";
 import type { EncryptedIndex } from "./encrypted-index";
 import type { OperationJournal,PendingOperation } from "./queue";
@@ -30,7 +31,7 @@ export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedC
   if(!entry && current)throw new Error("Unexpected existing index");
   if(current?.deleted)throw new Error("Deleted file requires explicit restoration");
   if(current && current.path!==path)throw new Error("Move requires reconciliation");
-  const content=await source.readText(path);if(new TextEncoder().encode(content).byteLength>25*1024*1024)throw new Error("File exceeds size limit");
+  const content=await source.readText(path);if(exceedsUtf8Limit(content,25*1024*1024))throw new Error("File exceeds size limit");
   if(current && current.content===content)return null;
   const base=current?.revision??"0",operationId=crypto.randomUUID();
   const plain=new TextEncoder().encode(JSON.stringify({version:1,path,content}));

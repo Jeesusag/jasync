@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- El escaneo y la preparación de notas comprueban el límite UTF-8 por fragmentos, sin crear una copia codificada completa solo para medirla. Las pruebas comparan con `TextEncoder` para Unicode y pares sustitutos en los límites; pasaron 478 pruebas, tipos y compilación. La serialización y el cifrado posteriores aún crean copias completas; no se ha medido memoria ni tiempo en móviles.
+
 - `status-lan.py` comprueba contenedores, autenticación y ruta Nginx local sin imprimir credenciales ni reiniciar servicios. La prueba Docker verificó contenedores y autenticación con Nginx simulado; una prueba unitaria rechazó un servicio detenido. Pasaron 28 pruebas Python. No verifica DNS, TLS, firewall ni conectividad desde otros dispositivos; falta ensayarlo con el Nginx y Docker del Ubuntu elegido.
 
 - El despliegue y el respaldo manual comprueban propietario, permisos y tipo del directorio de respaldos. El despliegue lo verifica antes de detener la API y otra vez antes del respaldo. La prueba Docker rechazó permisos inseguros conservando el contenedor de la API; pasaron 27 pruebas Python. Las comprobaciones de rutas no bloquean cambios manuales concurrentes y falta validar en Ubuntu.

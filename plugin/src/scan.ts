@@ -1,4 +1,5 @@
 import { collisionKey,validatePath } from "./paths.ts";
+import { exceedsUtf8Limit } from "./utf8-limit.ts";
 import type { CatalogEntry } from "./catalog";
 import type { IndexEntry } from "./encrypted-index";
 
@@ -52,7 +53,7 @@ export async function scanMarkdown(source:ScanSource,catalog:ScanCatalog,indexFo
       if(!base || base.fileId!==entry.fileId || base.path!==path){result.blocked.push({path,reason:"base-unavailable"});continue;}
       if(base.deleted){result.blocked.push({path,reason:"deleted-local-file"});continue;}
       const content=await source.readText(path);
-      if(new TextEncoder().encode(content).byteLength>25*1024*1024){result.blocked.push({path,reason:"too-large"});continue;}
+      if(exceedsUtf8Limit(content,25*1024*1024)){result.blocked.push({path,reason:"too-large"});continue;}
       (content===base.content?result.unchanged:result.modified).push({fileId:entry.fileId,path});
     }catch{result.blocked.push({path,reason:"read-or-index-failure"});}
   }
