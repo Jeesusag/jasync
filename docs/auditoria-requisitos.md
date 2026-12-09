@@ -2,6 +2,8 @@
 
 Revisión iniciada el 5 de diciembre y actualizada parcialmente el 8 de diciembre de 2026; el cierre y los siguientes pasos están en [retomar el proyecto](retomar-2026-12-08.md). Basada en `Jasync_Requerimientos.md`, el código y `estado.md`. «Parcial» no implica que el criterio de aceptación esté aprobado. La evidencia sintética no reemplaza dispositivos físicos ni una revisión independiente.
 
+Actualización de la prueba LAN del 9 de diciembre: el usuario puso en marcha el servicio en Ubuntu, verificó HTTPS y DNS privado desde la Mac y confirmó vinculación, una nota sintética recuperada y un ciclo manual en una bóveda ficticia. El ZIP de Windows está preparado pero no se ha confirmado su instalación. Una negociación WSS sin autenticación recibió 101; no prueba una sesión autenticada ni sincronización entre dos dispositivos. Véase [pruebas externas](pruebas-externas-pendientes.md) para el estado actual y los registros anteriores.
+
 Una prueba real en Mac detectó que la nota creada por el intercambio sintético podía detener la primera sincronización por colisión. El código nuevo reconoce únicamente una prueba propia con evidencia autenticada y contenido local intacto; falta verificarlo en Obsidian real y no se modifica la política de colisiones para otras notas.
 
 El servidor admite una lista explícita de orígenes para HTTP y WebSocket, verificada mediante pruebas locales. La API usada en el intento Android aún tenía solo el origen de escritorio; faltan verificar los orígenes reales, TLS y la conexión física y actualizar el servidor de prueba de forma controlada.
@@ -45,7 +47,7 @@ Ante un fallo después de actualizar el índice de una operación ya confirmada,
 | RF-07 | Parcial: sobres cifrados, autenticación, recuperación y revocación; faltan rotación, protección integral de red y revisión independiente. |
 | RF-08 | Parcial: historial y restauración Markdown, incluso desde revisiones de ruta; los adjuntos admiten copias autenticadas y restauración con un adaptador binario atómico, y los archivos borrados requieren revisión manual. Faltan pruebas reales de interfaz y resolución automática segura. |
 | RF-09 | Parcial: configuración, ejecución manual y estado experimental; faltan estados completos y diagnóstico de todas las clases de archivo. |
-| RF-10 | Parcial: Compose y scripts experimentales, con credenciales separadas para la API y la administración; faltan auditoría de privilegios, ensayo operativo en servidor, recuperación, actualizaciones y controles de red. |
+| RF-10 | Parcial: Compose y scripts experimentales; el usuario puso en marcha API y Nginx en Ubuntu y comprobó HTTPS desde la Mac. Faltan auditoría de privilegios, reinicio y actualización operativos, restauración y controles de red completos. |
 | RF-11 | Parcial: Git y CI preparan un artefacto experimental con SHA-256 y avisos de terceros; faltan licencia propia, publicación privada autorizada y entrega validada. |
 
 | Aceptación | Evidencia actual y pendientes |
@@ -66,13 +68,13 @@ Ante un fallo después de actualizar el índice de una operación ya confirmada,
 | AC-14 | Parcial: autenticación, revocación y expiración probadas; faltan controles completos y notificaciones. |
 | AC-15 | Parcial: restauración Markdown, recuperación de archivos borrados y de clave sintéticas; falta reinstalación real y verificación en dispositivos. |
 | AC-16 | Pendiente: rotación y distribución de claves. |
-| AC-17 | Parcial: Compose aislado, reinicio de base y persistencia sintética en macOS; faltan actualización desde checkout limpio y verificación en servidor. |
+| AC-17 | Parcial: Compose y persistencia sintéticos en macOS; el usuario informó que API y base funcionan en Ubuntu. Faltan verificar reinicio, persistencia y actualización operativos en ese servidor. |
 | AC-18 | Parcial: respaldo y restauración sintéticos hasta el esquema 015, incluidas etiquetas, reintentos y recuperación del sobre y descifrado por el cliente de una operación versión 2, también con rol limitado. Faltan distribución y rotación de claves, cambio de servicio y operación real. |
 | AC-19 | Parcial: validación de rutas y colisiones, incluidos archivos que bloquean rutas descendientes en el inventario inicial; faltan serialización entre dispositivos, enlaces simbólicos y pruebas reales entre plataformas. |
 | AC-20 | Parcial: workflow prepara artefacto experimental con checksums; faltan ejecución remota del workflow y auditoría de secretos/dependencias. |
 | AC-21 | Pendiente: iOS/iPadOS físico, instalación y ciclo de vida. |
-| AC-22 | Pendiente: Mac y Windows físicos, instalación y actualización cruzadas. |
-| AC-23 | Parcial: proyectos efímeros aislados; falta ensayo en servidor con servicios existentes. |
+| AC-22 | Parcial: el usuario completó un ciclo de prueba en Mac; faltan instalación confirmada en Windows, sincronización cruzada y actualización en ambos. |
+| AC-23 | Parcial: el servidor tenía Nginx y otro proyecto Compose antes del despliegue; Jasync responde en una ruta privada separada. Falta verificar de forma integral que los demás servicios siguen funcionando y ensayar recuperación. |
 | AC-24 | Parcial: estados y errores; faltan distinciones completas y demostrar que no hay confirmaciones engañosas. |
 
 También quedan límites de tasa y red completos, resistencia a pérdida o corrupción del estado, negociación y compatibilidad de formatos entre versiones, revisión de dependencias, claves históricas, recuperación ante pérdida del servidor y procedimientos comprobados de reversión. La API dispone de inventario de declaraciones y una barrera experimental; las declaraciones no atestan ejecutables y la transición completa aún no está integrada ni autorizada. Ya hay límites experimentales de concurrencia y cuota de ciphertext, que no equivalen a un límite de disco. Las verificaciones dependientes de hardware, infraestructura o auditoría se detallan en [pruebas externas pendientes](pruebas-externas-pendientes.md).

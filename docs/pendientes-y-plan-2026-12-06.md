@@ -1,6 +1,6 @@
 # Jasync: pendientes y siguientes pasos
 
-Para el estado más reciente y la continuación prevista, consultar [cierre del 9 de diciembre](retomar-2026-12-10.md) y [objetivo para retomar](goal-2026-12-10.md). El usuario solicitó solo commits locales y ninguna subida a GitHub.
+Para el estado más reciente consultar [estado](estado.md), la [auditoría](auditoria-requisitos.md) y las [pruebas externas](pruebas-externas-pendientes.md). La solicitud original indicaba solo commits locales; después el usuario autorizó subir cambios a GitHub cuando sean necesarios para el servidor, evitando subidas innecesarias. No publicar por rutina.
 
 Revisión original del 5 de diciembre de 2026; para el cierre y los pasos de continuación del 8 de diciembre, consultar [retomar el proyecto](retomar-2026-12-08.md). Los requisitos completos están en [Jasync_Requerimientos.md](../Jasync_Requerimientos.md); la evidencia y sus límites están en [estado.md](estado.md) y la matriz en [auditoria-requisitos.md](auditoria-requisitos.md).
 

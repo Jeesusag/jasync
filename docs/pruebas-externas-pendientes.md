@@ -2,23 +2,29 @@
 
 Estas pruebas no se consideran aprobadas hasta registrar fecha, versiones, condiciones y resultado. Usar exclusivamente bóvedas separadas y archivos ficticios; no registrar secretos ni códigos de recuperación. No probar funciones todavía no integradas como si estuvieran disponibles.
 
-## Mac, Windows, iPhone e iPad
+## Estado actual de las cinco plataformas
 
-Hay disponibilidad comunicada de Mac, Windows y iPhone; el iPad estará disponible después. El 9 de diciembre de 2026 se identificaron macOS 27.2.1 y Obsidian 1.13.7 en la Mac. Esto es inventario, no una prueba aprobada. Registrar las versiones de los demás equipos cuando se ejecuten los ensayos; no es necesario solicitarlas por adelantado.
+El usuario opera el servidor Ubuntu 24.04.4 en la red local; Jasync responde por HTTPS en el puerto 19443. Desde la Mac, el usuario comprobó DNS privado y `/readyz` con HTTP 204. En una bóveda ficticia independiente confirmó la vinculación, el desbloqueo de la clave, la recuperación de una nota sintética y un ciclo manual completado. Estos resultados proceden del usuario y no prueban sincronización cruzada ni WSS autenticado. El servidor y el complemento instalados no incluyen necesariamente los commits locales posteriores. Registrar las versiones efectivas y los resultados de cada equipo al ensayarlos.
 
 | Equipo | Preparación | Ejecución |
 | --- | --- | --- |
-| Mac | Bóveda ficticia temporal y paquete preparados | Intercambio sintético y ciclo principal completados tras resolver una colisión; reinicio y sincronización cruzada pendientes |
-| Windows | Disponible; preparar bóveda ficticia independiente | Pendiente |
+| Mac | Bóveda ficticia temporal `/private/tmp/jasync-lan-prueba-vr8gjr8t` | Usuario confirmó vinculación, nota sintética y ciclo manual; reinicio y sincronización cruzada pendientes |
+| Windows | ZIP ficticio `/private/tmp/jasync-windows-prueba-47l0qmxr.zip`, preparado con la misma versión instalada en la Mac y sin credenciales | Transferencia, instalación, vinculación y pruebas pendientes de confirmación del usuario |
 | iPhone | Disponible; preparar bóveda ficticia independiente | Pendiente |
 | iPad | Disponible más adelante | Pendiente |
-| Android | Disponible en la misma red; bóveda ZIP de prueba preparada | Instalación, confianza TLS y sincronización pendientes |
+| Android | Existe un intento pendiente del ensayo anterior; conservarlo hasta verificar su estado | Falta probar el certificado público y la conexión actual; vinculación y sincronización cruzada pendientes |
+
+El ZIP de Windows es temporal y su SHA-256 observado es `1fdc2e76ca12fad7120e7e3327c066a64de8e0a3725dada47d5b6e1ff81c2fe0`; la suma detecta cambios accidentales, no autentica procedencia. No contiene la clave ni la configuración de la Mac. No generar una nueva invitación hasta que el usuario confirme que Windows está listo y se haya comprobado la conectividad.
+
+## Ensayo anterior con servidor temporal
+
+Los siguientes registros describen un ensayo anterior y no la configuración actual del servidor LAN. Sus rutas temporales, proceso y certificados pueden haber caducado o dejado de existir; verificar su estado antes de cualquier acción y no sustituir ni borrar el intento pendiente de Android sin revisarlo.
 
 Se preparó una bóveda exclusivamente ficticia en `/private/tmp/jasync-obsidian-jIARk6`, con el complemento empaquetado y una nota de prueba. Es almacenamiento temporal y puede desaparecer. Para volver a prepararla, ejecutar `npm run package` en `plugin/`, crear una bóveda vacía independiente y copiar los archivos indicados en el README. Las sumas del paquete local se verificaron, pero no autentican su procedencia.
 
-El paquete copiado corresponde al código del commit `89bc8f5`; solo sirve para la comprobación inicial de apertura. Antes de probar sincronización, preparar y verificar un paquete actualizado en bóvedas ficticias separadas de todos los dispositivos.
+El paquete copiado en ese ensayo correspondía al commit `89bc8f5`; sus resultados no demuestran el comportamiento de los paquetes posteriores ni la sincronización cruzada.
 
-Primera comprobación manual en Mac: el usuario confirmó que abrió la carpeta como bóveda, ve la nota ficticia y activó Jasync. El archivo `community-plugins.json` de esa bóveda contiene `jasync`. También ejecutó el comando de estado y comunicó que mostró «dispositivo sin vincular». La herramienta de control no pudo acceder a la ventana, por lo que la observación de la interfaz procede del usuario. Sigue pendiente comprobar que el reinicio conserve el estado; no vincular todavía una cuenta ni sincronizar una bóveda personal.
+Primera comprobación manual en Mac: el usuario confirmó que abrió la carpeta como bóveda, vio la nota ficticia y activó Jasync. El archivo `community-plugins.json` de esa bóveda contenía `jasync`. También ejecutó el comando de estado y comunicó que mostró «dispositivo sin vincular». La herramienta de control no pudo acceder a la ventana, por lo que la observación de la interfaz procede del usuario. En ese momento se dejó la vinculación para una etapa posterior; sigue pendiente comprobar que el reinicio conserve el estado.
 
 El usuario confirmó que la Mac, Windows y el iPhone comparten red Wi‑Fi y autorizó usar la Mac para las pruebas. Se inició el proyecto temporal `jasync-device-a38256381436`: PostgreSQL usa almacenamiento temporal y no publica puerto; la API escucha en `127.0.0.1:57801`. Se creó una bóveda sintética con credenciales privadas fuera del repositorio. Los datos de la base se perderán si se recrea o reinicia el contenedor de PostgreSQL; no introducir datos reales. Verificar que el proyecto siga activo antes de retomarlo.
 
@@ -58,7 +64,7 @@ En iOS/iPadOS la aplicación Archivos no ofrece de forma predeterminada acceso a
 - Vincular dispositivos independientes y comprobar HTTPS, recuperación y desbloqueo de clave; guardar el código fuera de la bóveda. Probar código incorrecto y recuperación tras reinstalar.
 - Para Markdown: primera descarga, edición en ambos sentidos, cambios simultáneos, copia de conflicto, historial y restauración. Repetir con desconexión, reinicio, confirmación perdida y edición posterior.
 - Probar apertura, suspensión, primer plano, cambio de red y cierre forzado en iPhone e iPad; no asumir ejecución permanente en segundo plano. Registrar latencia y consumo con datos sintéticos.
-- Evaluar Android como objetivo secundario en un dispositivo físico: instalación privada, vinculación, almacenamiento de secretos, conectividad, bloqueo, suspensión, reinicio y recuperación. No afirmar compatibilidad hasta registrar resultados; las [limitaciones móviles de Obsidian](https://docs.obsidian.md/Plugins/Getting%20started/Mobile%20development) también aplican.
+- Evaluar Android como plataforma objetivo en un dispositivo físico: instalación privada, vinculación, almacenamiento de secretos, conectividad, bloqueo, suspensión, reinicio y recuperación. No afirmar compatibilidad hasta registrar resultados; las [limitaciones móviles de Obsidian](https://docs.obsidian.md/Plugins/Getting%20started/Mobile%20development) también aplican.
 - En los flujos experimentales ya disponibles de adjuntos, movimientos y borrados, verificar bytes, límites y memoria, renombrados y destinos en conflicto, borrado frente a edición, recuperación de versiones y cierre forzado durante cada fase. Incluir Unicode, mayúsculas, permisos y falta de espacio. Confirmar que ninguna variante desaparezca silenciosamente; registrar por separado los flujos que todavía requieren intervención manual.
 
 ## Servidor Linux
