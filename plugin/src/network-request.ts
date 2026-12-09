@@ -14,16 +14,16 @@ export const strictRequester:Requester=async request=>{
     try{response=await fetch(request.url,{method:request.method,headers:request.headers,body:request.body,redirect:"error",credentials:"omit",cache:"no-store",signal:controller.signal});}
     catch(error){networkFailure(error);}
     if(!response.body)return {status:response.status,text:""};
-    const reader=response.body.getReader(),parts:Uint8Array[]=[];let size=0;
+    const reader=response.body.getReader(),decoder=new TextDecoder(),parts:string[]=[];let size=0;
     try{
       while(true){
         let chunk:ReadableStreamReadResult<Uint8Array>;
         try{chunk=await reader.read();}catch(error){networkFailure(error);}
         if(chunk.done)break;size+=chunk.value.byteLength;
-        if(size>35_010_000){await reader.cancel();throw new Error("Response too large");}parts.push(chunk.value);
+        if(size>35_010_000){await reader.cancel();throw new Error("Response too large");}parts.push(decoder.decode(chunk.value,{stream:true}));
       }
     }finally{reader.releaseLock();}
-    const bytes=new Uint8Array(size);let offset=0;for(const part of parts){bytes.set(part,offset);offset+=part.byteLength;}
-    return {status:response.status,text:new TextDecoder().decode(bytes)};
+    parts.push(decoder.decode());
+    return {status:response.status,text:parts.join("")};
   }finally{globalThis.clearTimeout(timer);}
 };

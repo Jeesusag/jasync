@@ -24,3 +24,17 @@ test("response stream failures are retryable, while local processing errors are 
     await assert.rejects(strictRequester(request),error=>error instanceof TypeError && !retryableSyncError(error));
   }finally{globalThis.fetch=original;}
 });
+test("streaming decode handles UTF-8 boundaries and rejects oversized responses",async()=>{
+  const original=globalThis.fetch;let cancelled=false,released=false;
+  try{
+    const bytes=new TextEncoder().encode('contenido 😀 sintético'),parts=[bytes.slice(0,11),bytes.slice(11,13),bytes.slice(13)];
+    globalThis.fetch=async()=>({status:200,body:{getReader:()=>({read:async()=>parts.length?{done:false,value:parts.shift()}:{done:true},releaseLock:()=>{released=true;}})}});
+    assert.equal((await strictRequester(request)).text,'contenido 😀 sintético');assert.equal(released,true);
+    const malformed=[Uint8Array.of(0x61,0xf0),Uint8Array.of(0x9f,0x62)];
+    globalThis.fetch=async()=>({status:200,body:{getReader:()=>({read:async()=>malformed.length?{done:false,value:malformed.shift()}:{done:true},releaseLock:()=>{}})}});
+    assert.equal((await strictRequester(request)).text,new TextDecoder().decode(Uint8Array.of(0x61,0xf0,0x9f,0x62)));
+    let first=true;released=false;
+    globalThis.fetch=async()=>({status:200,body:{getReader:()=>({read:async()=>first?(first=false,{done:false,value:new Uint8Array(35_010_001)}):{done:true},cancel:async()=>{cancelled=true;},releaseLock:()=>{released=true;}})}});
+    await assert.rejects(strictRequester(request),/Response too large/);assert.equal(cancelled,true);assert.equal(released,true);
+  }finally{globalThis.fetch=original;}
+});
