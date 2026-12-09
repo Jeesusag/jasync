@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- Se contrastaron las opciones de distribución con la documentación de Obsidian: el directorio permite instalación y actualizaciones desde la aplicación tras revisión, pero sus políticas prohíben que un complemento listado se actualice a sí mismo. Un canal con código privado aún requiere artefactos y ficha públicos. Las condiciones, huecos de licencia y alternativas de prueba están en [ADR 007](adr/007-distribucion-complemento.md); ninguna opción se ha publicado ni probado en iPhone.
+
 - El usuario desconectó Windows de la red con Obsidian abierto, añadió una línea ficticia, reconectó y confirmó que apareció automáticamente en la Mac sin comandos manuales. Es una prueba de reconexión sin edición concurrente; no prueba interrupción del servidor, persistencia ante cierre forzado ni resolución de conflictos.
 
 - El usuario activó la sincronización automática en ambos equipos y confirmó que ediciones ficticias de una nota existente llegaron en ambos sentidos sin ejecutar comandos manuales, con Obsidian visible en cada equipo. También reinició Obsidian por separado en Windows y Mac, confirmó la automática activa, desbloqueó la clave y observó una edición en el otro equipo sin comandos. Esta evidencia no demuestra reinicio del sistema, aplicación en segundo plano, movimientos sin revisión, cambios simultáneos ni ausencia de conflictos.
