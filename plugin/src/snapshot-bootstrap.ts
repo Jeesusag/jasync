@@ -2,12 +2,14 @@ import { validRemoteRevision } from "./transport.ts";
 import { validCompatibleRevision } from "./transport-v2.ts";
 import { parseUniqueJson } from "./unique-json.ts";
 import { sameEncryptedRevision } from "./revision-identity.ts";
+import { revisionAnchor,verifyConfirmedRevision } from "./download.ts";
+import { isCanonicalBase64 } from "./base64.ts";
 import type { RemoteRevision } from "./transport";
 import type { CompatibleRevision } from "./transport-v2";
 import type { AtomicStorage,OperationJournal } from "./queue";
 import type { DownloadJournal,RevisionApplier } from "./download";
 
-type State<T extends CompatibleRevision>={version:1;cut:string;after:string;inflight:T|null;done:boolean;finished:boolean};
+type State<T extends CompatibleRevision>={version:1;cut:string;after:string;inflight:T|null;done:boolean;finished:boolean;cut_anchor?:string|null};
 type SnapshotSource<T extends CompatibleRevision>={snapshot(cut?:string,after?:string):Promise<{cut:string;items:T[];nextAfter:string}>;revision?(cursor:string):Promise<T>;verifyRevision?(revision:T):Promise<void>;vaultCursor?():Promise<string>};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const cursor=/^(0|[1-9][0-9]{0,18})$/;
@@ -16,8 +18,10 @@ function parse(raw:string,allowV2=false):{state:State<CompatibleRevision>;v2:boo
   const value:unknown=parseUniqueJson(raw);
   if(!value || typeof value!=="object" || Array.isArray(value))throw new Error("Invalid snapshot journal");
   const s=value as Record<string,unknown>;
-  const legacy=Object.keys(s).sort().join(",")==="after,cut,done,finished,inflight,version" && s.version===1;
-  const current=allowV2 && Object.keys(s).sort().join(",")==="after,cut,done,finished,inflight,protocol,version" && s.version===2 && s.protocol===2;
+  const keys=Object.keys(s).filter(key=>key!=="cut_anchor").sort().join(",");
+  const legacy=keys==="after,cut,done,finished,inflight,version" && s.version===1;
+  const current=allowV2 && keys==="after,cut,done,finished,inflight,protocol,version" && s.version===2 && s.protocol===2;
+  if("cut_anchor" in s && s.cut_anchor!==null && (typeof s.cut_anchor!=="string" || !/^[A-Za-z0-9+/]{43}=$/.test(s.cut_anchor) || !isCanonicalBase64(s.cut_anchor) || s.cut==="0"))throw new Error("Invalid snapshot journal");
   if((!legacy && !current) || !validCut(s.cut) || typeof s.after!=="string" || (s.after!=="" && !uuid.test(s.after)) || typeof s.done!=="boolean" || typeof s.finished!=="boolean" || (s.done && s.inflight!==null) || (s.finished && !s.done))throw new Error("Invalid snapshot journal");
   // A nonzero cut necessarily contains at least one file revision. The
   // initial page is staged before it can be applied, and completing a page
@@ -29,7 +33,7 @@ function parse(raw:string,allowV2=false):{state:State<CompatibleRevision>;v2:boo
     const item=s.inflight as CompatibleRevision;
     if(BigInt(item.cursor)>BigInt(s.cut) || (s.after!=="" && item.file_id<=s.after))throw new Error("Invalid snapshot journal");
   }
-  return {state:{version:1,cut:s.cut,after:s.after,inflight:s.inflight as CompatibleRevision|null,done:s.done,finished:s.finished},v2:current};
+  return {state:{version:1,cut:s.cut,after:s.after,inflight:s.inflight as CompatibleRevision|null,done:s.done,finished:s.finished,...("cut_anchor" in s?{cut_anchor:s.cut_anchor as string|null}:{})},v2:current};
 }
 export function snapshotPending(raw:string|null):boolean{return raw!==null && !parse(raw).state.finished;}
 export function snapshotInflight(raw:string|null):RemoteRevision|null{
@@ -72,7 +76,9 @@ async function bootstrap<T extends CompatibleRevision>(storage:AtomicStorage,dow
     }
     if(initial.cursor!=="0" || initial.inflight){
       if(!state || !state.done || initial.inflight || initial.cursor!==state.cut)throw new Error("Incomplete snapshot conflicts with download journal");
+      if(state.cut_anchor && download.confirmedAnchor()?.digest!==state.cut_anchor)throw new Error("Snapshot cut anchor differs from download journal");
       await checkCut(state.cut);
+      if(source.revision)await verifyConfirmedRevision(download,{revision:cursor=>source.revision!(cursor)});
       await persist({...state,finished:true});return;
     }
     if((await outgoing.pending()).length)throw new Error("Local operation pending during snapshot");
@@ -81,7 +87,7 @@ async function bootstrap<T extends CompatibleRevision>(storage:AtomicStorage,dow
     if(!state){
       const page=await source.snapshot();
       if(!validCut(page.cut) || page.items.length>1 || (page.items.length===0 && (page.nextAfter!=="" || page.cut!=="0")) || (page.items.length===1 && (!valid(page.items[0]) || BigInt(page.items[0].cursor)>BigInt(page.cut) || page.nextAfter!==page.items[0].file_id)))throw new Error("Invalid snapshot page");
-      await persist({version:1,cut:page.cut,after:"",inflight:page.items[0]??null,done:page.items.length===0,finished:false});
+      await persist({version:1,cut:page.cut,after:"",inflight:page.items[0]??null,done:page.items.length===0,finished:false,cut_anchor:null});
     }
     while(state && !state.done){
       if(state.inflight){
@@ -89,7 +95,8 @@ async function bootstrap<T extends CompatibleRevision>(storage:AtomicStorage,dow
         if(source.verifyRevision)await source.verifyRevision(revision);
         else if(source.revision){const remote=await source.revision(revision.cursor);if(!(allowV2?validCompatibleRevision(remote):validRemoteRevision(remote)) || !sameEncryptedRevision(remote,revision))throw new Error("Server revision differs from staged snapshot; recovery required");}
         await applier.apply(revision);await outgoing.advanceBase(revision.file_id,revision.cursor);
-        await persist({...state,after:revision.file_id,inflight:null});
+        const cutAnchor=revision.cursor===state.cut?await revisionAnchor(revision):state.cut_anchor;
+        await persist({...state,after:revision.file_id,inflight:null,...(cutAnchor!==undefined?{cut_anchor:cutAnchor}:{})});
       }else{
         const page=await source.snapshot(state.cut,state.after || undefined);
         if(page.cut!==state.cut || page.items.length>1 || (page.items.length===0 && page.nextAfter!=="") || (page.items.length===1 && (!valid(page.items[0]) || BigInt(page.items[0].cursor)>BigInt(state.cut) || page.items[0].file_id<=state.after || page.nextAfter!==page.items[0].file_id)))throw new Error("Invalid snapshot page");
@@ -97,8 +104,10 @@ async function bootstrap<T extends CompatibleRevision>(storage:AtomicStorage,dow
       }
     }
     if(!state || !state.done)throw new Error("Snapshot incomplete");
+    if(state.cut!=="0" && state.cut_anchor===null)throw new Error("Snapshot cut revision missing; recovery required");
     await checkCut(state.cut);
-    await download.completeSnapshot(state.cut);
+    if(state.cut_anchor && source.revision){const remote=await source.revision(state.cut);if(!valid(remote) || remote.cursor!==state.cut || await revisionAnchor(remote)!==state.cut_anchor)throw new Error("Server revision differs from snapshot cut; recovery required");}
+    await download.completeSnapshot(state.cut,state.cut_anchor??undefined);
     await persist({...state,finished:true});
   }finally{download.release();}
 }

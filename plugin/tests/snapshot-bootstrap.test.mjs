@@ -9,6 +9,34 @@ class Storage{data=null;writes=0;failAt=0;async read(){return this.data;}async r
 const source={snapshot:async(cut,after)=>after?{cut,items:[],nextAfter:""}:{cut:"3",items:[revision],nextAfter:revision.file_id}};
 const v2={...revision,protocol_version:2,payload_format:4};
 
+test("snapshot anchors the applied cut and rejects a different revision after restart",async()=>{
+  for(const protocol of [1,2]){
+    const snapshot=new Storage(),incoming=new Storage(),outgoing=new Storage(),item=protocol===1?revision:v2;
+    const journal=protocol===1?await DownloadJournal.load(incoming):await DownloadJournal.loadV2(incoming),queue=await OperationJournal.load(outgoing);
+    let changed=false;const current={snapshot:async(cut,after)=>after?{cut,items:[],nextAfter:""}:{cut:"3",items:[item],nextAfter:item.file_id},revision:async()=>changed?{...item,operation_id:crypto.randomUUID()}:item};
+    const run=protocol===1?bootstrapSnapshot:bootstrapSnapshotV2;
+    await run(snapshot,journal,queue,current,{apply:async()=>{}});
+    const reopened=protocol===1?await DownloadJournal.load(incoming):await DownloadJournal.loadV2(incoming);
+    assert.equal(reopened.confirmedAnchor().cursor,"3");changed=true;let queried=false;
+    await assert.rejects(new Downloader(reopened,{revision:current.revision,changes:async()=>{queried=true;return [];}},{apply:async()=>{}}).drain(),/differs from confirmed/);
+    assert.equal(queried,false);assert.equal(reopened.snapshot().cursor,"3");
+  }
+});
+test("snapshot does not confirm a cut revision omitted from the inventory",async()=>{
+  const snapshot=new Storage(),journal=await DownloadJournal.load(new Storage()),queue=await OperationJournal.load(new Storage()),item={...revision,cursor:"2"};
+  const incomplete={snapshot:async(cut,after)=>after?{cut,items:[],nextAfter:""}:{cut:"3",items:[item],nextAfter:item.file_id}};
+  await assert.rejects(bootstrapSnapshot(snapshot,journal,queue,incomplete,{apply:async()=>{}}),/cut revision missing/);
+  assert.equal(journal.snapshot().cursor,"0");assert.equal(snapshotPending(snapshot.data),true);
+});
+test("snapshot retains its cut evidence if the server changes after application",async()=>{
+  const snapshot=new Storage(),journal=await DownloadJournal.load(new Storage()),queue=await OperationJournal.load(new Storage());let changed=false;
+  const current={...source,revision:async()=>changed?{...revision,operation_id:crypto.randomUUID()}:revision};
+  await assert.rejects(bootstrapSnapshot(snapshot,journal,queue,current,{apply:async()=>{changed=true;}}),/differs from snapshot cut/);
+  assert.equal(journal.snapshot().cursor,"0");assert.equal(typeof JSON.parse(snapshot.data).cut_anchor,"string");
+  changed=false;await bootstrapSnapshot(snapshot,journal,queue,current,{apply:async()=>{throw new Error("already applied");}});
+  assert.equal(journal.confirmedAnchor().cursor,"3");
+});
+
 test("snapshot retains a staged item when the server returns different bytes",async()=>{
   const snapshot=new Storage(),incoming=new Storage(),outgoing=new Storage();let changed=true,applied=0;
   const current={...source,revision:async()=>changed?{...revision,ciphertext:"AQAAAAAAAAAAAAAAAAAAAA=="}:revision,vaultCursor:async()=>"3"};

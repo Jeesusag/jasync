@@ -30,7 +30,7 @@ function parse(raw:string|null,allowV2:boolean): {state:DownloadState<Compatible
 }
 
 /** Domain-separated digest over a fixed ordering of validated revision fields. */
-async function revisionAnchor(revision:CompatibleRevision):Promise<string>{
+export async function revisionAnchor(revision:CompatibleRevision):Promise<string>{
   const fields=["jasync-confirmed-revision-v1",revision.cursor,revision.file_id,revision.operation_id,revision.device_id,revision.base_revision,revision.kind,revision.protocol_version,revision.protocol_version===2?revision.payload_format:null,revision.nonce];
   const hash=sha256.create(),encoder=new TextEncoder();hash.update(encoder.encode(JSON.stringify(fields)));
   const chunk=32768;let nextYield=1048576;
@@ -89,9 +89,9 @@ export class DownloadJournal<T extends CompatibleRevision=RemoteRevision> {
     await this.persist({version:1,cursor,inflight:null,anchor:await revisionAnchor(this.state.inflight)});
   }
   /** Called only after a durable, complete initial snapshot has been applied. */
-  async completeSnapshot(cut:string):Promise<void>{
-    if(!validCursor(cut) || this.state.cursor!=="0" || this.state.inflight)throw new Error("Snapshot cannot advance this journal");
-    await this.persist({version:1,cursor:cut,inflight:null},false);
+  async completeSnapshot(cut:string,anchor?:string):Promise<void>{
+    if(!validCursor(cut) || this.state.cursor!=="0" || this.state.inflight || (anchor!==undefined && (cut==="0" || !/^[A-Za-z0-9+/]{43}=$/.test(anchor) || !isCanonicalBase64(anchor))))throw new Error("Snapshot cannot advance this journal");
+    await this.persist({version:1,cursor:cut,inflight:null,...(anchor?{anchor}:{})},false);
   }
 }
 
