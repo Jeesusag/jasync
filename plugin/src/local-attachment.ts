@@ -5,6 +5,7 @@ import type { EncryptedCatalog } from "./catalog";
 import type { EncryptedIndex } from "./encrypted-index";
 import type { OperationJournal, PendingOperation } from "./queue";
 import { equalsBase64 } from "./base64.ts";
+import { LocalScanReviewError } from "./local-scan-review.ts";
 
 export interface AttachmentSource {
   list(): Promise<string[]>;
@@ -34,7 +35,7 @@ export async function enqueueAttachment(source:AttachmentSource,catalog:Encrypte
   if(!entry && base)throw new Error("Unexpected existing index");
   const bytes=await source.readBinary(path);
   validateAttachmentPath(path,configDir);
-  if(bytes.byteLength>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
+  if(bytes.byteLength>maxAttachmentBytes)throw new LocalScanReviewError("attachments",[{path,reason:"too-large"}]);
   if(base && equalsBase64(bytes,base.content))return null;
   const plain=await encodeAttachmentAsync(path,bytes,configDir);
   let operation:PendingOperation;

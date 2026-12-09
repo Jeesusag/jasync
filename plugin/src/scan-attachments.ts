@@ -46,16 +46,16 @@ export async function scanAttachments(source:AttachmentSource,catalog:EncryptedC
       try{validateNewPortablePath(path,configDir);}catch{throw new LocalScanReviewError("attachments",[{path,reason:"invalid-path"}]);}
       newPaths.push(path);continue;
     }
-    const base=await (await indexFor(entry.fileId)).get();if(!base || base.fileId!==entry.fileId || base.path!==path)throw new Error("Attachment base unavailable");
-    if(base.deleted)throw new Error("Deleted attachment exists locally; review required");
-    const bytes=await source.readBinary(path);if(bytes.byteLength>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
+    const base=await (await indexFor(entry.fileId)).get();if(!base || base.fileId!==entry.fileId || base.path!==path)throw new LocalScanReviewError("attachments",[{path,reason:"base-unavailable"}]);
+    if(base.deleted)throw new LocalScanReviewError("attachments",[{path,reason:"deleted-local-file"}]);
+    const bytes=await source.readBinary(path);if(bytes.byteLength>maxAttachmentBytes)throw new LocalScanReviewError("attachments",[{path,reason:"too-large"}]);
     if(!equalsBase64(bytes,base.content))modified.push(path);
   }
   for(const entry of entries){
     if(++scanned%512===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
     if(!groups.has(collisionKey(entry.path,configDir))){
       const base=await (await indexFor(entry.fileId)).get();
-      if(base && (base.fileId!==entry.fileId || base.path!==entry.path))throw new Error("Attachment base unavailable");
+      if(base && (base.fileId!==entry.fileId || base.path!==entry.path))throw new LocalScanReviewError("attachments",[{path:entry.path,reason:"base-unavailable"}]);
       if(!base?.deleted)missing.push(entry.path);
     }
   }

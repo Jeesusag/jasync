@@ -8,7 +8,7 @@ import { OperationJournal } from "../src/queue.ts";
 import { CancellationConflictError,RevisionConflictError,Transport,TransportError } from "../src/transport.ts";
 import { prepareSnapshotReview } from "../src/snapshot-review.ts";
 import { preserveNonportableRemote } from "../src/review-nonportable.ts";
-import { encodeAttachment } from "../src/attachment-payload.ts";
+import { encodeAttachment,maxAttachmentBytes } from "../src/attachment-payload.ts";
 import { prepareInitialQueuedReview } from "../src/initial-queue-review.ts";
 import { prepareInitialCollisionReview } from "../src/initial-collision-review.ts";
 import { resolveInitialCollision } from "../src/initial-collision-resolve.ts";
@@ -109,6 +109,20 @@ test("attachment aliases stop a sync with actionable review and resume after rec
   client.vault.files.delete("A.bin");
   await syncMarkdown(client.options);
   assert.equal(revisions.length,2);assert.equal(client.vault.files.get("new.md"),"synthetic note");
+});
+
+test("an oversized new attachment remains reviewable while an already queued note survives",async()=>{
+  const {clients,revisions}=await setup(),client=clients[0],suffix=devices[0].replaceAll("-","");
+  await syncMarkdown(client.options);
+  client.vault.files.set("note.md","synthetic note");client.vault.files.set("large.bin",new Uint8Array(maxAttachmentBytes+1));
+  await assert.rejects(syncMarkdown(client.options),error=>error.name==="LocalScanReviewError" && error.issues[0].path==="large.bin" && error.issues[0].reason==="too-large");
+  const pending=await (await OperationJournal.load(client.options.storage(`out-${suffix}`))).pending();
+  assert.equal(pending.length,1);assert.equal(revisions.length,0);
+  assert.equal(client.vault.files.get("note.md"),"synthetic note");assert.equal(client.vault.files.get("large.bin").byteLength,maxAttachmentBytes+1);
+  client.vault.files.set("large.bin",Uint8Array.of(1,2,3));
+  await syncMarkdown(client.options);
+  assert.equal((await (await OperationJournal.load(client.options.storage(`out-${suffix}`))).pending()).length,0);
+  assert.equal(revisions.length,2);assert.equal(client.vault.files.get("note.md"),"synthetic note");
 });
 
 test("initial sync recognizes only an unchanged, authenticated completed synthetic probe",async()=>{

@@ -8,6 +8,7 @@ import { enqueueAttachment,enqueueNewAttachment } from "../src/local-attachment.
 import { decryptAttachment,maxAttachmentBytes } from "../src/attachment-payload.ts";
 import { OutgoingIndexer } from "../src/outgoing-indexer.ts";
 import { Uploader } from "../src/upload.ts";
+import { LocalScanReviewError } from "../src/local-scan-review.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -29,6 +30,11 @@ test("new oversized attachment path does not enter the journal",async()=>{
 test("new malformed Unicode attachment path does not enter the journal",async()=>{
   const s=await setup(),path="bad-\udc00.bin";s.source.list=async()=>[path];
   await assert.rejects(enqueueAttachment(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,path,true),/unpaired surrogate/);
+  assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
+});
+test("new oversized attachment is identified for review before enqueue",async()=>{
+  const s=await setup();s.source.readBinary=async()=>new Uint8Array(maxAttachmentBytes+1);
+  await assert.rejects(s.add(true),error=>error instanceof LocalScanReviewError && error.issues.length===1 && error.issues[0].path==="synthetic.pdf" && error.issues[0].reason==="too-large" && !error.message.includes("synthetic.pdf"));
   assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
 });
 test("new attachment is encrypted and durable before its path is adopted",async()=>{

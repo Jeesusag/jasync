@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { scanAttachments } from "../src/scan-attachments.ts";
 import { LocalScanReviewError,localScanReviewMessage } from "../src/local-scan-review.ts";
+import { maxAttachmentBytes } from "../src/attachment-payload.ts";
 
 const review=(reason,paths)=>error=>{
   assert.ok(error instanceof LocalScanReviewError);
@@ -27,8 +28,29 @@ test("a base for a different identity cannot classify an attachment as unchanged
   const catalog={list:async()=>[{fileId:file,path:"assets/a.bin"}]};let reads=0;
   const source={list:async()=>["assets/a.bin"],readBinary:async()=>{reads++;return Uint8Array.of(1);}};
   const index=async()=>({get:async()=>({fileId:other,revision:"1",path:"assets/a.bin",content:"AQ=="})});
-  await assert.rejects(scanAttachments(source,catalog,index),/base unavailable/);
+  await assert.rejects(scanAttachments(source,catalog,index),review("base-unavailable",["assets/a.bin"]));
   assert.equal(reads,0);
+});
+
+test("tracked attachment state and size problems are available for review",async()=>{
+  const file="40000000-0000-4000-8000-000000000002",path="assets/a.bin";
+  const catalog={list:async()=>[{fileId:file,path}]};
+  let reads=0;const source={list:async()=>[path],readBinary:async()=>{reads++;return new Uint8Array(maxAttachmentBytes+1);}};
+  const index=value=>async()=>({get:async()=>value});
+  await assert.rejects(scanAttachments(source,catalog,index(null)),review("base-unavailable",[path]));
+  await assert.rejects(scanAttachments(source,catalog,index({fileId:file,path,deleted:true})),review("deleted-local-file",[path]));
+  assert.equal(reads,0);
+  await assert.rejects(scanAttachments(source,catalog,index({fileId:file,path,content:""})),review("too-large",[path]));
+  assert.equal(reads,1);
+  source.list=async()=>[];
+  await assert.rejects(scanAttachments(source,catalog,index({fileId:file,path:"different.bin"})),review("base-unavailable",[path]));
+});
+
+test("unexpected attachment index and read errors remain observable",async()=>{
+  const file="40000000-0000-4000-8000-000000000002",path="a.bin",catalog={list:async()=>[{fileId:file,path}]};
+  const failure=new Error("synthetic failure"),source={list:async()=>[path],readBinary:async()=>{throw failure;}};
+  await assert.rejects(scanAttachments(source,catalog,async()=>{throw failure;}),error=>error===failure);
+  await assert.rejects(scanAttachments(source,catalog,async()=>({get:async()=>({fileId:file,path,content:""})})),error=>error===failure);
 });
 
 test("a pending move destination does not hide a case collision",async()=>{
