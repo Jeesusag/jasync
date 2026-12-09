@@ -47,6 +47,19 @@ test("a lost catalog write acknowledgement replays the entire durable batch",asy
   let cursor=0;await new Uploader(reopened,{submit:async()=>String(++cursor)},new OutgoingIndexer(vault,device,s.content,s.indexFor,catalog)).flush();
   assert.equal((await catalog.list()).length,3);assert.deepEqual(await reopened.pending(),[]);
 });
+test("a lost queue write acknowledgement retains the encrypted batch for recovery",async()=>{
+  const s=await setup(),paths=["a.md","b.md","c.md"];s.source.list=async()=>paths;s.source.readText=async path=>`original ${path}`;
+  const replace=s.queueStorage.replace.bind(s.queueStorage);
+  s.queueStorage.replace=async value=>{await replace(value);throw new Error("lost queue acknowledgement");};
+  await assert.rejects(enqueueNewMarkdownBatch(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,paths,true),/lost queue acknowledgement/);
+  s.queueStorage.replace=replace;s.source.readText=async()=>"later edit";
+  const reopened=await OperationJournal.load(s.queueStorage),pending=await reopened.pending();
+  assert.equal(pending.length,3);assert.deepEqual(await s.catalog.list(),[]);
+  let cursor=0;await new Uploader(reopened,{submit:async()=>String(++cursor)},s.committer).flush();
+  assert.deepEqual((await s.catalog.list()).map(item=>item.path).sort(),paths);
+  for(const operation of pending){const entry=await (await s.indexFor(operation.fileId)).get();assert.equal(entry.content,`original ${entry.path}`);}
+  assert.deepEqual(await reopened.pending(),[]);
+});
 test("failure during batch preparation leaves every note out of the queue",async()=>{
   const s=await setup(),paths=["a.md","b.md"];s.source.list=async()=>paths;
   s.source.readText=async path=>{if(path==="b.md")throw new Error("synthetic read failure");return "synthetic";};
