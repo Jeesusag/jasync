@@ -73,6 +73,7 @@ export default class JasyncPlugin extends Plugin {
   attachmentsEnabled=false;
   autoPaused=false;
   private autoTimer:number|null=null;
+  private autoTimerGeneration=0;
   private statusItem:HTMLElement|null=null;
   private lastSyncAt:Date|null=null;
   private statusMessage="Sin sincronizar";
@@ -183,7 +184,10 @@ export default class JasyncPlugin extends Plugin {
     this.registerDomEvent(window,"online",()=>this.scheduleAutoSync());
     this.registerDomEvent(window,"offline",()=>this.stopNotifications());
     this.registerDomEvent(window,"focus",()=>this.scheduleAutoSync());
-    this.registerDomEvent(document,"visibilitychange",()=>{if(document.visibilityState==="visible")this.scheduleAutoSync();else this.stopNotifications();});
+    this.registerDomEvent(document,"visibilitychange",()=>{
+      if(document.visibilityState==="visible")this.scheduleAutoSync();
+      else{this.stopNotifications();if(this.autoTimer!==null){window.clearTimeout(this.autoTimer);this.autoTimer=null;this.autoTimerGeneration++;}}
+    });
     // Poll the authoritative REST cursor while active; events are hints only.
     this.registerInterval(window.setInterval(()=>this.scheduleAutoSync(),5000));
     this.addCommand({id:"sync-markdown-experimental",name:"Sincronizar Markdown de prueba",callback:()=>{
@@ -572,7 +576,7 @@ export default class JasyncPlugin extends Plugin {
       await this.persistSettings(link,enabled,this.attachmentsEnabled);
       this.autoSync=enabled;this.autoPaused=false;
       if(!enabled)this.stopNotifications();
-      if(!enabled && this.autoTimer!==null){window.clearTimeout(this.autoTimer);this.autoTimer=null;}
+      if(!enabled && this.autoTimer!==null){window.clearTimeout(this.autoTimer);this.autoTimer=null;this.autoTimerGeneration++;}
       if(enabled)this.scheduleAutoSync();
     });
   }
@@ -701,18 +705,23 @@ export default class JasyncPlugin extends Plugin {
   scheduleAutoSync(delay=1500):void{
     if(this.alive && this.layoutReady && this.keySession.isUnlocked && !this.observedFault)void this.loadObservedPaths().then(()=>this.scheduleObservedMoves(),()=>undefined);
     if(!this.alive || !this.settingsReady || !this.layoutReady || !this.autoSync || this.autoPaused || this.settingsFault || this.observedBlocked || this.lockedReviewRequired || !this.keySession.isUnlocked){this.stopNotifications();return;}
-    if(document.visibilityState==="visible" && navigator.onLine!==false)this.ensureNotifications();else this.stopNotifications();
+    if(document.visibilityState!=="visible"){
+      this.stopNotifications();if(this.autoTimer!==null){window.clearTimeout(this.autoTimer);this.autoTimer=null;this.autoTimerGeneration++;}return;
+    }
+    if(navigator.onLine!==false)this.ensureNotifications();else this.stopNotifications();
     // Keep an existing timer, including the longer retry delay after outages.
     if(this.autoTimer!==null)return;
-    this.autoTimer=window.setTimeout(()=>{
+    const generation=++this.autoTimerGeneration,timer=window.setTimeout(()=>{
+      if(this.autoTimer!==timer || this.autoTimerGeneration!==generation)return;
       this.autoTimer=null;
-      if(!this.alive || !this.autoSync || this.autoPaused || !this.keySession.isUnlocked)return;
+      if(!this.alive || !this.settingsReady || !this.layoutReady || !this.autoSync || this.autoPaused || this.settingsFault || this.observedBlocked || this.lockedReviewRequired || !this.keySession.isUnlocked || document.visibilityState!=="visible")return;
       if(this.isSyncRunning || this.probeRunning){this.scheduleAutoSync();return;}
       void this.syncTestVault().catch((error:unknown)=>{
         if(retryableSyncError(error)){this.scheduleAutoSync(15000);return;}
         this.autoPaused=true;this.stopNotifications();this.renderStatus();new Notice("Jasync: sincronización automática pausada. Revisa el conflicto o el error y ejecuta una sincronización manual.",12000);
       });
     },delay);
+    this.autoTimer=timer;
   }
 
   onunload():void { this.alive=false;this.stopNotifications();if(this.autoTimer!==null)window.clearTimeout(this.autoTimer);if(this.moveTimer!==null)window.clearTimeout(this.moveTimer);this.observedWorker=null;this.observedMoves=[];this.keySession.lock(); }

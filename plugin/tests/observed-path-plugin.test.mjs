@@ -47,6 +47,22 @@ test("status reports unsupported empty folders without counting excluded or none
   }finally{s.restore();}
 });
 
+test("automatic sync does not start while hidden and resumes when visible",async()=>{
+  const s=await setup();try{
+    let callback=null,cycles=0,cleared=0;
+    // Even an environment that reuses timer IDs cannot revive a stale callback.
+    window.setTimeout=fn=>{callback=fn;return 42;};window.clearTimeout=()=>{cleared++;};
+    s.plugin.loadObservedPaths=async()=>{};s.plugin.ensureNotifications=()=>{};
+    s.plugin.syncTestVault=async()=>{cycles++;};s.plugin.autoSync=true;
+    s.plugin.scheduleAutoSync();assert.ok(callback);const stale=callback;
+    document.visibilityState="hidden";s.plugin.scheduleAutoSync();assert.equal(cleared,1);
+    stale();await new Promise(resolve=>setImmediate(resolve));assert.equal(cycles,0);
+    document.visibilityState="visible";s.plugin.scheduleAutoSync();assert.notEqual(callback,stale);
+    stale();await new Promise(resolve=>setImmediate(resolve));assert.equal(cycles,0);
+    callback();await new Promise(resolve=>setImmediate(resolve));assert.equal(cycles,1);
+  }finally{s.restore();}
+});
+
 test("device capability report distinguishes declarations and does not enable folders",async()=>{
   const s=await setup();try{
     const device=s.plugin.deviceLink.deviceId,other="30000000-0000-4000-8000-000000000001",third="40000000-0000-4000-8000-000000000001";
