@@ -26,7 +26,8 @@ export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedC
   if((await journal.pending()).some(op=>op.fileId===fileId))throw new Error("File already has a pending operation");
   await catalog.checkRemote(fileId,path);
   const current=await (await indexFor(fileId)).get();
-  if(entry && !current)throw new Error("Authenticated base unavailable");
+  if(entry && (!current || current.fileId!==fileId))throw new Error("Authenticated base unavailable");
+  if(!entry && current)throw new Error("Unexpected existing index");
   if(current?.deleted)throw new Error("Deleted file requires explicit restoration");
   if(current && current.path!==path)throw new Error("Move requires reconciliation");
   const content=await source.readText(path);if(new TextEncoder().encode(content).byteLength>25*1024*1024)throw new Error("File exceeds size limit");

@@ -30,6 +30,13 @@ test("new attachment is encrypted and durable before its path is adopted",async(
   assert.deepEqual(await (await OperationJournal.load(s.queueStorage)).pending(),[op]);
   await assert.rejects(s.add(true),/reconciliation/);
 });
+test("a substituted attachment base stops before reading or enqueueing content",async()=>{
+  const s=await setup(),id=crypto.randomUUID();await s.catalog.adopt(id,"synthetic.pdf");let reads=0;
+  s.source.readBinary=async()=>{reads++;return Uint8Array.of(1);};
+  const wrong=async()=>({get:async()=>({fileId:crypto.randomUUID(),revision:"1",path:"synthetic.pdf",content:"AQ=="})});
+  await assert.rejects(enqueueAttachment(s.source,s.catalog,wrong,s.journal,s.content,vault,"synthetic.pdf",false),/base unavailable/);
+  assert.equal(reads,0);assert.deepEqual(await s.journal.pending(),[]);
+});
 test("catalog failure leaves encrypted attachment in the journal",async()=>{
   const s=await setup();s.catalogStorage.fail=true;await assert.rejects(s.add(true));
   const journal=await OperationJournal.load(s.queueStorage),[op]=await journal.pending();assert.ok(op);

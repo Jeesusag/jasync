@@ -14,6 +14,15 @@ test("an attachment inside a tracked folder uses its file index",async()=>{
   assert.deepEqual(result,{newPaths:[],modified:[],missing:[]});
 });
 
+test("a base for a different identity cannot classify an attachment as unchanged or modified",async()=>{
+  const file="40000000-0000-4000-8000-000000000002",other="40000000-0000-4000-8000-000000000003";
+  const catalog={list:async()=>[{fileId:file,path:"assets/a.bin"}]};let reads=0;
+  const source={list:async()=>["assets/a.bin"],readBinary:async()=>{reads++;return Uint8Array.of(1);}};
+  const index=async()=>({get:async()=>({fileId:other,revision:"1",path:"assets/a.bin",content:"AQ=="})});
+  await assert.rejects(scanAttachments(source,catalog,index),/base unavailable/);
+  assert.equal(reads,0);
+});
+
 test("a pending move destination does not hide a case collision",async()=>{
   const source={list:async()=>["a.pdf","A.pdf"],readBinary:async()=>new Uint8Array()};
   await assert.rejects(scanAttachments(source,{list:async()=>[]},async()=>({get:async()=>null}),".obsidian",new Set(["a.pdf"])),/collision/);

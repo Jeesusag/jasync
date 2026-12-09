@@ -25,7 +25,7 @@ export async function scanAttachments(source:AttachmentSource,catalog:EncryptedC
     if(group.length!==1)throw new Error("Attachment path collision");
     const path=group[0],entry=tracked.get(key);if(entry && entry.path!==path)throw new Error("Attachment path collision");
     if(!entry){newPaths.push(path);continue;}
-    const base=await (await indexFor(entry.fileId)).get();if(!base || base.path!==path)throw new Error("Attachment base unavailable");
+    const base=await (await indexFor(entry.fileId)).get();if(!base || base.fileId!==entry.fileId || base.path!==path)throw new Error("Attachment base unavailable");
     if(base.deleted)throw new Error("Deleted attachment exists locally; review required");
     const bytes=await source.readBinary(path);if(bytes.byteLength>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
     if(b64(bytes)!==base.content)modified.push(path);

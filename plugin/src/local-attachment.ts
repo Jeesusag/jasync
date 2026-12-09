@@ -28,7 +28,7 @@ export async function enqueueAttachment(source:AttachmentSource,catalog:Encrypte
   if((await journal.pending()).some(item=>item.fileId===fileId))throw new Error("File already has a pending operation");
   await catalog.checkRemote(fileId,path);
   const base=await (await indexFor(fileId)).get();
-  if(entry && (!base || base.path!==path))throw new Error("Authenticated base unavailable");
+  if(entry && (!base || base.fileId!==fileId || base.path!==path))throw new Error("Authenticated base unavailable");
   if(base?.deleted)throw new Error("Deleted file requires explicit restoration");
   if(!entry && base)throw new Error("Unexpected existing index");
   const bytes=await source.readBinary(path);

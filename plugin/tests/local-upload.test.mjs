@@ -31,6 +31,19 @@ test("outgoing note rejects a decomposed Unicode collision",async()=>{
   await assert.rejects(enqueueLocalMarkdown(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,"caf\u00e9.md",true),/collision/);
   assert.deepEqual(await s.journal.pending(),[]);
 });
+test("a substituted note base stops before reading or enqueueing content",async()=>{
+  const s=await setup(),id=crypto.randomUUID();await s.catalog.adopt(id,"private.md");let reads=0;
+  s.source.readText=async()=>{reads++;return "synthetic";};
+  const wrong=async()=>({get:async()=>({fileId:crypto.randomUUID(),revision:"1",path:"private.md",content:"synthetic"})});
+  await assert.rejects(enqueueLocalMarkdown(s.source,s.catalog,wrong,s.journal,s.content,vault,"private.md",false),/base unavailable/);
+  assert.equal(reads,0);assert.deepEqual(await s.journal.pending(),[]);
+});
+test("a new note never adopts an unexpected preexisting index",async()=>{
+  const s=await setup();let reads=0;s.source.readText=async()=>{reads++;return "synthetic";};
+  const unexpected=async id=>({get:async()=>({fileId:id,revision:"1",path:"private.md",content:"synthetic"})});
+  await assert.rejects(enqueueLocalMarkdown(s.source,s.catalog,unexpected,s.journal,s.content,vault,"private.md",true),/Unexpected existing index/);
+  assert.equal(reads,0);assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
+});
 test("new notes require approval and encrypted pending work survives a lost acknowledgement",async()=>{
   const s=await setup();await assert.rejects(s.add(false),/confirmation/);const op=await s.add(true);
   assert.ok(!s.queueStorage.data.includes("private"));assert.ok(!s.catalogStorage.data.includes("private"));
