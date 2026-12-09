@@ -26,6 +26,8 @@
 
 - El adaptador de Obsidian vuelve a comprobar el tamaño binario devuelto por la lectura, además del tamaño informado antes de leer. Una prueba simuló que un adjunto creciera por encima de 16 MiB durante la operación y verificó su rechazo; pasaron 505 pruebas, tipos y compilación. La comprobación posterior no evita la memoria usada por la lectura ni detecta todas las ediciones concurrentes. Este cambio no está instalado en los dispositivos de prueba.
 
+- El adaptador también verifica que Obsidian siga asociando la misma instancia de archivo a la ruta después de leer y dentro del callback de edición de texto. Una prueba simuló su sustitución por otra instancia con la misma ruta y verificó que se rechaza; pasaron 506 pruebas, tipos y compilación. Esta comprobación depende del comportamiento del adaptador, no constituye un bloqueo del sistema de archivos y aún no se ha ensayado en Obsidian real.
+
 - El aviso de una vinculación fallida sugiere revisar conexión, certificado y origen permitido sin atribuir una causa concreta ni mostrar el error interno; conserva la indicación de revisar cualquier vínculo pendiente. Una prueba de interfaz simulada verificó el aviso y que no incluya detalles del error. Pasaron 499 pruebas, tipos, compilación y comprobación de checksums del paquete; falta probar la interfaz y el origen real en Obsidian.
 
 - La preparación de una credencial de vinculación limpia su arreglo temporal incluso si falla la generación o codificación; una prueba inyectó un fallo de codificación y comprobó que no se guardó una vinculación pendiente. Pasaron 500 pruebas, tipos y compilación. No garantiza borrar copias internas de JavaScript; el complemento instalado en la bóveda de prueba no se ha actualizado durante la vinculación.

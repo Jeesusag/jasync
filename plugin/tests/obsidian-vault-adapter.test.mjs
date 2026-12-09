@@ -34,6 +34,20 @@ test("Obsidian adapter rejects an attachment that grows beyond the limit during 
   const file=new TFile("a.pdf",1),api={getAbstractFileByPath:()=>file,readBinary:async()=>new ArrayBuffer(16*1024*1024+1)};
   await assert.rejects(new ObsidianMarkdownVault(api).readBinary("a.pdf"),/size limit/);
 });
+test("Obsidian adapter rejects a replacement at the same path during reads and updates",async()=>{
+  for(const mode of ["text","binary","process"]){
+    let current=new TFile("a.md",1),applied=false;
+    const api={getAbstractFileByPath:()=>current,
+      read:async()=>{current=new TFile("a.md",1);return "old";},
+      readBinary:async()=>{current=new TFile("a.md",1);return Uint8Array.of(1).buffer;},
+      process:async(_file,callback)=>{current=new TFile("a.md",1);callback("old");applied=true;}};
+    const vault=new ObsidianMarkdownVault(api);
+    if(mode==="text")await assert.rejects(vault.readText("a.md"),/replaced/);
+    else if(mode==="binary")await assert.rejects(vault.readBinary("a.md"),/replaced/);
+    else await assert.rejects(vault.processText("a.md",()=>"new"),/replaced/);
+    assert.equal(applied,false);
+  }
+});
 test("folder path adapter includes files and folders and rejects unknown entries",async()=>{
   let items=[new TFolder("/"),new TFolder("empty"),new TFile("empty/file.md")];
   const source=new ObsidianFolderPathSource({getAllLoadedFiles:()=>items});

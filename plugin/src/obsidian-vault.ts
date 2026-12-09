@@ -37,6 +37,7 @@ export class ObsidianMarkdownVault implements MarkdownVault {
     const file=this.vault.getAbstractFileByPath(path);if(!(file instanceof TFile))throw new Error("File is unavailable");
     if(file.stat.size>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
     const data=await this.vault.readBinary(file);if(file.path!==path)throw new Error("File moved during reading");
+    if(this.vault.getAbstractFileByPath(path)!==file)throw new Error("File replaced during reading");
     if(data.byteLength>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
     return new Uint8Array(data);
   }
@@ -46,6 +47,7 @@ export class ObsidianMarkdownVault implements MarkdownVault {
     if(!(file instanceof TFile))throw new Error("File is unavailable");
     const text=await this.vault.read(file);
     if(file.path!==path)throw new Error("File moved during reading");
+    if(this.vault.getAbstractFileByPath(path)!==file)throw new Error("File replaced during reading");
     return text;
   }
   async processText(path: string, fn: (current:string)=>string): Promise<void> {
@@ -53,6 +55,7 @@ export class ObsidianMarkdownVault implements MarkdownVault {
     if (!(file instanceof TFile)) throw new Error("File is unavailable");
     await this.vault.process(file,current => {
       if (file.path !== path) throw new Error("File moved during application");
+      if (this.vault.getAbstractFileByPath(path)!==file) throw new Error("File replaced during application");
       return fn(current);
     });
   }
