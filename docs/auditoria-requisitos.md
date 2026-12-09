@@ -72,8 +72,8 @@ Ante un fallo después de actualizar el índice de una operación ya confirmada,
 | AC-18 | Parcial: respaldo y restauración sintéticos hasta el esquema 015, incluidas etiquetas, reintentos y recuperación del sobre y descifrado por el cliente de una operación versión 2, también con rol limitado. Faltan distribución y rotación de claves, cambio de servicio y operación real. |
 | AC-19 | Parcial: validación de rutas y colisiones, incluidos archivos que bloquean rutas descendientes en el inventario inicial; faltan serialización entre dispositivos, enlaces simbólicos y pruebas reales entre plataformas. |
 | AC-20 | Parcial: workflow prepara artefacto experimental con checksums; faltan ejecución remota del workflow y auditoría de secretos/dependencias. |
-| AC-21 | Pendiente: iOS/iPadOS físico, instalación y ciclo de vida. |
-| AC-22 | Parcial: el usuario completó un ciclo de prueba en Mac; faltan instalación confirmada en Windows, sincronización cruzada y actualización en ambos. |
+| AC-21 | Parcial: el usuario activó y vinculó el complemento en iPhone, completó un ciclo manual y confirmó que ve los archivos de prueba. Faltan sincronización automática y ciclo de vida en iPhone, pruebas físicas en iPadOS e instalación y actualización reproducibles. |
+| AC-22 | Parcial: el usuario activó el complemento en Mac y Windows y confirmó edición cruzada automática, reinicio y reconexión en escenarios de prueba; un movimiento requirió revisión. Faltan actualización entre versiones y cobertura integral de conflictos e interrupciones en ambos. |
 | AC-23 | Parcial: el servidor tenía Nginx y otro proyecto Compose antes del despliegue; Jasync responde en una ruta privada separada. Falta verificar de forma integral que los demás servicios siguen funcionando y ensayar recuperación. |
 | AC-24 | Parcial: estados y errores; faltan distinciones completas y demostrar que no hay confirmaciones engañosas. |
 
