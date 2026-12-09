@@ -10,6 +10,17 @@ const device="20000000-0000-4000-8000-000000000001",op={operationId:"30000000-00
 const revision={cursor:"1",file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:1,nonce:op.nonce,ciphertext:op.ciphertext};
 const gate=()=>{let release,enter;return {waiting:new Promise(resolve=>{release=resolve;}),entered:new Promise(resolve=>{enter=resolve;}),release:()=>release(),enter:()=>enter()};};
 
+test("coordinator retains the original identity across waits and an inner applier mutation",async()=>{
+  const journal=await OperationJournal.load(new Storage()),hold=gate(),input={...revision};
+  const cancellation=journal.cancellation.bind(journal);let first=true,received;
+  journal.cancellation=async()=>{if(first){first=false;hold.enter();await hold.waiting;}return cancellation();};
+  const applier=new CoordinatedApplier({apply:async item=>{received={...item};item.file_id="40000000-0000-4000-8000-000000000003";item.cursor="2";}},journal);
+  const applying=applier.apply(input);await hold.entered;
+  input.file_id="40000000-0000-4000-8000-000000000002";input.cursor="3";hold.release();await applying;
+  assert.deepEqual(received,revision);assert.equal(await journal.confirmedBase(revision.file_id),"1");
+  assert.equal(await journal.confirmedBase(input.file_id),"0");assert.equal(await journal.confirmedBase("40000000-0000-4000-8000-000000000003"),"0");
+});
+
 test("download stages its revision while an upload owns the queue and resumes after acknowledgement",async()=>{
   const journal=await OperationJournal.load(new Storage());await journal.enqueue(op);
   const incoming=await DownloadJournal.load(new Storage()),hold=gate();let applied=0,committed=0;

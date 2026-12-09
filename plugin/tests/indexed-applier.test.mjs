@@ -29,6 +29,16 @@ test("markdown application captures its revision before asynchronous key lookup"
   const pending=applier.apply(revision);await entered;revision.operation_id=crypto.randomUUID();revision.cursor="2";release();await pending;
   assert.equal(s.v.files.get("synthetic.md"),"remote");assert.equal((await s.index().get()).revision,"1");
 });
+test("a source-owned replacement cannot substitute a different valid encrypted note after staging",async()=>{
+  const s=await setup(),original=await s.revision("1","0","original"),replacement=await s.revision("1","0","other valid note");
+  const returned={...original},journal=await DownloadJournal.load(s.downloadStorage);
+  const source={changes:async cursor=>cursor==="0"?[returned]:[],revision:async()=>({...original}),verifyRevision:async item=>{
+    assert.deepEqual(item,original);Object.assign(returned,replacement);
+  }};
+  assert.equal(await new Downloader(journal,source,s.applier()).drain(),1);
+  assert.equal(s.v.files.get("synthetic.md"),"original");assert.equal((await s.index().get()).content,"original");
+  assert.equal(journal.snapshot().cursor,"1");
+});
 test("encrypted index and apply intent capture inputs before asynchronous storage reads",async()=>{
   for(const mode of ["index","intent"])for(const moment of ["before-validation","during-read"]){
     const s=await setup(),storage=mode==="index"?s.indexStorage:s.intentStorage,originalRead=storage.read.bind(storage);
