@@ -497,16 +497,16 @@ paths:
     post:
       description: >-
         Inserta una revisión cifrada de forma idempotente. Para operaciones
-        nuevas de protocolo 2, el almacenamiento exige la precondición si la
-        base es cero o el formato es 3 o 4. Un reintento idéntico confirmado
+        nuevas de protocolo 2, el almacenamiento exige la precondición.
+        Un reintento idéntico confirmado
         conserva su resultado incluso sin encabezado o si el cursor cambió.
         Los procesos antiguos conectados a esquemas anteriores pueden ignorar
-        esta restricción; la migración 014 añade una barrera en PostgreSQL.
+        esta restricción; las migraciones 014 y 015 añaden barreras en PostgreSQL.
       parameters:
         - name: Jasync-If-Vault-Cursor
           in: header
           required: false
-          description: Cursor observado; obligatorio para las operaciones nuevas descritas y rechazado si el cursor ya cambió.
+          description: Cursor observado; obligatorio para nuevas operaciones versión 2 y rechazado si el cursor ya cambió.
           schema: {$ref: '#/components/schemas/Cursor'}
       requestBody:
         required: true

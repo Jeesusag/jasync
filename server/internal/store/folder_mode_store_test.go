@@ -96,7 +96,7 @@ func TestFolderAwareRevisionTransactionsEnforceModeAndCapability(t *testing.T) {
 	if cursor, err := s.ApplyFolderV4(ctx, withoutCut); err != nil || cursor != 2 {
 		t.Fatalf("committed replay without precondition: %d %v", cursor, err)
 	}
-	for _, format := range []int{3, 4} {
+	for _, format := range []int{1, 2, 3, 4} {
 		move := withoutCut
 		move.ID = "e9000000-0000-4000-8000-000000000049"
 		move.Base = 2

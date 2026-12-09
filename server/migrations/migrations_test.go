@@ -80,6 +80,85 @@ func TestCursorFencePreservesHistoricalV2AndRejectsOldWriters(t *testing.T) {
 	}
 }
 
+func TestV2ContentFencePreservesOlderEdits(t *testing.T) {
+	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	name := make([]byte, 8)
+	if _, err = rand.Read(name); err != nil {
+		t.Fatal(err)
+	}
+	schema := "jasync_v2cursor_" + hex.EncodeToString(name)
+	quoted := pgx.Identifier{schema}.Sanitize()
+	if _, err = conn.Exec(ctx, "CREATE SCHEMA "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Exec(context.Background(), "DROP SCHEMA "+quoted+" CASCADE")
+	if _, err = conn.Exec(ctx, `SELECT set_config('search_path',$1,false)`, schema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `CREATE TABLE jasync_schema_migrations(version integer PRIMARY KEY,checksum bytea NOT NULL CHECK(octet_length(checksum)=32),applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
+		t.Fatal(err)
+	}
+	for i, sql := range migrationVersions()[:14] {
+		canonical := strings.ReplaceAll(sql, "\r\n", "\n")
+		if _, err = conn.Exec(ctx, canonical); err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256([]byte(canonical))
+		if _, err = conn.Exec(ctx, `INSERT INTO jasync_schema_migrations(version,checksum) VALUES($1,$2)`, i+1, digest[:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = conn.Exec(ctx, `INSERT INTO vaults(id) VALUES('ab000000-0000-4000-8000-000000000001'); INSERT INTO devices(id,vault_id,token_hash) VALUES('ab000000-0000-4000-8000-000000000002','ab000000-0000-4000-8000-000000000001',decode(repeat('01',32),'hex'))`); err != nil {
+		t.Fatal(err)
+	}
+	insert := `INSERT INTO revisions(vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,payload_format,nonce,ciphertext,expected_vault_cursor) VALUES('ab000000-0000-4000-8000-000000000001',$1,'ab000000-0000-4000-8000-000000000003',$2,'ab000000-0000-4000-8000-000000000002',$3,'put',2,1,decode(repeat('00',12),'hex'),decode(repeat('00',16),'hex'),$4)`
+	if _, err = conn.Exec(ctx, insert, 1, 0, "ab000000-0000-4000-8000-000000000004", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `UPDATE vaults SET cursor=1 WHERE id='ab000000-0000-4000-8000-000000000001'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, insert, 2, 1, "ab000000-0000-4000-8000-000000000005", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, `UPDATE vaults SET cursor=2 WHERE id='ab000000-0000-4000-8000-000000000001'`); err != nil {
+		t.Fatal(err)
+	}
+	if err = Apply(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	var preserved bool
+	if err = conn.QueryRow(ctx, `SELECT expected_vault_cursor IS NULL FROM revisions WHERE cursor=2`).Scan(&preserved); err != nil || !preserved {
+		t.Fatalf("historical edit changed: %v", err)
+	}
+	for _, cut := range []any{nil, int64(1)} {
+		if _, err = conn.Exec(ctx, insert, 3, 2, "ab000000-0000-4000-8000-000000000006", cut); err == nil {
+			t.Fatalf("unsafe content edit accepted: %v", cut)
+		}
+	}
+	if _, err = conn.Exec(ctx, insert, 3, 2, "ab000000-0000-4000-8000-000000000006", 2); err != nil {
+		t.Fatalf("valid content cursor rejected: %v", err)
+	}
+	if _, err = conn.Exec(ctx, `ALTER TABLE revisions DISABLE TRIGGER jasync_v2_content_cursor_guard`); err != nil {
+		t.Fatal(err)
+	}
+	if err = Verify(ctx, conn); err == nil {
+		t.Fatal("disabled content cursor guard accepted")
+	}
+}
+
 func TestDeviceCapabilityMigrationPreservesUnknown(t *testing.T) {
 	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
 	if url == "" {
@@ -422,7 +501,7 @@ func TestMigrationsPostgres(t *testing.T) {
 		t.Fatalf("restored function rejected: %v", err)
 	}
 	var count int
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 14 {
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 15 {
 		t.Fatalf("ledger count %d: %v", count, err)
 	}
 	if _, err = conn.Exec(ctx, `UPDATE jasync_schema_migrations SET checksum=decode(repeat('00',32),'hex') WHERE version=1`); err != nil {
@@ -499,7 +578,7 @@ func TestMigrationsPostgres(t *testing.T) {
 	if err = conn.QueryRow(ctx, `SELECT stored_ciphertext_bytes FROM vaults WHERE id='10000000-0000-4000-8000-000000000001'`).Scan(&stored); err != nil || stored != 32 {
 		t.Fatalf("post-upgrade ciphertext accounting: %d %v", stored, err)
 	}
-	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 14 {
+	if err = conn.QueryRow(ctx, `SELECT count(*) FROM jasync_schema_migrations`).Scan(&count); err != nil || count != 15 {
 		t.Fatalf("upgrade ledger: %v", err)
 	}
 }

@@ -45,7 +45,7 @@ Revisión iniciada el 5 de diciembre y actualizada parcialmente el 8 de diciembr
 
 También quedan límites de tasa y red completos, resistencia a pérdida o corrupción del estado, negociación y compatibilidad de formatos entre versiones, revisión de dependencias, claves históricas, recuperación ante pérdida del servidor y procedimientos comprobados de reversión. La API dispone de inventario de declaraciones y una barrera experimental; las declaraciones no atestan ejecutables y la transición completa aún no está integrada ni autorizada. Ya hay límites experimentales de concurrencia y cuota de ciphertext, que no equivalen a un límite de disco. Las verificaciones dependientes de hardware, infraestructura o auditoría se detallan en [pruebas externas pendientes](pruebas-externas-pendientes.md).
 
-El almacenamiento actual exige la precondición de cursor para nuevas escrituras versión 2 con base cero o formato 3 o 4; las confirmadas pueden reintentarse sin ella. El ciclo experimental la usa para creaciones y cambios de ruta. Falta coordinar la actualización de servidores y demostrar que todos los clientes revisan el inventario. No se considera resuelta la colisión entre dispositivos.
+El almacenamiento actual exige la precondición de cursor para todas las escrituras nuevas versión 2; las confirmadas pueden reintentarse sin ella. El ciclo experimental la usa para creaciones y cambios de ruta. Falta coordinar la actualización de servidores y demostrar que todos los clientes revisan el inventario. No se considera resuelta la colisión entre dispositivos.
 
 La capacidad de precondición se anuncia por instancia y el transporte experimental puede verificarla antes de enviar un corte. Pasaron pruebas sintéticas de soporte ausente, conflicto y recuperación de respuesta perdida, y una creación mediante el ciclo con HTTP y PostgreSQL aislado; siguen pendientes la integración completa y la coordinación de todas las instancias.
 
@@ -70,3 +70,5 @@ Los ciclos versión 1 y 2 condicionan también las ediciones de contenido y recu
 Una consulta autenticada compacta evita transferir revisiones para leer el cursor en ediciones y borrados cuando el servidor la implementa; existe compatibilidad por snapshot solo ante 404. Los inventarios de destinos siguen completos y faltan mediciones en dispositivos reales.
 
 El transporte versión 1 valida que el cursor confirmado supere la base también cuando utiliza huellas compactas; la cola conserva su propia comprobación. Se probó que respuestas iguales o anteriores dejan la operación pendiente.
+
+La migración 015 amplía la barrera de cursor a toda nueva revisión versión 2; conserva ediciones históricas y reintentos confirmados. Se probó la actualización desde 014 y el rechazo de un escritor sin condición, además de respaldo/restauración sintéticos. La condición sigue siendo opcional para versión 1 y falta la transición operativa.

@@ -54,12 +54,15 @@ var authenticatedRevisionFormat string
 //go:embed 014_vault_cursor_write_fence.sql
 var vaultCursorWriteFence string
 
+//go:embed 015_v2_content_cursor_fence.sql
+var v2ContentCursorFence string
+
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
 
 func migrationVersions() []string {
-	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence, pairingFolderSupport, authenticatedRevisionFormat, vaultCursorWriteFence}
+	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence, pairingFolderSupport, authenticatedRevisionFormat, vaultCursorWriteFence, v2ContentCursorFence}
 }
 
 // The migration text is the source of truth for these functions. PostgreSQL
@@ -269,6 +272,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	var triggerCount int
 	err = tx.QueryRow(ctx, `
 		WITH expected(table_name, trigger_name, function_name, trigger_type) AS (VALUES
+		 ('revisions','jasync_v2_content_cursor_guard','jasync_guard_v2_content_cursor',7),
 		 ('revisions','jasync_revision_cursor_guard','jasync_guard_revision_cursor',7),
 		 ('revisions','jasync_count_revision_bytes','jasync_account_ciphertext',5),
 		 ('revisions','jasync_reserve_revision_operation','jasync_reserve_revision_operation',7),
@@ -298,7 +302,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	if err != nil {
 		return err
 	}
-	if triggerCount != 18 {
+	if triggerCount != 19 {
 		return errors.New("database integrity triggers are missing or disabled")
 	}
 	var primaryKey bool
@@ -327,6 +331,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		"jasync_reject_history_mutation":      immutableOperationHistory,
 		"jasync_guard_pairing_consumption":    pairingConsumptionGuard,
 		"jasync_guard_revision_cursor":        vaultCursorWriteFence,
+		"jasync_guard_v2_content_cursor":      v2ContentCursorFence,
 		"jasync_guard_pairing_binding":        pairingRetryBinding,
 		"jasync_guard_pairing_cancellation":   pairingCancellation,
 		"jasync_guard_folder_activation":      folderCapabilityFence,
