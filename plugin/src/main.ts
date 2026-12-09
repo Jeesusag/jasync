@@ -18,6 +18,7 @@ import { retryableSyncError,syncFailureStatus } from "./retry";
 import { LocalScanReviewError,localScanIssueLabel,localScanReviewMessage } from "./local-scan-review";
 import { readSyncTime,recordSyncTime } from "./sync-time";
 import { runtimeOriginHint } from "./runtime-origin";
+import { probeKeyAgreement } from "./key-agreement-probe";
 import { listNoteHistory,restoreLocalMarkdown } from "./restore-local";
 import { excludedPath } from "./scan";
 import { GuardedBinaryVault } from "./guarded-binary-vault";
@@ -153,6 +154,14 @@ export default class JasyncPlugin extends Plugin {
       const modal=new Modal(this.app);modal.titleEl.setText("Diagnóstico de origen");
       modal.contentEl.createEl("p",{text:"Pista local de este entorno, sin contactar al servidor. La cabecera Origin real puede ser distinta, especialmente en móviles; confírmala antes de cambiar CORS o WebSocket."});
       modal.contentEl.createEl("p",{text:`Origen observado: ${runtimeOriginHint(window.location)}`});modal.open();
+    }});
+    this.addCommand({id:"probe-key-agreement",name:"Comprobar compatibilidad criptográfica experimental",callback:()=>{
+      void probeKeyAgreement(globalThis.crypto?.subtle).then(result=>{
+        if(!this.alive)return;
+        const modal=new Modal(this.app);modal.titleEl.setText("Compatibilidad criptográfica experimental");
+        modal.contentEl.createEl("p",{text:"Prueba local con claves temporales. No contacta al servidor ni activa la rotación de claves. El resultado no demuestra que el protocolo completo sea compatible o seguro."});
+        modal.contentEl.createEl("p",{text:`X25519: ${result.x25519?"comprobado":"no se pudo comprobar"}. ECDH P-256: ${result.p256?"comprobado":"no se pudo comprobar"}.`});modal.open();
+      }).catch(()=>{if(this.alive)new Notice("Jasync: no se pudo completar la comprobación criptográfica.",10000);});
     }});
     this.addCommand({id:"probe-notifications",name:"Comprobar conexión de notificaciones",callback:()=>{
       const link=this.deviceLink;

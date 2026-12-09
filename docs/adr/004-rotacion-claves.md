@@ -28,6 +28,8 @@ El código de recuperación actual también debe formar parte del modelo de revo
 
 Se identificó [hpke-js](https://github.com/dajiaji/hpke-js) como una implementación TypeScript candidata que declara usar Web Crypto y vectores de prueba, pero su propio proyecto indica que no ha sido auditada formalmente. Eso no demuestra compatibilidad con los WebView de Obsidian ni idoneidad para esta aplicación. Antes de seleccionar una biblioteca o suite se requieren revisión independiente, licencias, evaluación de dependencias y pruebas en macOS, Windows, Android, iPhone e iPad; no se añade ninguna dependencia ni se activa rotación con esta evaluación.
 
+La compatibilidad de X25519 en Web Crypto depende de la versión del entorno: la [tabla de compatibilidad de navegadores](https://caniuse.com/mdn-api_subtlecrypto_derivebits_x25519) no demuestra el comportamiento de los WebView concretos de Obsidian. El complemento incorpora un comando experimental que prueba localmente un intercambio efímero X25519 y otro ECDH P-256, sin persistir claves ni enviar datos. Un resultado positivo solo verifica esas operaciones en el entorno observado: no valida HPKE, la distribución, el almacenamiento seguro ni la rotación. Un fallo significa que no pudo comprobarse, no necesariamente que el algoritmo sea incompatible. Falta ejecutar y registrar el diagnóstico en las cinco plataformas.
+
 ## Referencias
 
 - [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): identificación de claves y conservación para descifrar datos antiguos.

@@ -60,6 +60,16 @@ test("origin diagnostic displays a local hint without contacting the server",asy
   }finally{s.restore();}
 });
 
+test("key agreement diagnostic is local and does not claim rotation is enabled",async()=>{
+  const s=await setup();try{
+    s.plugin.recoveryTransport=()=>{throw new Error("network should not be used");};
+    globalThis.__jasyncLastModal=null;s.plugin.commands.get("probe-key-agreement").callback();
+    for(let i=0;i<100 && !globalThis.__jasyncLastModal;i++)await new Promise(resolve=>setTimeout(resolve,10));
+    const modal=globalThis.__jasyncLastModal;assert.equal(modal.title,"Compatibilidad criptográfica experimental");
+    assert.match(modal.lines[0],/ni activa la rotación/);assert.match(modal.lines[1],/X25519: comprobado/);assert.match(modal.lines[1],/ECDH P-256: comprobado/);
+  }finally{s.restore();}
+});
+
 test("status displays the previous recorded cycle after reopening",async()=>{
   const s=await setup();try{
     const link=s.plugin.deviceLink,storage=new ObsidianJournalStorage(s.plugin.app.vault.adapter,".obsidian/plugins/jasync",`last-sync-${link.deviceId.replaceAll("-","")}`);
