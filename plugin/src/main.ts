@@ -629,7 +629,8 @@ export default class JasyncPlugin extends Plugin {
     const attachmentStatus=this.attachmentsEnabled?`${unsupported} adjunto(s) detectado(s); los reemplazos remotos requieren revisión.`:`${unsupported} archivo(s) no Markdown no se sincronizan.`;
     const recoveryStatus=[cancellation?"Cancelación requiere recuperación.":"",staged?"Revisión remota preparada pendiente.":"",initialPending?"Descarga inicial pendiente.":""].filter(Boolean).join(" ");
     const automaticStatus=!this.autoSync?"Automática desactivada.":this.autoPaused?`Automática pausada: ${this.statusMessage}.`:"Automática activada; funciona mientras la aplicación está disponible y la clave desbloqueada.";
-    check();new Notice(`Jasync: ${pending} operación(es) en cola; puede haber cambios aún no explorados. ${recoveryStatus} ${attachmentStatus} ${emptyFolders} carpeta(s) vacía(s) no se sincronizan. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."} ${automaticStatus}`,20000);
+    check();const modal=new Modal(this.app);modal.titleEl.setText("Estado de Jasync");
+    modal.contentEl.createEl("p",{text:`${pending} operación(es) en cola; puede haber cambios aún no explorados. ${recoveryStatus} ${attachmentStatus} ${emptyFolders} carpeta(s) vacía(s) no se sincronizan. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."} ${automaticStatus}`});modal.open();
   }
 
   private async showDeviceCapabilities():Promise<void>{

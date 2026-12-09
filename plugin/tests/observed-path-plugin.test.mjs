@@ -47,7 +47,7 @@ test("status reports unsupported empty folders without counting excluded or none
   const s=await setup();try{
     const Folder=globalThis.__jasyncTestFolder,File=globalThis.__jasyncTestFile;
     s.plugin.app.vault.getAllLoadedFiles=()=>[new Folder("/"),new Folder(""),new Folder("empty"),new Folder("parent",[new Folder("parent/empty")]),new Folder("parent/empty"),new Folder(".obsidian/private"),new File("note.md")];
-    await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/2 carpeta\(s\) vacía\(s\) no se sincronizan/);
+    await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastModal?.lines[0],/2 carpeta\(s\) vacía\(s\) no se sincronizan/);
   }finally{s.restore();}
 });
 
@@ -63,9 +63,9 @@ test("paused status retains the reason without revealing private error details",
 test("detailed status reports whether automatic sync is paused",async()=>{
   const s=await setup();try{
     s.plugin.autoSync=true;s.plugin.autoPaused=true;s.plugin.statusMessage="Cambio de ruta remoto requiere revisión";
-    await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/Automática pausada: Cambio de ruta remoto requiere revisión/);
-    s.plugin.autoPaused=false;await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/Automática activada/);
-    s.plugin.autoSync=false;await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/Automática desactivada/);
+    await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastModal?.lines[0],/Automática pausada: Cambio de ruta remoto requiere revisión/);
+    s.plugin.autoPaused=false;await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastModal?.lines[0],/Automática activada/);
+    s.plugin.autoSync=false;await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastModal?.lines[0],/Automática desactivada/);
   }finally{s.restore();}
 });
 
@@ -94,9 +94,9 @@ test("status displays the previous recorded cycle after reopening",async()=>{
   const s=await setup();try{
     const link=s.plugin.deviceLink,storage=new ObsidianJournalStorage(s.plugin.app.vault.adapter,".obsidian/plugins/jasync",`last-sync-${link.deviceId.replaceAll("-","")}`);
     await recordSyncTime(storage,link.vaultId,link.deviceId,1700000000000);
-    await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/último registro/);
+    await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastModal?.lines[0],/último registro/);
     const slot=[...s.files.keys()].find(path=>path.includes("last-sync-") && path.endsWith("-a.json"));s.files.set(slot,"invalid");
-    await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/registro de hora no disponible/);
+    await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastModal?.lines[0],/registro de hora no disponible/);
   }finally{s.restore();}
 });
 
@@ -108,7 +108,7 @@ test("status reports staged download, snapshot and cancellation without exposing
     const revision={cursor:"1",file_id:operation.fileId,operation_id:operation.operationId,device_id:s.plugin.deviceLink.deviceId,base_revision:"0",kind:"put",protocol_version:1,nonce:operation.nonce,ciphertext:operation.ciphertext};
     await (await DownloadJournal.load(storage("in"))).stage(revision);
     const snapshot=storage("snap");await snapshot.read();await snapshot.replace(JSON.stringify({version:1,cut:"1",after:"",inflight:revision,done:false,finished:false}));
-    await s.plugin.showSyncStatus();const notice=globalThis.__jasyncLastNotice;
+    await s.plugin.showSyncStatus();const notice=globalThis.__jasyncLastModal?.lines[0];
     assert.match(notice,/1 operación\(es\) en cola/);assert.match(notice,/Cancelación requiere recuperación/);assert.match(notice,/Revisión remota preparada pendiente/);assert.match(notice,/Descarga inicial pendiente/);
     assert.doesNotMatch(notice,/AAAAAAAA|30000000/);
   }finally{s.restore();}
@@ -120,9 +120,9 @@ test("status does not show a previous device after the link changes during a rea
       let release,started;const entered=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
       const original=s.plugin.app.vault.adapter.exists;let paused=false;
       s.plugin.app.vault.adapter.exists=async path=>{if(!paused && path.includes(marker)){paused=true;started();await gate;}return original(path);};
-      globalThis.__jasyncLastNotice=null;const pending=s.plugin.showSyncStatus();await entered;
+      globalThis.__jasyncLastModal=null;const pending=s.plugin.showSyncStatus();await entered;
       s.plugin.deviceLink={...s.plugin.deviceLink,deviceId:"30000000-0000-4000-8000-000000000001"};release();
-      await assert.rejects(pending,/Device changed/);assert.equal(globalThis.__jasyncLastNotice,null);
+      await assert.rejects(pending,/Device changed/);assert.equal(globalThis.__jasyncLastModal,null);
     }finally{s.restore();}
   }
 });
