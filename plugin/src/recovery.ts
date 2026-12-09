@@ -27,14 +27,16 @@ function decode(value: unknown, length: number): Uint8Array<ArrayBuffer> {
 function aad(vaultId: string, salt: string): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(JSON.stringify(["jasync-recovery",1,vaultId,kdf,salt]));
 }
-async function wrappingKey(code: Uint8Array<ArrayBuffer>, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
-  const derived = new Uint8Array(await argon2idAsync(code,salt,{m:65536,t:3,p:1,version:0x13,dkLen:32,asyncTick:10}));
+async function wrappingKey(code: Uint8Array<ArrayBuffer>, salt: Uint8Array<ArrayBuffer>,progress?:(percent:number)=>void): Promise<CryptoKey> {
+  let previous=-1;
+  const onProgress=progress?(fraction:number)=>{const percent=Math.floor(fraction*100);if(percent!==previous){previous=percent;try{progress(percent);}catch{/* UI reporting must never affect key derivation. */}}}:undefined;
+  const derived = new Uint8Array(await argon2idAsync(code,salt,{m:65536,t:3,p:1,version:0x13,dkLen:32,asyncTick:10,...(onProgress?{onProgress}:{})}));
   try { return await crypto.subtle.importKey("raw",derived,{name:"AES-GCM"},false,["encrypt","decrypt"]); }
   finally { derived.fill(0); }
 }
 
 /** Generate a 256-bit recovery code and a distinct 256-bit random vault key. */
-export async function createRecovery(vaultId: string): Promise<{code:string; masterKey:Uint8Array<ArrayBuffer>; envelope:RecoveryEnvelope}> {
+export async function createRecovery(vaultId: string,progress?:(percent:number)=>void): Promise<{code:string; masterKey:Uint8Array<ArrayBuffer>; envelope:RecoveryEnvelope}> {
   if (!uuid.test(vaultId)) throw new Error("Invalid vault ID");
   const codeBytes = new Uint8Array(32), masterKey = new Uint8Array(32);
   try {
@@ -42,7 +44,7 @@ export async function createRecovery(vaultId: string): Promise<{code:string; mas
     crypto.getRandomValues(masterKey);
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const nonce = crypto.getRandomValues(new Uint8Array(12));
-    const key = await wrappingKey(codeBytes,salt);
+    const key = await wrappingKey(codeBytes,salt,progress);
     const saltText = encode(salt);
     const ciphertext = await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,additionalData:aad(vaultId,saltText),tagLength:128},key,masterKey);
     return {code:encode(codeBytes),masterKey,envelope:{version:1,vaultId,kdf,salt:saltText,nonce:encode(nonce),ciphertext:encode(new Uint8Array(ciphertext))}};
@@ -50,12 +52,12 @@ export async function createRecovery(vaultId: string): Promise<{code:string; mas
   finally { codeBytes.fill(0); }
 }
 
-export async function recoverMasterKey(code: string, envelope: RecoveryEnvelope, expectedVaultId: string): Promise<Uint8Array<ArrayBuffer>> {
+export async function recoverMasterKey(code: string, envelope: RecoveryEnvelope, expectedVaultId: string,progress?:(percent:number)=>void): Promise<Uint8Array<ArrayBuffer>> {
   if (!envelope || envelope.version !== 1 || envelope.kdf !== kdf || envelope.vaultId !== expectedVaultId || !uuid.test(expectedVaultId)) throw new Error("Invalid recovery data");
   const codeBytes = decode(code,32);
   try {
     const salt = decode(envelope.salt,16), nonce = decode(envelope.nonce,12), ciphertext = decode(envelope.ciphertext,48);
-    const key = await wrappingKey(codeBytes,salt);
+    const key = await wrappingKey(codeBytes,salt,progress);
     const plain = await crypto.subtle.decrypt({name:"AES-GCM",iv:nonce,additionalData:aad(expectedVaultId,envelope.salt),tagLength:128},key,ciphertext);
     if (plain.byteLength !== 32) throw new Error("Invalid recovery data");
     return new Uint8Array(plain);

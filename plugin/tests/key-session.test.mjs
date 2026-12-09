@@ -68,3 +68,8 @@ test("derived keys are reused only within the same unlocked session",async()=>{
   await assert.rejects(interrupted,/session closed/);
   await session.unlock(code,vault,server);assert.notEqual(await session.deviceKey(device,"content"),first);session.lock();
 });
+test("closing a key session stops reporting progress from the old derivation",async()=>{
+  const session=new KeySession(),values=[];
+  const pending=session.prepare(vault,percent=>{values.push(percent);session.lock();});
+  await assert.rejects(pending,/session closed/);assert.equal(values.length,1);assert.equal(session.pendingCode,null);assert.equal(session.isUnlocked,false);
+});

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 
 const stub=`
-globalThis.__pairButtons=[];globalThis.__pairModals=[];globalThis.__pairNotices=[];
-export class PluginSettingTab {constructor(app){this.app=app;this.containerEl={empty(){},createEl(){}};}}
+globalThis.__pairButtons=[];globalThis.__pairModals=[];globalThis.__pairNotices=[];globalThis.__pairProgress=[];
+export class PluginSettingTab {constructor(app){this.app=app;this.containerEl={empty(){},createEl(){return {setText(text){globalThis.__pairProgress.push(text);}}}};}}
 export class Setting {
  constructor(){} setName(){return this;} setDesc(){return this;} setHeading(){return this;}
  addText(fn){const input={inputEl:{},setValue(){return this;},setPlaceholder(){return this;},onChange(){return this;}};fn(input);return this;}
@@ -17,6 +17,14 @@ export class App {}
 const result=await build({entryPoints:[new URL("../src/pairing-settings.ts",import.meta.url).pathname],bundle:true,write:false,platform:"node",format:"cjs",plugins:[{name:"mock-obsidian",setup(builder){builder.onResolve({filter:/^obsidian$/},()=>({path:"mock",namespace:"mock"}));builder.onLoad({filter:/.*/,namespace:"mock"},()=>({contents:stub,loader:"js"}));}}]});
 const moduleObject={exports:{}};new Function("module","exports",result.outputFiles[0].text)(moduleObject,moduleObject.exports);
 const {PairingSettings}=moduleObject.exports;
+
+test("recovery setup displays derivation progress",async()=>{
+  globalThis.__pairButtons=[];globalThis.__pairProgress=[];
+  const session={isUnlocked:false,pendingCode:null,prepare:async(_vault,progress)=>{progress(42);session.pendingCode="synthetic";}};
+  const plugin={keySession:session,deviceLink:{vaultId:"synthetic"},linkCorrupt:false,pendingPairing:()=>null},settings=new PairingSettings({},plugin);
+  settings.display();globalThis.__pairButtons.find(button=>button.label==="Preparar").callback();
+  await new Promise(resolve=>setImmediate(resolve));assert.ok(globalThis.__pairProgress.includes("Derivando clave: 42 %"));
+});
 
 test("cancelling key preparation warns after a possible publication and waits for active requests",()=>{
   globalThis.__pairButtons=[];globalThis.__pairModals=[];globalThis.__pairNotices=[];

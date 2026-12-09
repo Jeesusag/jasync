@@ -48,10 +48,10 @@ export class KeySession {
   }
   private ensureCurrent(generation:number):void{if(generation!==this.generation)throw new Error("Key session closed");}
 
-  async prepare(vaultId:string):Promise<string>{
+  async prepare(vaultId:string,progress?:(percent:number)=>void):Promise<string>{
     return this.exclusive(async generation=>{
       if(this.pending || this.unlocked)throw new Error("Key session already initialized");
-      const pending=await createRecovery(vaultId);
+      const pending=await createRecovery(vaultId,progress?percent=>{if(generation===this.generation)progress(percent);}:undefined);
       if(generation!==this.generation){pending.masterKey.fill(0);throw new Error("Key session closed");}
       this.pending=pending;return pending.code;
     });
@@ -76,14 +76,14 @@ export class KeySession {
     });
   }
 
-  async unlock(code:string,vaultId:string,transport:RecoveryTransport):Promise<void>{
+  async unlock(code:string,vaultId:string,transport:RecoveryTransport,progress?:(percent:number)=>void):Promise<void>{
     return this.exclusive(async generation=>{
       // Replacing an active root without locking would let in-flight operations
       // derive keys from different sessions under the same generation.
       if(this.unlocked)throw new Error("Key session already unlocked");
       if(this.pending)throw new Error("Finish or cancel pending recovery setup");
       const envelope=await transport.recovery();this.ensureCurrent(generation);
-      const raw=await recoverMasterKey(code,envelope,vaultId);
+      const raw=await recoverMasterKey(code,envelope,vaultId,progress?percent=>{if(generation===this.generation)progress(percent);}:undefined);
       try {
         this.ensureCurrent(generation);
         const key=await importVaultRoot(raw);

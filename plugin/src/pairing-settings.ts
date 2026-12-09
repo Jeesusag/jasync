@@ -102,16 +102,19 @@ export class PairingSettings extends PluginSettingTab {
       }));
       return;
     }
+    const progress=container.createEl("p",{text:""});
     new Setting(container).setName("Crear clave de prueba").setDesc("Solo para una bóveda del servidor que aún no tenga sobre de recuperación.").addButton(button=>button.setButtonText("Preparar").onClick(()=>{
       button.setDisabled(true);
-      void session.prepare(link.vaultId).then(()=>this.display()).catch(()=>{new Notice("Jasync: no se pudo preparar la clave de prueba.");button.setDisabled(false);});
+      progress.setText("Preparando clave…");
+      void session.prepare(link.vaultId,percent=>progress.setText(`Derivando clave: ${percent} %`)).then(()=>this.display()).catch(()=>{progress.setText("");new Notice("Jasync: no se pudo preparar la clave de prueba.");button.setDisabled(false);});
     }));
     let code="";
     new Setting(container).setName("Código de recuperación existente").addText(text=>{text.inputEl.type="password";text.inputEl.autocomplete="off";text.onChange(value=>{code=value.trim();});});
     new Setting(container).addButton(button=>button.setButtonText("Desbloquear clave de prueba").onClick(()=>{
       button.setDisabled(true);
-        void (async()=>session.unlock(code,link.vaultId,this.plugin.recoveryTransport()))().then(()=>{code="";new Notice("Jasync: clave de prueba desbloqueada.");this.plugin.renderStatus();this.plugin.scheduleAutoSync();this.display();})
-        .catch(()=>{new Notice("Jasync: no se pudo desbloquear. Comprueba el servidor y el código de recuperación.",10000);button.setDisabled(false);});
+      progress.setText("Consultando servidor…");
+        void (async()=>session.unlock(code,link.vaultId,this.plugin.recoveryTransport(),percent=>progress.setText(`Derivando clave: ${percent} %`)))().then(()=>{code="";new Notice("Jasync: clave de prueba desbloqueada.");this.plugin.renderStatus();this.plugin.scheduleAutoSync();this.display();})
+        .catch(()=>{progress.setText("");new Notice("Jasync: no se pudo desbloquear. Comprueba el servidor y el código de recuperación.",10000);button.setDisabled(false);});
     }));
   }
 }

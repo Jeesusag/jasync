@@ -36,3 +36,14 @@ test("randomness failure clears partially generated recovery secrets",async()=>{
     assert.equal(seen.length,4);assert.deepEqual([...seen[0]],Array(32).fill(0));assert.deepEqual([...seen[1]],Array(32).fill(0));
   }finally{crypto.getRandomValues=original;}
 });
+
+test("recovery reports bounded progress without changing derived keys or exposing UI failures",async()=>{
+  const vault="10000000-0000-4000-8000-000000000001",createdProgress=[],openedProgress=[];
+  const created=await createRecovery(vault,percent=>{createdProgress.push(percent);if(percent===1)throw new Error("synthetic UI error");});
+  const opened=await recoverMasterKey(created.code,created.envelope,vault,percent=>openedProgress.push(percent));
+  assert.deepEqual(opened,created.masterKey);opened.fill(0);created.masterKey.fill(0);
+  for(const values of [createdProgress,openedProgress]){
+    assert.ok(values.length>1 && values.length<=101);assert.equal(values.at(-1),100);
+    assert.ok(values.every((value,index)=>Number.isInteger(value) && value>=0 && value<=100 && (index===0 || values[index-1]<value)));
+  }
+});
