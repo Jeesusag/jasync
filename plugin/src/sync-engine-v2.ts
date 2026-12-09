@@ -30,6 +30,7 @@ import { recoverCancellation } from "./cancellation-recovery.ts";
 import { ObservedPathJournal } from "./observed-path-journal.ts";
 import { LockedPathGuard } from "./locked-path-guard.ts";
 import { claimVaultOperation } from "./vault-operation-lease.ts";
+import { recognizeSyntheticProbe } from "./synthetic-probe-recognition.ts";
 import { SyncCycle } from "./sync-cycle.ts";
 import { retryableSyncError } from "./retry.ts";
 import { findCommittedLegacy } from "./legacy-committed.ts";
@@ -148,7 +149,7 @@ async function runSyncV2(options:SyncV2Options):Promise<void>{
   const snapshotRaw=await snapshotStorage.read();checkSnapshotCheckpointV2(snapshotRaw,downloads.snapshot().cursor,wasAbsent,downloads.confirmedAnchor());
   let snapshotInProgress=snapshotPendingV2(snapshotRaw);
   if(snapshotRaw!==null && !snapshotInProgress && downloads.requiresInitialInventory())await downloads.completeInitialInventory();
-  const snapshotFiles=new SnapshotApplier(safeVault,safeBinary,vaultId,keyFor,async cursor=>{check();const result=await transport.revision(cursor);check();return result;},indexFor,intentFor,catalog,configDir);
+  const snapshotFiles=new SnapshotApplier(safeVault,safeBinary,vaultId,keyFor,async cursor=>{check();const result=await transport.revision(cursor);check();return result;},indexFor,intentFor,catalog,configDir,(revision,material)=>recognizeSyntheticProbe({vaultId,deviceId,configDir,indexKey,catalogKey,storage,check},revision,material));
   const snapshotFolder=new FolderSnapshotApplier({vaultId,source:options.folderSource,catalog,indexFor:folderIndexFor,keyFor,readRevision:cursor=>transport.revision(cursor),isActive:options.isActive,configDir});
   const snapshotRoute={apply:async(revision:CompatibleRevision)=>{
     let folder:CompatibleFolderRevision|null=null;

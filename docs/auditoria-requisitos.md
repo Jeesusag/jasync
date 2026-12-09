@@ -2,6 +2,8 @@
 
 Revisión iniciada el 5 de diciembre y actualizada parcialmente el 8 de diciembre de 2026; el cierre y los siguientes pasos están en [retomar el proyecto](retomar-2026-12-08.md). Basada en `Jasync_Requerimientos.md`, el código y `estado.md`. «Parcial» no implica que el criterio de aceptación esté aprobado. La evidencia sintética no reemplaza dispositivos físicos ni una revisión independiente.
 
+Una prueba real en Mac detectó que la nota creada por el intercambio sintético podía detener la primera sincronización por colisión. El código nuevo reconoce únicamente una prueba propia con evidencia autenticada y contenido local intacto; falta verificarlo en Obsidian real y no se modifica la política de colisiones para otras notas.
+
 Actualización parcial del 9 de diciembre: la resolución manual de notas, adjuntos y rutas verifica la revisión preparada antes de retirar trabajo o reemplazar contenido. No es una transacción conjunta con el servidor y no verifica el historial ya confirmado. La revisión experimental de carpetas sigue pendiente de integración y validación.
 
 La revisión experimental de carpetas también comprueba la revisión preparada antes de aplicar metadatos; una prueba cubre un cambio de respuesta entre verificaciones. Esto no completa su integración ni elimina las carreras posteriores.

@@ -2,9 +2,21 @@
 
 Jasync sigue siendo experimental. No usar bóvedas reales ni exponer el servidor públicamente.
 
+- Para evitar que el intercambio sintético provoque una colisión consigo mismo, el ciclo nuevo reconoce esa nota solo cuando coinciden su revisión cifrada, la huella del diario sintético, el catálogo y el índice autenticados, y el contenido local sigue intacto. Una prueba sintética conserva la detención ante cambios locales, ausencia de pruebas o huella distinta. La Mac de prueba todavía usa el paquete anterior y se recuperó mediante respaldo manual; el ajuste nuevo no se ha probado en Obsidian ni en dispositivos físicos.
+
 - La exclusión por bóveda y dispositivo dentro del proceso también cubre la resolución manual de notas, revisión de adjuntos y preparación de cambios de ruta. Pruebas mantienen un ciclo o revisión en espera y comprueban que otra acción no abra los diarios hasta que termine; las recuperaciones internas anidadas siguen funcionando. Otras acciones manuales y procesos o ventanas separados aún necesitan coordinación.
 
 - En macOS 27.2.1 con Obsidian 1.13.7, el usuario informó que abrió una bóveda ficticia, vio la nota, activó Jasync y ejecutó el comando de estado, que mostró «dispositivo sin vincular»; el archivo de complementos habilitados de esa bóveda contiene `jasync`. No se pudo observar la interfaz mediante la herramienta de control. El reinicio y la sincronización real entre dispositivos siguen pendientes; el paquete de esa bóveda corresponde al commit `89bc8f5`.
+
+- El usuario confirmó después la vinculación de esa bóveda ficticia a un servidor sintético aislado en la Mac mediante HTTP de loopback; la configuración local registra el vínculo. Un proxy HTTPS limitado a la IP privada respondió y una prueba Node completó WSS autenticado con la CA de prueba, sin instalarla globalmente. No se ha validado aún la confianza TLS ni la sincronización desde iPhone o Windows; la base de prueba es temporal y no debe recibir datos reales.
+
+- El usuario confirmó que preparó y desbloqueó la clave de prueba en esa bóveda ficticia y ejecutó el intercambio sintético con resultado de nota recuperada. Se verificó en disco una nota con el contenido esperado y una revisión en la base sintética. Esto cubre un solo archivo mediante el comando de prueba, no el ciclo general ni otros dispositivos. Siguen pendientes el reinicio y la sincronización cruzada. No se registró el código de recuperación.
+
+- Al intentar el ciclo principal en la misma bóveda, el usuario informó de una detención para revisar cambios. La instantánea conserva una revisión pendiente con la identidad de la nota sintética creada por el comando anterior, que también existe localmente. El código trata esa situación como colisión inicial; no se capturó el detalle del aviso. La revisión y recuperación reales están pendientes y no se deben borrar las variantes.
+
+- Para ensayar la recuperación el usuario desactivó el complemento y se verificó esa desactivación; después se trasladó la nota sintética conocida a un respaldo privado fuera de la bóveda. La revisión remota y la instantánea se conservaron. No se movieron notas personales.
+
+- El usuario reactivó Jasync, desbloqueó la clave y comunicó que el ciclo de prueba se completó. Los diarios observados muestran instantánea terminada, cursor de descarga 2 y ninguna operación pendiente; la base contiene dos revisiones y la nota sintética descargada coincide con el contenido esperado. Esta evidencia corresponde a una Mac y al paquete del commit `89bc8f5`; no valida concurrencia, interrupciones ni otros dispositivos.
 
 - Los ciclos versión 1 y 2 y la migración explícita de archivos impiden que otra de esas operaciones abra simultáneamente sus diarios para la misma bóveda y dispositivo dentro del mismo proceso JavaScript. Una prueba cubre instancias independientes, protocolos cruzados, otra identidad y liberación tras error. No es un bloqueo entre procesos o ventanas independientes, ni cubre todas las acciones manuales y eventos; sigue siendo necesario serializar la actividad de la bóveda.
 

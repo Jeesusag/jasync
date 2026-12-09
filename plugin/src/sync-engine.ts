@@ -26,6 +26,7 @@ import { recoverCancellation } from "./cancellation-recovery.ts";
 import { ObservedPathJournal } from "./observed-path-journal.ts";
 import { LockedPathGuard } from "./locked-path-guard.ts";
 import { claimVaultOperation } from "./vault-operation-lease.ts";
+import { recognizeSyntheticProbe } from "./synthetic-probe-recognition.ts";
 import type { AtomicStorage } from "./queue";
 import type { MarkdownVault } from "./apply-markdown";
 import type { LocalSource } from "./local-upload";
@@ -132,7 +133,7 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
   }},committer);
   const snapshotRaw=await snapshotStorage.read();checkSnapshotCheckpoint(snapshotRaw,downloads.snapshot().cursor,downloadWasAbsent,downloads.confirmedAnchor());
   let snapshotInProgress=snapshotPending(snapshotRaw);
-  const initialSnapshot=new SnapshotApplier(safeVault,safeBinary,vaultId,async id=>{check();return options.deviceKey(id,"content");},async cursor=>{check();const result=await transport.revision(cursor);check();return result;},indexFor,intentFor,catalog,configDir);
+  const initialSnapshot=new SnapshotApplier(safeVault,safeBinary,vaultId,async id=>{check();return options.deviceKey(id,"content");},async cursor=>{check();const result=await transport.revision(cursor);check();return result;},indexFor,intentFor,catalog,configDir,(revision,material)=>recognizeSyntheticProbe({vaultId,deviceId,configDir,indexKey,catalogKey,storage,check},revision,material));
   const cycle=new SyncCycle({
     download:async()=>{
       if(snapshotInProgress && typeof transport.snapshot!=="function")throw new Error("Initial snapshot must be recovered before incremental synchronization");

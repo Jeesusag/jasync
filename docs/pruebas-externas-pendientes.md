@@ -8,10 +8,11 @@ Hay disponibilidad comunicada de Mac, Windows y iPhone; el iPad estará disponib
 
 | Equipo | Preparación | Ejecución |
 | --- | --- | --- |
-| Mac | Bóveda ficticia temporal y paquete preparados | El usuario confirmó apertura, activación y ejecución del comando de estado; reinicio y sincronización pendientes |
+| Mac | Bóveda ficticia temporal y paquete preparados | Intercambio sintético y ciclo principal completados tras resolver una colisión; reinicio y sincronización cruzada pendientes |
 | Windows | Disponible; preparar bóveda ficticia independiente | Pendiente |
 | iPhone | Disponible; preparar bóveda ficticia independiente | Pendiente |
 | iPad | Disponible más adelante | Pendiente |
+| Android | Disponible en la misma red; bóveda ZIP de prueba preparada | Instalación, confianza TLS y sincronización pendientes |
 
 Se preparó una bóveda exclusivamente ficticia en `/private/tmp/jasync-obsidian-jIARk6`, con el complemento empaquetado y una nota de prueba. Es almacenamiento temporal y puede desaparecer. Para volver a prepararla, ejecutar `npm run package` en `plugin/`, crear una bóveda vacía independiente y copiar los archivos indicados en el README. Las sumas del paquete local se verificaron, pero no autentican su procedencia.
 
@@ -21,16 +22,35 @@ Primera comprobación manual en Mac: el usuario confirmó que abrió la carpeta 
 
 El usuario confirmó que la Mac, Windows y el iPhone comparten red Wi‑Fi y autorizó usar la Mac para las pruebas. Se inició el proyecto temporal `jasync-device-a38256381436`: PostgreSQL usa almacenamiento temporal y no publica puerto; la API escucha en `127.0.0.1:57801`. Se creó una bóveda sintética con credenciales privadas fuera del repositorio. Los datos de la base se perderán si se recrea o reinicia el contenedor de PostgreSQL; no introducir datos reales. Verificar que el proyecto siga activo antes de retomarlo.
 
-Un proxy temporal HTTPS escucha únicamente en la dirección privada `192.168.100.54:57830`; el acceso está limitado a direcciones privadas. Se verificó la cadena TLS desde la Mac usando la CA de prueba, sin modificar el almacén de confianza del sistema. El certificado raíz está limitado mediante restricciones de nombre a esa IP, vence el 11 de diciembre de 2026 y su clave privada permanece fuera del repositorio; la compatibilidad y aplicación de la restricción por cada dispositivo aún no se han probado. No se ha instalado ni activado la confianza de esta CA en los dispositivos. Antes de hacerlo, explicar al usuario el alcance y la retirada del certificado, y obtener su decisión. No activar la barrera experimental de carpetas.
+Un proxy temporal HTTPS se probó en la dirección privada `192.168.100.54`. Se detuvo al posponer la prueba de iPad y se reactivó después para el Android disponible, con el puerto dinámico `58152`; el acceso está limitado a direcciones privadas. La API de loopback y la base temporal permanecen activas. Se verificó la cadena TLS desde la Mac usando la CA de prueba, sin modificar el almacén de confianza del sistema. El certificado raíz está limitado mediante restricciones de nombre a esa IP, vence el 11 de diciembre de 2026 y su clave privada permanece fuera del repositorio; la compatibilidad y aplicación de la restricción por cada dispositivo aún no se han probado. No se ha instalado ni activado la confianza de esta CA en los dispositivos. El usuario aceptó probarla en Android; explicar la instalación y retirada antes de actuar. No activar la barrera experimental de carpetas.
+
+Para una eventual transferencia se preparó únicamente el certificado público en `/private/tmp/jasync-test-certificate/Jasync-prueba-CA.cer`, separado de las claves privadas. Confiar en una CA puede afectar la confianza TLS del dispositivo; la restricción de IP no debe darse por validada en iOS o Windows. La [documentación de Apple](https://support.apple.com/en-us/102390) indica que la confianza TLS de certificados instalados manualmente debe activarse por separado en iPhone/iPad. Se requiere una decisión informada del usuario y un procedimiento de retirada al terminar; no se ha pedido ni aplicado ese cambio.
 
 Desde la Mac, una consulta HTTPS al cursor sin credenciales devolvió 401 y la API HTTP no respondió al consultar la dirección LAN. Estas dos comprobaciones no prueban todas las rutas ni el aislamiento de la red desde otros equipos.
 
+Desde Node en la Mac se verificó también una conexión WSS autenticada a través del proxy con la CA de prueba; no se modificó la confianza global del sistema. El usuario confirmó la vinculación de la bóveda ficticia de Obsidian mediante la dirección HTTP de loopback, que no es accesible desde la LAN, y que la clave de prueba quedó desbloqueada. Ejecutó el intercambio sintético y confirmó el mensaje de nota recuperada; se verificó que existe una nota con el contenido esperado y una revisión en la base de prueba. Esto prueba un único archivo sintético, no el ciclo general ni la sincronización entre dispositivos. No registrar códigos ni credenciales.
+
+Al ejecutar después el ciclo principal, el usuario informó que la sincronización se detuvo para revisar cambios pendientes. El diario conserva una revisión de instantánea sin aplicar; su identidad corresponde a la nota que el intercambio sintético ya creó localmente. El contenido local coincide con el texto ficticio esperado. El mensaje detallado de la interfaz no se capturó; según el código, esta situación provoca una colisión inicial para evitar sobrescribir el archivo. La resolución y el ciclo posterior aún están pendientes.
+
+Con autorización del usuario, se desactivó Jasync en esa bóveda; se comprobó la desactivación antes de mover únicamente la nota sintética conocida a `/private/tmp/jasync-device-active/synthetic-probe-backup`. El plan de movimiento conserva las rutas para poder devolverla. La revisión cifrada permaneció en el servidor y la instantánea quedó pendiente hasta reanudar el ciclo.
+
+El usuario reactivó el complemento, desbloqueó la clave y confirmó el mensaje «ciclo de prueba completado». Se observó la instantánea terminada, sin revisión ni operaciones pendientes, cursor de descarga 2, dos revisiones en la base y la nota sintética recuperada con el contenido esperado. La copia apartada permanece en el respaldo privado. Esto es una prueba del ciclo en una sola Mac, no demuestra convergencia cruzada ni cubre interrupciones físicas.
+
+El código posterior incorpora reconocimiento restringido de una nota sintética propia para evitar esa colisión, con pruebas automatizadas de contenido editado y evidencia ausente o diferente. No se ha instalado ni probado ese cambio en la bóveda de la Mac; el paquete allí sigue siendo el del commit `89bc8f5`.
+
+Se preparó `/private/tmp/jasync-iphone-prueba.zip` con una nota ficticia y solo los tres archivos del complemento instalado en la Mac; no contiene configuración ni credenciales. La extracción de su carpeta oculta e instalación en iOS aún no se han probado. El usuario debe decidir si confía temporalmente en la CA de prueba antes de conectar el teléfono por HTTPS.
+
+También se preparó `/private/tmp/jasync-android-prueba.zip` con la misma versión, una nota ficticia y sin credenciales. Su instalación aún no se ha probado. En Android, las aplicaciones pueden no confiar en CA añadidas por el usuario, según la [documentación de Android](https://developer.android.com/privacy-and-security/security-config); no desactivar la validación TLS si ocurre.
+
 Los archivos privados y la identificación del proyecto están en `/private/tmp/jasync-device-active`. No copiar ni registrar sus credenciales o claves. Para detenerlo, identificar primero ese proyecto y usar solo sus recursos; no detener ni borrar otros contenedores o volúmenes. Las pruebas cruzadas aún requieren bóvedas ficticias independientes y verificar la conectividad desde cada equipo.
+
+En iOS/iPadOS la aplicación Archivos no ofrece de forma predeterminada acceso a `.obsidian`, según la [ayuda de Obsidian](https://obsidian.md/help/configuration-folder). Falta elegir y probar una instalación privada del complemento que no introduzca un segundo sincronizador durante los ensayos; no asumir que copiar un ZIP instala el complemento ni que la configuración de escritorio ya está en el teléfono.
 
 - Registrar versiones de Windows, macOS, iOS, iPadOS y Obsidian, ubicación de las bóvedas de prueba y método de instalación del complemento. Confirmar que no haya otro sincronizador activo.
 - Vincular dispositivos independientes y comprobar HTTPS, recuperación y desbloqueo de clave; guardar el código fuera de la bóveda. Probar código incorrecto y recuperación tras reinstalar.
 - Para Markdown: primera descarga, edición en ambos sentidos, cambios simultáneos, copia de conflicto, historial y restauración. Repetir con desconexión, reinicio, confirmación perdida y edición posterior.
 - Probar apertura, suspensión, primer plano, cambio de red y cierre forzado en iPhone e iPad; no asumir ejecución permanente en segundo plano. Registrar latencia y consumo con datos sintéticos.
+- Evaluar Android como objetivo secundario en un dispositivo físico: instalación privada, vinculación, almacenamiento de secretos, conectividad, bloqueo, suspensión, reinicio y recuperación. No afirmar compatibilidad hasta registrar resultados; las [limitaciones móviles de Obsidian](https://docs.obsidian.md/Plugins/Getting%20started/Mobile%20development) también aplican.
 - En los flujos experimentales ya disponibles de adjuntos, movimientos y borrados, verificar bytes, límites y memoria, renombrados y destinos en conflicto, borrado frente a edición, recuperación de versiones y cierre forzado durante cada fase. Incluir Unicode, mayúsculas, permisos y falta de espacio. Confirmar que ninguna variante desaparezca silenciosamente; registrar por separado los flujos que todavía requieren intervención manual.
 
 ## Servidor Linux

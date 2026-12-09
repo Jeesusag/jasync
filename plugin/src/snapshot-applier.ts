@@ -47,8 +47,9 @@ export async function inspectSnapshotRevision(vaultId:string,configDir:string,ke
 export class SnapshotApplier {
   private vault:MarkdownVault;private binary:BinaryVault|null;private vaultId:string;private keyFor:(id:string)=>Promise<CryptoKey>;
   private revision:(cursor:string)=>Promise<CompatibleRevision>;private indexFor:(id:string)=>Promise<EncryptedIndex>;private intentFor:(id:string)=>Promise<EncryptedApplyIntent>;private catalog:EncryptedCatalog;private configDir:string;
-  constructor(vault:MarkdownVault,binary:BinaryVault|null,vaultId:string,keyFor:(id:string)=>Promise<CryptoKey>,revision:(cursor:string)=>Promise<CompatibleRevision>,indexFor:(id:string)=>Promise<EncryptedIndex>,intentFor:(id:string)=>Promise<EncryptedApplyIntent>,catalog:EncryptedCatalog,configDir:string){
-    this.vault=vault;this.binary=binary;this.vaultId=vaultId;this.keyFor=keyFor;this.revision=revision;this.indexFor=indexFor;this.intentFor=intentFor;this.catalog=catalog;this.configDir=configDir;
+  private recognizeExisting?: (revision:CompatibleRevision,material:SnapshotMaterial)=>Promise<boolean>;
+  constructor(vault:MarkdownVault,binary:BinaryVault|null,vaultId:string,keyFor:(id:string)=>Promise<CryptoKey>,revision:(cursor:string)=>Promise<CompatibleRevision>,indexFor:(id:string)=>Promise<EncryptedIndex>,intentFor:(id:string)=>Promise<EncryptedApplyIntent>,catalog:EncryptedCatalog,configDir:string,recognizeExisting?:(revision:CompatibleRevision,material:SnapshotMaterial)=>Promise<boolean>){
+    this.vault=vault;this.binary=binary;this.vaultId=vaultId;this.keyFor=keyFor;this.revision=revision;this.indexFor=indexFor;this.intentFor=intentFor;this.catalog=catalog;this.configDir=configDir;this.recognizeExisting=recognizeExisting;
   }
   async apply(revision:CompatibleRevision):Promise<void>{
     const material=await inspectSnapshotRevision(this.vaultId,this.configDir,this.keyFor,this.revision,this.binary!==null,revision),deleted=material.deleted;
@@ -67,6 +68,10 @@ export class SnapshotApplier {
       let key:string;try{key=collisionKey(path.normalize("NFC"),this.configDir);}catch{continue;}
       const expected=keys.get(key);if(expected!==undefined && path!==expected)throw new LocalConflict("Snapshot path collision");
       if(path===material.path)exists=true;
+    }
+    if(exists && !deleted && !pending && material.format==="markdown" && this.recognizeExisting && await this.recognizeExisting(revision,material)){
+      await this.vault.processText(material.path,current=>{if(current!==material.content)throw new LocalConflict("Synthetic probe changed locally");return current;});
+      await index.put(desired,null);await this.catalog.adopt(revision.file_id,material.path);return;
     }
     if(exists && (deleted || !pending))throw new LocalConflict(`La ruta inicial ${material.path} ya existe. Usa el comando «Revisar colisión de descarga inicial» y conserva el archivo local.`);
     if(!deleted){
