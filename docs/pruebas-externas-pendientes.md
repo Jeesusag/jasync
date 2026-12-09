@@ -4,17 +4,19 @@ Estas pruebas no se consideran aprobadas hasta registrar fecha, versiones, condi
 
 ## Estado actual de las cinco plataformas
 
-El usuario opera el servidor Ubuntu 24.04.4 en la red local; Jasync responde por HTTPS en el puerto 19443. Desde la Mac, el usuario comprobó DNS privado y `/readyz` con HTTP 204. En una bóveda ficticia independiente confirmó la vinculación, el desbloqueo de la clave, la recuperación de una nota sintética y un ciclo manual completado. Estos resultados proceden del usuario y no prueban sincronización cruzada ni WSS autenticado. El servidor y el complemento instalados no incluyen necesariamente los commits locales posteriores. Registrar las versiones efectivas y los resultados de cada equipo al ensayarlos.
+El usuario opera el servidor Ubuntu 24.04.4 en la red local; Jasync responde por HTTPS en el puerto 19443. El 9 de diciembre de 2026 informó que Mac y Windows verificaron HTTPS con HTTP 204, vincularon bóvedas ficticias, desbloquearon la misma clave y completaron ciclos manuales. Confirmó que una nota creada en Mac apareció en Windows; también que una nota creada en Windows con sincronización automática activada apareció en Mac tras un ciclo manual allí. Son resultados comunicados por el usuario, no verificación independiente de WSS autenticado, reinicios, conflictos o ediciones simultáneas. El servidor y los complementos instalados no incluyen necesariamente los commits locales posteriores. Registrar las versiones efectivas y los resultados de cada equipo al ensayarlos.
 
 | Equipo | Preparación | Ejecución |
 | --- | --- | --- |
-| Mac | Bóveda ficticia temporal `/private/tmp/jasync-lan-prueba-vr8gjr8t` | Usuario confirmó vinculación, nota sintética y ciclo manual; reinicio y sincronización cruzada pendientes |
-| Windows | ZIP ficticio `/private/tmp/jasync-windows-prueba-47l0qmxr.zip`, preparado con la misma versión instalada en la Mac y sin credenciales | Transferencia, instalación, vinculación y pruebas pendientes de confirmación del usuario |
+| Mac | Bóveda ficticia temporal `/private/tmp/jasync-lan-prueba-vr8gjr8t` | Usuario confirmó vinculación, ciclo manual y notas intercambiadas con Windows; reinicio y conflictos pendientes |
+| Windows | ZIP ficticio `/private/tmp/jasync-windows-prueba-47l0qmxr.zip`, preparado con la misma versión instalada en la Mac y sin credenciales | Usuario confirmó instalación, vinculación, desbloqueo, ciclo manual y envío automático de una nota; la prueba sintética informó fallo y conserva su estado pendiente |
 | iPhone | Disponible; preparar bóveda ficticia independiente | Pendiente |
 | iPad | Disponible más adelante | Pendiente |
 | Android | Existe un intento pendiente del ensayo anterior; conservarlo hasta verificar su estado | Falta probar el certificado público y la conexión actual; vinculación y sincronización cruzada pendientes |
 
-El ZIP de Windows es temporal y su SHA-256 observado es `1fdc2e76ca12fad7120e7e3327c066a64de8e0a3725dada47d5b6e1ff81c2fe0`; la suma detecta cambios accidentales, no autentica procedencia. No contiene la clave ni la configuración de la Mac. No generar una nueva invitación hasta que el usuario confirme que Windows está listo y se haya comprobado la conectividad.
+El ZIP de Windows es temporal y su SHA-256 observado es `1fdc2e76ca12fad7120e7e3327c066a64de8e0a3725dada47d5b6e1ff81c2fe0`; la suma detecta cambios accidentales, no autentica procedencia. No contiene la clave ni la configuración de la Mac. La vinculación de Windows se completó después de comprobar su conectividad; no se registraron códigos.
+
+El botón de prueba de intercambio sintético informó un error genérico en Windows. El ciclo normal posterior funcionó, pero no se ha identificado la causa del error ni inspeccionado su diario. El código de la prueba intenta procesar desde su cursor y solo autoriza escribir su propia nota; una revisión previa de otra ruta es una hipótesis, no una causa confirmada. Conservar el estado del ensayo y no repetirlo ni borrar sus archivos hasta diagnosticarlo.
 
 El `main.js` del ZIP y el instalado en la bóveda ficticia de la Mac coincidieron al volver a comprobarse: SHA-256 `8df56cde085cd09102cb4de623723f8d1bca3e1fcc9202b5e753fec57d9093d2`. En Windows puede comprobarse el archivo instalado con `Get-FileHash -Algorithm SHA256 '.obsidian\plugins\jasync\main.js'`, ejecutado desde la carpeta de la bóveda de prueba. Esto compara archivos, no verifica su ejecución ni su procedencia.
 

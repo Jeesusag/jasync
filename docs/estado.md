@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- El usuario confirmó sincronización de notas ficticias en ambos sentidos entre la Mac y Windows contra el servidor LAN: Mac a Windows mediante ciclos manuales y Windows a Mac con envío automático en Windows y ciclo manual en Mac. Windows también recibió HTTP 204, completó la vinculación y desbloqueó la clave. La prueba sintética de Windows informó un error genérico; se conservó su estado y no se ha identificado su causa. Esta evidencia no cubre reinicios, adjuntos, conflictos, errores de red, rendimiento o las tres plataformas móviles.
+
 - Una prueba de cola sintética con 1 001 operaciones comprobó que el límite de 1 000 envíos conserva exactamente la operación restante al reabrir el diario y permite enviarla después, sin duplicados en el transporte simulado. Pasaron las 11 pruebas del cargador. No es una prueba de sincronización completa, red real ni rendimiento de una bóveda de 1 001 archivos.
 
 - Una integración con API HTTP real y PostgreSQL temporal preparó tres notas sintéticas en grupo, simuló un fallo del catálogo y recuperó las operaciones cifradas. Después simuló perder el acuse de una escritura ya confirmada, reenvió exactamente la misma operación y verificó las tres revisiones descifradas y sus índices. Pasó `scripts/test-postgres.sh` y se eliminó el proyecto aislado. La fuente y el almacenamiento local fueron simulados; no se probaron Obsidian ni cierres físicos.
