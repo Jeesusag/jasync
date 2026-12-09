@@ -476,7 +476,8 @@ paths:
         nuevas de protocolo 2, el almacenamiento exige la precondición si la
         base es cero o el formato es 3 o 4. Un reintento idéntico confirmado
         conserva su resultado incluso sin encabezado o si el cursor cambió.
-        Los procesos antiguos pueden ignorar esta restricción.
+        Los procesos antiguos conectados a esquemas anteriores pueden ignorar
+        esta restricción; la migración 014 añade una barrera en PostgreSQL.
       parameters:
         - name: Jasync-If-Vault-Cursor
           in: header

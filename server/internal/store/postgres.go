@@ -302,7 +302,11 @@ func (s Store) apply(ctx context.Context, op Operation, folderV4 bool) (int64, e
 		return 0, fmt.Errorf("cursor exhausted")
 	}
 	cursor++
-	_, err = tx.Exec(ctx, `INSERT INTO revisions (vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext,payload_format) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,0))`, op.VaultID, cursor, op.FileID, op.Base, op.DeviceID, op.ID, op.Kind, op.ProtocolVersion, op.Nonce, op.Ciphertext, op.PayloadFormat)
+	var expectedCursor *int64
+	if op.CheckVaultCursor {
+		expectedCursor = &op.ExpectedVaultCursor
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO revisions (vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext,payload_format,expected_vault_cursor) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,0),$12)`, op.VaultID, cursor, op.FileID, op.Base, op.DeviceID, op.ID, op.Kind, op.ProtocolVersion, op.Nonce, op.Ciphertext, op.PayloadFormat, expectedCursor)
 	if err != nil {
 		return 0, err
 	}

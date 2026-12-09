@@ -51,12 +51,15 @@ var pairingFolderSupport string
 //go:embed 013_authenticated_revision_format.sql
 var authenticatedRevisionFormat string
 
+//go:embed 014_vault_cursor_write_fence.sql
+var vaultCursorWriteFence string
+
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
 
 func migrationVersions() []string {
-	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence, pairingFolderSupport, authenticatedRevisionFormat}
+	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence, pairingFolderSupport, authenticatedRevisionFormat, vaultCursorWriteFence}
 }
 
 // The migration text is the source of truth for these functions. PostgreSQL
@@ -196,6 +199,20 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	if !revisionFormat {
 		return errors.New("authenticated revision format is missing or unsafe")
 	}
+	var revisionCursor bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+	 SELECT 1 FROM pg_catalog.pg_namespace n
+	 JOIN pg_catalog.pg_class c ON c.relnamespace=n.oid AND c.relname='revisions' AND c.relkind='r'
+	 JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attname='expected_vault_cursor'
+	 WHERE n.nspname=current_schema() AND a.atttypid='pg_catalog.int8'::regtype
+	 AND a.attnum>0 AND NOT a.attisdropped AND NOT a.attnotnull AND NOT a.atthasdef
+	 AND a.attidentity='' AND a.attgenerated='')`).Scan(&revisionCursor)
+	if err != nil {
+		return err
+	}
+	if !revisionCursor {
+		return errors.New("revision cursor fence column is missing or unsafe")
+	}
 	var pairingBinding bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS (
 	 SELECT 1 FROM pg_catalog.pg_namespace n
@@ -252,6 +269,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	var triggerCount int
 	err = tx.QueryRow(ctx, `
 		WITH expected(table_name, trigger_name, function_name, trigger_type) AS (VALUES
+		 ('revisions','jasync_revision_cursor_guard','jasync_guard_revision_cursor',7),
 		 ('revisions','jasync_count_revision_bytes','jasync_account_ciphertext',5),
 		 ('revisions','jasync_reserve_revision_operation','jasync_reserve_revision_operation',7),
 		 ('cancelled_operations','jasync_reserve_cancelled_operation','jasync_reserve_cancelled_operation',7),
@@ -280,7 +298,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	if err != nil {
 		return err
 	}
-	if triggerCount != 17 {
+	if triggerCount != 18 {
 		return errors.New("database integrity triggers are missing or disabled")
 	}
 	var primaryKey bool
@@ -308,6 +326,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		"jasync_reserve_cancelled_operation":  operationDispositions,
 		"jasync_reject_history_mutation":      immutableOperationHistory,
 		"jasync_guard_pairing_consumption":    pairingConsumptionGuard,
+		"jasync_guard_revision_cursor":        vaultCursorWriteFence,
 		"jasync_guard_pairing_binding":        pairingRetryBinding,
 		"jasync_guard_pairing_cancellation":   pairingCancellation,
 		"jasync_guard_folder_activation":      folderCapabilityFence,

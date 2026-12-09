@@ -52,6 +52,10 @@ func TestFolderAwareRevisionTransactionsEnforceModeAndCapability(t *testing.T) {
 	if _, err = s.Apply(ctx, op); !errors.Is(err, ErrFolderMode) {
 		t.Fatalf("legacy retry allowed: %v", err)
 	}
+	_, err = pool.Exec(ctx, `INSERT INTO revisions(vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext) VALUES($1,2,$2,0,$3,$4,'put',1,$5,$6)`, vault, "e9000000-0000-4000-8000-000000000051", device, "e9000000-0000-4000-8000-000000000052", make([]byte, 12), make([]byte, 16))
+	if err == nil {
+		t.Fatal("legacy direct insert accepted after folder activation")
+	}
 	if cursor, err := s.ApplyFolderV4(ctx, op); err != nil || cursor != 1 {
 		t.Fatalf("v4 retry historical operation: %d %v", cursor, err)
 	}
