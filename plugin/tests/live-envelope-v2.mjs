@@ -78,13 +78,13 @@ const intentKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},fals
 const pathState={observed:new ObservedPathJournal(empty(),intentKey,vault,device),locked:new LockedPathGuard(empty())};
 const guard={vaultId:vault,deviceId:device,contentKey:key,keyFor:async()=>key,isActive:()=>true};
 await journalV2.stage(revision);
-await assert.rejects(applyPendingFolderReview(journalV2,reopened,applier,proof,()=>true,pathState,transport,guard));
+await assert.rejects(applyPendingFolderReview(journalV2,reopened,applier,proof,()=>true,pathState,transport,empty(),guard));
 assert.equal((await index().get()).revision,"1");assert.deepEqual(await catalog().list(),[]);
 catalogStore.fail=false;let recovered=await DownloadJournal.loadV2(incoming);assert.deepEqual(recovered.snapshot().inflight,revision);
-await assert.rejects(applyPendingFolderReview(recovered,reopened,applier,proof,()=>true,pathState,transport,guard));
+await assert.rejects(applyPendingFolderReview(recovered,reopened,applier,proof,()=>true,pathState,transport,empty(),guard));
 assert.equal((await catalog().list())[0].path,payload.path);
 incoming.failAt=0;recovered=await DownloadJournal.loadV2(incoming);
-assert.deepEqual(recovered.snapshot().inflight,revision);await applyPendingFolderReview(recovered,reopened,applier,proof,()=>true,pathState,transport,guard);assert.equal(recovered.snapshot().cursor,"1");assert.equal(applied,3);
+assert.deepEqual(recovered.snapshot().inflight,revision);await applyPendingFolderReview(recovered,reopened,applier,proof,()=>true,pathState,transport,empty(),guard);assert.equal(recovered.snapshot().cursor,"1");assert.equal(applied,3);
 assert.deepEqual(await reopened.pending(),[unrelated]);
 await assert.rejects(DownloadJournal.load(incoming));
 assert.deepEqual(await transport.history(op.fileId),[revision]);

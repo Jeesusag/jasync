@@ -12,7 +12,7 @@ Los diarios nuevos guardan una huella de la última revisión incremental confir
 
 Cuando el diario de descarga sigue en el corte de una instantánea terminada, la inicialización compara las huellas de ambos diarios y rechaza una ausencia o discrepancia. Si el cursor ya avanzó, esa comparación no demuestra la historia intermedia.
 
-Los ciclos también vuelven a consultar el corte guardado antes de intercambiar revisiones, incluso después de avanzar el cursor. El ciclo experimental versión 2 bloquea operaciones antiguas en cola en lugar de enviarlas sin precondición; falta implementar su reconciliación. La revisión manual no consulta todavía el corte y la comprobación no demuestra la historia intermedia.
+Los ciclos también vuelven a consultar el corte guardado antes de intercambiar revisiones, incluso después de avanzar el cursor. El ciclo experimental versión 2 bloquea operaciones antiguas en cola en lugar de enviarlas sin precondición; falta implementar su reconciliación. La revisión manual que modifica datos o diarios también comprueba el corte y rechaza instantáneas incompletas; la comprobación no demuestra la historia intermedia.
 
 | Requisito | Estado y trabajo pendiente |
 | --- | --- |

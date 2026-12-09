@@ -393,7 +393,7 @@ const independentFolder=await sealFolderOperation(key,vault,crypto.randomUUID(),
 const receivedProof=(await previewFolderRevision(key,vault,receivedFolder)).proof,guard={vaultId:vault,deviceId:writerId,contentKey:key,keyFor:async()=>key,isActive:()=>true};
 const receivedIntent=await deriveDeviceKey(root,vault,writerId,"intent"),receivedPathState={observed:new ObservedPathJournal(new MemoryStorage(),receivedIntent,vault,writerId),locked:new LockedPathGuard(new MemoryStorage())};
 await receivedPathState.observed.append({type:"move",from:"unrelated-old.md",to:"unrelated-new.md"});
-await applyPendingFolderReview(receivedJournal,receivedOutgoing,receivedApplier,receivedProof,()=>true,receivedPathState,transport,guard);
+await applyPendingFolderReview(receivedJournal,receivedOutgoing,receivedApplier,receivedProof,()=>true,receivedPathState,transport,new MemoryStorage(),guard);
 assert.equal(receivedJournal.snapshot().cursor,receivedFolder.cursor);assert.equal((await receivedIndex.get()).path,"mixed-empty");assert.deepEqual(await receivedOutgoing.pending(),[independentFolder]);assert.equal((await receivedPathState.observed.snapshot()).events.length,1);
 assert.ok(digestRequests>0,"compact revision verification was not exercised");
 console.log("Synthetic TypeScript client exchange passed.");
