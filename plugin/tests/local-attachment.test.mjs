@@ -37,6 +37,14 @@ test("new oversized attachment is identified for review before enqueue",async()=
   await assert.rejects(s.add(true),error=>error instanceof LocalScanReviewError && error.issues.length===1 && error.issues[0].path==="synthetic.pdf" && error.issues[0].reason==="too-large" && !error.message.includes("synthetic.pdf"));
   assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
 });
+test("size hints avoid unnecessary reads but never replace the post-read limit",async()=>{
+  const s=await setup();let reads=0,size=maxAttachmentBytes+1;
+  s.source.sizeHint=async()=>size;s.source.readBinary=async()=>{reads++;return new Uint8Array(maxAttachmentBytes+1);};
+  const review=error=>error instanceof LocalScanReviewError && error.issues[0].reason==="too-large";
+  await assert.rejects(s.add(true),review);assert.equal(reads,0);
+  size=1;await assert.rejects(s.add(true),review);assert.equal(reads,1);
+  assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
+});
 test("new attachment is encrypted and durable before its path is adopted",async()=>{
   const s=await setup();await assert.rejects(s.add(false),/confirmation/);
   const op=await s.add(true);

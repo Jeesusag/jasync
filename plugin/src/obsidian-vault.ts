@@ -39,6 +39,10 @@ export class ObsidianMarkdownVault implements MarkdownVault {
   async createText(path: string, text: string): Promise<void> {const verify=await this.ensureParents(path);verify();await this.vault.create(path,text);}
   async createBinary(path:string,bytes:Uint8Array<ArrayBuffer>):Promise<void>{const contents=bytes.slice().buffer,verify=await this.ensureParents(path);verify();await this.vault.createBinary(path,contents);}
   async listBinary():Promise<string[]>{return this.vault.getFiles().map(file=>file.path);}
+  async binarySizeHint(path:string):Promise<number>{
+    const file=this.vault.getAbstractFileByPath(path);if(!(file instanceof TFile) || file.path!==path)throw new Error("File is unavailable");
+    return file.stat.size;
+  }
   async readBinary(path:string):Promise<Uint8Array<ArrayBuffer>>{
     const file=this.vault.getAbstractFileByPath(path);if(!(file instanceof TFile))throw new Error("File is unavailable");
     const size=file.stat.size,mtime=file.stat.mtime;

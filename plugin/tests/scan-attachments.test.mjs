@@ -53,6 +53,15 @@ test("unexpected attachment index and read errors remain observable",async()=>{
   await assert.rejects(scanAttachments(source,catalog,async()=>({get:async()=>({fileId:file,path,content:""})})),error=>error===failure);
 });
 
+test("size hints reject oversized new files before reading, and do not trust small or invalid metadata",async()=>{
+  const path="synthetic.bin",catalog={list:async()=>[]},index=async()=>({get:async()=>null});
+  let reads=0,size=maxAttachmentBytes+1;
+  const source={list:async()=>[path],sizeHint:async()=>size,readBinary:async()=>{reads++;return new Uint8Array(maxAttachmentBytes+1);}};
+  await assert.rejects(scanAttachments(source,catalog,index),review("too-large",[path]));assert.equal(reads,0);
+  size=NaN;await assert.rejects(scanAttachments(source,catalog,index),/Invalid attachment size metadata/);assert.equal(reads,0);
+  size=1;assert.deepEqual((await scanAttachments(source,catalog,index)).newPaths,[path]);assert.equal(reads,0);
+});
+
 test("a pending move destination does not hide a case collision",async()=>{
   const source={list:async()=>["a.pdf","A.pdf"],readBinary:async()=>new Uint8Array()};
   await assert.rejects(scanAttachments(source,{list:async()=>[]},async()=>({get:async()=>null}),".obsidian",new Set(["a.pdf"])),review("path-collision",["a.pdf","A.pdf"]));

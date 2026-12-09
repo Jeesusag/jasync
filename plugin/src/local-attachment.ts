@@ -11,6 +11,15 @@ import { AttachmentTooLargeError } from "./attachment-size-error.ts";
 export interface AttachmentSource {
   list(): Promise<string[]>;
   readBinary(path: string): Promise<Uint8Array<ArrayBuffer>>;
+  /** A hint can reject an oversized file early; it never authorizes a read. */
+  sizeHint?(path:string):Promise<number>;
+}
+
+export async function checkAttachmentSizeHint(source:AttachmentSource,path:string):Promise<void>{
+  if(!source.sizeHint)return;
+  const size=await source.sizeHint(path);
+  if(!Number.isSafeInteger(size) || size<0)throw new Error("Invalid attachment size metadata");
+  if(size>maxAttachmentBytes)throw new LocalScanReviewError("attachments",[{path,reason:"too-large"}]);
 }
 
 /** Preserve unexpected source errors; translate only the explicit size signal. */
@@ -46,6 +55,7 @@ export async function enqueueAttachment(source:AttachmentSource,catalog:Encrypte
   if(entry && (!base || base.fileId!==fileId || base.path!==path))throw new Error("Authenticated base unavailable");
   if(base?.deleted)throw new Error("Deleted file requires explicit restoration");
   if(!entry && base)throw new Error("Unexpected existing index");
+  await checkAttachmentSizeHint(source,path);
   const bytes=await readAttachmentForSync(source,path);
   validateAttachmentPath(path,configDir);
   if(base && equalsBase64(bytes,base.content))return null;

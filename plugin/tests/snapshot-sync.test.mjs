@@ -125,6 +125,20 @@ test("an oversized new attachment remains reviewable while an already queued not
   assert.equal(revisions.length,2);assert.equal(client.vault.files.get("note.md"),"synthetic note");
 });
 
+test("size hints stop a new oversized attachment before any new operations are queued",async()=>{
+  const {clients,revisions}=await setup(),client=clients[0],suffix=devices[0].replaceAll("-","");
+  await syncMarkdown(client.options);
+  client.vault.files.set("note.md","synthetic note");client.vault.files.set("large.bin",new Uint8Array(maxAttachmentBytes+1));
+  let reads=0;client.options.binary.source.sizeHint=async path=>client.vault.files.get(path).byteLength;
+  client.options.binary.source.readBinary=async path=>{reads++;return client.vault.readBinary(path);};
+  await assert.rejects(syncMarkdown(client.options),error=>error.name==="LocalScanReviewError" && error.issues[0].path==="large.bin" && error.issues[0].reason==="too-large");
+  assert.equal(reads,0);assert.equal(revisions.length,0);
+  assert.equal((await (await OperationJournal.load(client.options.storage(`out-${suffix}`))).pending()).length,0);
+  assert.equal(client.vault.files.get("note.md"),"synthetic note");
+  client.vault.files.set("large.bin",Uint8Array.of(1,2,3));await syncMarkdown(client.options);
+  assert.equal(revisions.length,2);
+});
+
 test("initial sync recognizes only an unchanged, authenticated completed synthetic probe",async()=>{
   for(const mode of ["valid","edited","missing-proof","different-anchor"]){
     const {clients,revisions}=await setup(),client=clients[0],device=devices[0],suffix=device.replaceAll("-","");

@@ -17,6 +17,8 @@ test("Obsidian adapter creates nested binary files and reads their exact bytes",
     readBinary:async file=>contents.get(file.path).slice().buffer};
   const vault=new ObsidianMarkdownVault(api),bytes=Uint8Array.of(0,128,255);
   await vault.createBinary("nested/file.pdf",bytes);
+  assert.equal(await vault.binarySizeHint("nested/file.pdf"),bytes.length);
+  await assert.rejects(vault.binarySizeHint("missing.pdf"),/unavailable/);
   assert.deepEqual(await vault.listBinary(),["nested/file.pdf"]);
   assert.deepEqual(await vault.readBinary("nested/file.pdf"),bytes);
   await assert.rejects(vault.createBinary("nested/file.pdf",bytes),/exists/);

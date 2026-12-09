@@ -563,7 +563,7 @@ export default class JasyncPlugin extends Plugin {
     const link=this.deviceLink;if(!link)throw new Error("Device not linked");
     const observedGeneration=this.observedGeneration,sessionActive=this.keySession.activeFor(link.vaultId);
     const vault=new ObsidianMarkdownVault(this.app.vault),directory=`${this.app.vault.configDir}/plugins/jasync`;
-    const source={list:()=>vault.listBinary(),readBinary:(path:string)=>vault.readBinary(path)};
+    const source={list:()=>vault.listBinary(),readBinary:(path:string)=>vault.readBinary(path),sizeHint:(path:string)=>vault.binarySizeHint(path)};
     const binary=this.attachmentsEnabled?{source,vault:new GuardedBinaryVault(source,vault),reviewOnly:true}:undefined;
     // A newly captured event can still be waiting for its asynchronous journal
     // write. Protect every observed path, not only events already deferred.
