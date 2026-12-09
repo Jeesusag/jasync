@@ -1,5 +1,5 @@
 import { requireLegacyOperation } from "./queue.ts";
-import { DownloadJournal,verifyStagedRevision } from "./download.ts";
+import { DownloadJournal,verifyReviewRevision } from "./download.ts";
 import { OperationJournal } from "./queue.ts";
 import { openPathOperation } from "./path-operation.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
@@ -73,7 +73,7 @@ export async function preparePathReview(options:SyncEngineOptions):Promise<PathR
   check();const suffix=options.deviceId.replace(/-/g,"");
   const incoming=await DownloadJournal.load(options.storage(`in-${suffix}`)),revision=incoming.snapshot().inflight;
   if(!revision)throw new Error("No pending remote revision");
-  const verify=async()=>{await verifyStagedRevision(incoming,options.transport);check();};
+  const verify=async()=>{await verifyReviewRevision(incoming,options.transport);check();};
   await verify();
   const outgoing=await OperationJournal.load(options.storage(`out-${suffix}`));
   const operation=await openPathOperation(await options.deviceKey(revision.device_id,"content"),options.vaultId,revision,options.configDir);

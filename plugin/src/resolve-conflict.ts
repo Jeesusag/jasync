@@ -1,5 +1,5 @@
 import { requireLegacyOperation } from "./queue.ts";
-import { DownloadJournal,verifyStagedRevision } from "./download.ts";
+import { DownloadJournal,verifyReviewRevision } from "./download.ts";
 import { OperationJournal } from "./queue.ts";
 import { EncryptedApplyIntent } from "./apply-intent.ts";
 import { EncryptedCatalog } from "./catalog.ts";
@@ -51,7 +51,7 @@ export async function preserveLocalConflict(options:SyncEngineOptions):Promise<s
   check();const suffix=options.deviceId.replace(/-/g,"");
   const incoming=await DownloadJournal.load(options.storage(`in-${suffix}`)),revision=incoming.snapshot().inflight;
   if(!revision)throw new Error("No pending remote revision");
-  const verify=async()=>{await verifyStagedRevision(incoming,options.transport);check();};
+  const verify=async()=>{await verifyReviewRevision(incoming,options.transport);check();};
   await verify();
   const outgoing=await OperationJournal.load(options.storage(`out-${suffix}`));
   const pending=(await outgoing.pending()).find(op=>op.fileId===revision.file_id);

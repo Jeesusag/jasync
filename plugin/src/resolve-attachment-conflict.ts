@@ -1,5 +1,5 @@
 import { requireLegacyOperation } from "./queue.ts";
-import { DownloadJournal,verifyStagedRevision } from "./download.ts";
+import { DownloadJournal,verifyReviewRevision } from "./download.ts";
 import { OperationJournal } from "./queue.ts";
 import { EncryptedApplyIntent } from "./apply-intent.ts";
 import { decryptAttachment } from "./attachment-payload.ts";
@@ -55,7 +55,7 @@ export async function prepareQueuedAttachmentForReview(options:SyncEngineOptions
   check();const binary=options.binary;if(!binary?.reviewOnly)throw new Error("Review-only binary adapter required");
   const suffix=options.deviceId.replace(/-/g,""),download=await DownloadJournal.load(options.storage(`in-${suffix}`));
   const revision=download.snapshot().inflight;if(!revision)throw new Error("No pending remote revision");
-  await verifyStagedRevision(download,options.transport);check();
+  await verifyReviewRevision(download,options.transport);check();
   const journal=await OperationJournal.load(options.storage(`out-${suffix}`)),pending=(await journal.pending()).find(op=>op.fileId===revision.file_id);
   if(!pending || pending.baseRevision==="0" || revision.base_revision!==pending.baseRevision || BigInt(revision.cursor)<=BigInt(pending.baseRevision) || revision.operation_id===pending.operationId)throw new Error("Queued conflict cannot be resolved safely");
   requireLegacyOperation(pending);
@@ -79,7 +79,7 @@ export async function prepareQueuedAttachmentForReview(options:SyncEngineOptions
   }else await intents.begin({fileId:revision.file_id,revision:revision.cursor,baseRevision:revision.base_revision,path:remote.path,expected:base.content,desired});
   check();await preserveOperation(options,pending);check();
   if(!equal(await binary.source.readBinary(queuedCopy),queued.bytes))throw new Error("Queued review copy verification failed");
-  await verifyStagedRevision(download,options.transport);check();await journal.discardPreservedConflict(pending.operationId,pending.fileId,pending.baseRevision);check();
+  await verifyReviewRevision(download,options.transport);check();await journal.discardPreservedConflict(pending.operationId,pending.fileId,pending.baseRevision);check();
   const catalog=new EncryptedCatalog(options.storage(`cat-${suffix}`),catalogKey,options.vaultId,options.deviceId,options.configDir);
   const guarded={allPaths:()=>{check();return binary.vault.allPaths();},createBinary:async(path:string,bytes:Uint8Array<ArrayBuffer>)=>{check();await binary.vault.createBinary(path,bytes);},processBinary:async(path:string,fn:(current:Uint8Array<ArrayBuffer>)=>Uint8Array<ArrayBuffer>)=>{check();await binary.vault.processBinary(path,current=>{check();return fn(current);});}};
   const applier=new IndexedAttachmentApplier(guarded,options.vaultId,id=>options.deviceKey(id,"content"),indexFor,intentFor,catalog,options.configDir);
@@ -125,7 +125,7 @@ export async function preserveAttachmentConflict(options:SyncEngineOptions):Prom
   check();const binary=options.binary;if(!binary)throw new Error("Atomic binary adapter unavailable");
   const suffix=options.deviceId.replace(/-/g,""),download=await DownloadJournal.load(options.storage(`in-${suffix}`));
   const revision=download.snapshot().inflight;if(!revision)throw new Error("No pending remote revision");
-  const verify=async()=>{await verifyStagedRevision(download,options.transport);check();};
+  const verify=async()=>{await verifyReviewRevision(download,options.transport);check();};
   await verify();
   const outgoing=await OperationJournal.load(options.storage(`out-${suffix}`));
   const pending=(await outgoing.pending()).find(op=>op.fileId===revision.file_id);

@@ -8,7 +8,7 @@ La revisión experimental de carpetas también comprueba la revisión preparada 
 
 Otra comprobación tras aplicar los metadatos impide confirmar el cursor si se detecta un cambio durante la aplicación; los metadatos ya aplicados no se revierten y el reintento necesita recuperar la revisión original.
 
-Los diarios nuevos guardan una huella de la última revisión incremental confirmada y los ciclos la contrastan antes de descargar o enviar. No cubre checkpoints de instantánea ni diarios anteriores hasta su siguiente confirmación, ni la revisión manual; una coincidencia no demuestra que toda la historia anterior sea igual. Faltan migración verificable, encadenamiento o evidencia equivalente y recuperación de divergencias.
+Los diarios nuevos guardan una huella de la última revisión incremental confirmada y los ciclos la contrastan antes de descargar o enviar. No cubre checkpoints de instantánea ni diarios anteriores hasta su siguiente confirmación, y también se contrasta en la revisión manual; una coincidencia no demuestra que toda la historia anterior sea igual. Faltan migración verificable, encadenamiento o evidencia equivalente y recuperación de divergencias.
 
 | Requisito | Estado y trabajo pendiente |
 | --- | --- |

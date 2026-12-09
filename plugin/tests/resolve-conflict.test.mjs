@@ -26,7 +26,13 @@ test("a newer human edit during conflict resolution is never overwritten",async(
   const files=new Map([["test.md","local edit"]]);
   const source={list:async()=>[...files.keys()],readText:async path=>files.get(path)};
   const vault={allPaths:()=>[...files.keys()],createText:async(path,text)=>{files.set(path,text);},processText:async(path,fn)=>{files.set(path,"newer human edit");files.set(path,fn(files.get(path)));}};
-  const options={vaultId,deviceId,configDir:".obsidian",source,vault,storage,deviceKey,isActive:()=>true,transport:{revision:async()=>serverRevision}};
+  let serverFirst=first;
+  const options={vaultId,deviceId,configDir:".obsidian",source,vault,storage,deviceKey,isActive:()=>true,transport:{revision:async cursor=>cursor==="1"?serverFirst:serverRevision}};
+  serverFirst={...first,operation_id:crypto.randomUUID()};
+  await assert.rejects(preserveLocalConflict(options),/differs from confirmed/);
+  assert.equal(files.get("test.md"),"local edit");assert.equal(files.size,1);
+  assert.equal((await DownloadJournal.load(storage(`in-${suffix}`))).snapshot().inflight.cursor,"2");
+  serverFirst=first;
   const originalRevision=serverRevision,createText=vault.createText;
   vault.createText=async(path,text)=>{await createText(path,text);serverRevision={...originalRevision,operation_id:crypto.randomUUID()};};
   await assert.rejects(preserveLocalConflict(options),/differs from staged/);

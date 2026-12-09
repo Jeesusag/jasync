@@ -119,6 +119,11 @@ export async function verifyConfirmedRevision<T extends CompatibleRevision>(jour
   const remote=await source.revision(anchor.cursor);
   if(!validCompatibleRevision(remote) || remote.cursor!==anchor.cursor || await revisionAnchor(remote)!==anchor.digest)throw new Error("Server revision differs from confirmed download; recovery required");
 }
+/** Manual review can mutate local state outside the regular sync cycle. */
+export async function verifyReviewRevision<T extends CompatibleRevision>(journal:DownloadJournal<T>,source:{revision(cursor:string):Promise<T>;verifyRevision?(revision:T):Promise<void>}):Promise<void>{
+  await verifyConfirmedRevision(journal,source);
+  await verifyStagedRevision(journal,source);
+}
 export interface RevisionApplier<T extends CompatibleRevision=RemoteRevision> {
   /** Must authenticate before mutation, durably preserve conflicts, and be idempotent across restart. */
   apply(revision:T):Promise<void>;
