@@ -49,6 +49,17 @@ test("status reports unsupported empty folders without counting excluded or none
   }finally{s.restore();}
 });
 
+test("origin diagnostic displays a local hint without contacting the server",async()=>{
+  const s=await setup();try{
+    window.location={origin:"null",protocol:"capacitor:",host:"localhost"};
+    s.plugin.recoveryTransport=()=>{throw new Error("network should not be used");};
+    s.plugin.commands.get("show-runtime-origin").callback();
+    assert.equal(globalThis.__jasyncLastModal.title,"Diagnóstico de origen");
+    assert.match(globalThis.__jasyncLastModal.lines[0],/puede ser distinta/);
+    assert.equal(globalThis.__jasyncLastModal.lines[1],"Origen observado: capacitor://localhost");
+  }finally{s.restore();}
+});
+
 test("status displays the previous recorded cycle after reopening",async()=>{
   const s=await setup();try{
     const link=s.plugin.deviceLink,storage=new ObsidianJournalStorage(s.plugin.app.vault.adapter,".obsidian/plugins/jasync",`last-sync-${link.deviceId.replaceAll("-","")}`);

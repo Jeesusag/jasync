@@ -17,6 +17,7 @@ import { preserveLocalConflict } from "./resolve-conflict";
 import { retryableSyncError,syncFailureStatus } from "./retry";
 import { LocalScanReviewError,localScanIssueLabel,localScanReviewMessage } from "./local-scan-review";
 import { readSyncTime,recordSyncTime } from "./sync-time";
+import { runtimeOriginHint } from "./runtime-origin";
 import { listNoteHistory,restoreLocalMarkdown } from "./restore-local";
 import { excludedPath } from "./scan";
 import { GuardedBinaryVault } from "./guarded-binary-vault";
@@ -146,6 +147,11 @@ export default class JasyncPlugin extends Plugin {
     this.renderStatus();
     this.addCommand({id:"show-sync-status",name:"Mostrar estado de sincronización",callback:()=>{
       void this.showSyncStatus().catch(()=>new Notice("Jasync: no se pudo leer el estado local; no se han descartado cambios.",10000));
+    }});
+    this.addCommand({id:"show-runtime-origin",name:"Mostrar diagnóstico de origen de conexión",callback:()=>{
+      const modal=new Modal(this.app);modal.titleEl.setText("Diagnóstico de origen");
+      modal.contentEl.createEl("p",{text:"Pista local de este entorno, sin contactar al servidor. La cabecera Origin real puede ser distinta, especialmente en móviles; confírmala antes de cambiar CORS o WebSocket."});
+      modal.contentEl.createEl("p",{text:`Origen observado: ${runtimeOriginHint(window.location)}`});modal.open();
     }});
     this.addCommand({id:"show-local-scan-review",name:"Mostrar archivos que requieren revisión",callback:()=>{
       const saved=this.localScanReview;
