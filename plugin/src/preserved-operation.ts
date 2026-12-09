@@ -1,4 +1,3 @@
-import { requireLegacyOperation } from "./queue.ts";
 import { OperationJournal } from "./queue.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { decryptAttachment } from "./attachment-payload.ts";
@@ -11,6 +10,7 @@ import { seal } from "./crypto.ts";
 import type { PendingOperation } from "./queue";
 import type { IndexEntry } from "./encrypted-index";
 import type { SyncEngineOptions } from "./sync-engine";
+import type { CompatibleRevision } from "./transport-v2";
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function expand(raw:string):string{return `${raw.slice(0,8)}-${raw.slice(8,12)}-${raw.slice(12,16)}-${raw.slice(16,20)}-${raw.slice(20)}`;}
@@ -82,14 +82,17 @@ export async function preparePreservedOperation(options:SyncEngineOptions,operat
   const journal=await OperationJournal.load(options.storage(prefix(sourceDeviceId,operationId))),items=await journal.pending();check();
   if(items.length!==1 || items[0].operationId!==operationId)throw new Error("Preserved operation unavailable");
   const op=items[0],cursor=(BigInt(op.baseRevision)+1n).toString();
-  requireLegacyOperation(op);
-  const revision={cursor,file_id:op.fileId,operation_id:op.operationId,device_id:sourceDeviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
+  const common={cursor,file_id:op.fileId,operation_id:op.operationId,device_id:sourceDeviceId,base_revision:op.baseRevision,kind:op.kind,nonce:op.nonce,ciphertext:op.ciphertext};
+  const revision:CompatibleRevision=op.protocolVersion===1?{...common,protocol_version:1}:{...common,protocol_version:2,payload_format:op.payloadFormat};
+  if(revision.protocol_version===2 && revision.payload_format===4)throw new Error("Preserved folder requires folder review");
   const key=await options.deviceKey(sourceDeviceId,"content");check();
   let content:string|undefined,bytes:Uint8Array<ArrayBuffer>|undefined,path:string;
   try{const payload=await decryptMarkdownRevision(key,options.vaultId,revision);path=payload.path;content=payload.content;}
   catch{
+    if(revision.protocol_version===2 && revision.payload_format===1)throw new Error("Preserved Markdown authentication failed");
     try{const payload=await decryptAttachment(key,options.vaultId,revision,options.configDir);path=payload.path;bytes=payload.bytes;}
     catch{
+      if(revision.protocol_version===2 && revision.payload_format===2)throw new Error("Preserved attachment authentication failed");
       const change=await openPathOperation(key,options.vaultId,revision,options.configDir);check();
       if(change.type==="delete"){
         const baseName=`base-${sourceDeviceId.replace(/-/g,"")}-${operationId.replace(/-/g,"")}`,indexKey=await options.deviceKey(sourceDeviceId,"index");check();

@@ -5,6 +5,8 @@ import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { seal } from "../src/crypto.ts";
 import { encodeBase64 } from "../src/base64.ts";
 import { sealPathOperation } from "../src/path-operation.ts";
+import { sealPendingEnvelope } from "../src/pending-envelope.ts";
+import { encodeAttachment } from "../src/attachment-payload.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",deviceId="20000000-0000-4000-8000-000000000001",fileId="40000000-0000-4000-8000-000000000001",operationId="30000000-0000-4000-8000-000000000001";
 class Storage{data=null;fail=false;writes=0;failAt=0;async read(){return this.data;}async replace(value){if(this.fail || ++this.writes===this.failAt)throw new Error("disk full");this.data=value;}}
@@ -69,4 +71,23 @@ test("preserved move and restore operations export their authenticated content",
     const options={vaultId,deviceId,configDir:".obsidian",deviceKey,storage,vault:{allPaths:()=>[...files.keys()],createText:async(path,value)=>{files.set(path,value);}},source:{readText:async path=>files.get(path)},isActive:()=>true};
     await preserveOperation(options,op);const copy=await preparePreservedOperation(options,op.operationId);assert.equal(files.get(copy),change.content);
   }
+});
+
+test("v2 preserved notes, attachments and path changes authenticate before export",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),deviceKey=(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose),key=await deviceKey(deviceId,"content");
+  const stores=new Map(),texts=new Map(),binaries=new Map(),storage=name=>{if(!stores.has(name))stores.set(name,new Storage());return stores.get(name);};
+  const options={vaultId,deviceId,configDir:".obsidian",deviceKey,storage,isActive:()=>true,vault:{allPaths:()=>[...texts.keys(),...binaries.keys()],createText:async(path,value)=>{if(texts.has(path))throw new Error("exists");texts.set(path,value);}},source:{readText:async path=>texts.get(path)},binary:{vault:{createBinary:async(path,value)=>{if(binaries.has(path))throw new Error("exists");binaries.set(path,value.slice());}},source:{readBinary:async path=>binaries.get(path).slice()}}};
+  const context=()=>({vaultId,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"});
+  const note=await sealPendingEnvelope(key,context(),new TextEncoder().encode(JSON.stringify({version:1,path:"note.md",content:"v2 text"})),{deviceId,payloadFormat:1});
+  const attachment=await sealPendingEnvelope(key,context(),encodeAttachment("image.bin",Uint8Array.of(0,128,255)),{deviceId,payloadFormat:2});
+  const move=await sealPathOperation(key,vaultId,crypto.randomUUID(),"7",{version:3,type:"move",from:"old.md",path:"new.md",format:"markdown",content:"v2 moved"},".obsidian",{deviceId});
+  const deletion=await sealPathOperation(key,vaultId,crypto.randomUUID(),"7",{version:3,type:"delete",path:"removed.md"},".obsidian",{deviceId});
+  for(const op of [note,attachment,move])await preserveOperation(options,op);
+  await preserveOperation(options,deletion,{fileId:deletion.fileId,revision:"7",path:"removed.md",content:"v2 base"});
+  assert.equal(texts.get(await preparePreservedOperation(options,note.operationId)),"v2 text");
+  assert.deepEqual(binaries.get(await preparePreservedOperation(options,attachment.operationId)),Uint8Array.of(0,128,255));
+  assert.equal(texts.get(await preparePreservedOperation(options,move.operationId)),"v2 moved");
+  assert.equal(texts.get(await preparePreservedOperation(options,deletion.operationId)),"v2 base");
+  const altered=storage(`keep-${deviceId.replaceAll("-","")}-${note.operationId.replaceAll("-","")}`),raw=JSON.parse(altered.data);raw.pending[0].payloadFormat=2;altered.data=JSON.stringify(raw);
+  texts.clear();await assert.rejects(preparePreservedOperation(options,note.operationId));assert.equal(texts.size,0);
 });
