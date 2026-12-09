@@ -61,6 +61,24 @@ async function setup(){
   return {clients,revisions};
 }
 
+test("a missing attachment stops new note operations across retries",async()=>{
+  const {clients,revisions}=await setup(),client=clients[0],suffix=devices[0].replaceAll("-","");
+  client.vault.files.set("attachment.pdf",Uint8Array.of(1,2,3));
+  await syncMarkdown(client.options);
+  assert.equal(revisions.length,1);
+  client.vault.files.delete("attachment.pdf");
+  client.vault.files.set("new.md","synthetic note");
+  for(let attempt=0;attempt<2;attempt++){
+    await assert.rejects(syncMarkdown(client.options),/Missing attachments require review/);
+    assert.equal(revisions.length,1);
+    assert.equal((await (await OperationJournal.load(client.options.storage(`out-${suffix}`))).pending()).length,0);
+    assert.equal(client.vault.files.get("new.md"),"synthetic note");
+  }
+  client.vault.files.set("attachment.pdf",Uint8Array.of(1,2,3));
+  await syncMarkdown(client.options);
+  assert.equal(revisions.length,2);
+});
+
 test("initial sync recognizes only an unchanged, authenticated completed synthetic probe",async()=>{
   for(const mode of ["valid","edited","missing-proof","different-anchor"]){
     const {clients,revisions}=await setup(),client=clients[0],device=devices[0],suffix=device.replaceAll("-","");

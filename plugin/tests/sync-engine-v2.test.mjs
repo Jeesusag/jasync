@@ -47,6 +47,23 @@ async function fixture(){
   return {options,storage,stores,files,folders,revisions,key,transport,folderSource};
 }
 
+test("v2 holds new notes while a tracked attachment is missing",async()=>{
+  const f=await fixture();
+  f.files.set("attachment.pdf",Uint8Array.of(1,2,3));
+  await syncV2(f.options);
+  assert.equal(f.revisions.length,1);
+  f.files.delete("attachment.pdf");f.files.set("new.md","synthetic note");
+  for(let attempt=0;attempt<2;attempt++){
+    await assert.rejects(syncV2(f.options),/Missing attachments require review/);
+    assert.equal(f.revisions.length,1);
+    assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[]);
+    assert.equal(f.files.get("new.md"),"synthetic note");
+  }
+  f.files.set("attachment.pdf",Uint8Array.of(1,2,3));
+  await syncV2(f.options);
+  assert.equal(f.revisions.length,2);
+});
+
 test("separate engine and migration calls cannot concurrently open the same device journals",async()=>{
   const f=await fixture();let unblock,started;
   const wait=new Promise(resolve=>{unblock=resolve;}),entered=new Promise(resolve=>{started=resolve;});

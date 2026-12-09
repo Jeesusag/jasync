@@ -190,13 +190,13 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
       const missing=plan.missing.filter(item=>!pendingIds.has(item.fileId) && !deferredSources.has(item.path)),newPaths=plan.newPaths.filter(path=>!pendingDestinations.has(path));
       if(blocked.length || missing.length || plan.excluded.length)throw new Error("Local files require review before synchronization");
       if(newPaths.length && !options.approveNew)throw new Error("New notes require approval");
+      const binaryPlan=binary?await scanAttachments(binary.source,catalog,indexFor,configDir,pendingPaths):null;check();
+      if(binaryPlan?.missing.length)throw new Error("Missing attachments require review");
+      if(binaryPlan?.newPaths.length && !options.approveNew)throw new Error("New attachments require approval");
       for(const path of [...newPaths,...plan.modified.filter(item=>!pendingIds.has(item.fileId)).map(item=>item.path)]){
         check();await enqueueLocalMarkdown(source,catalog,indexFor,journal,contentKey,vaultId,path,options.approveNew,configDir);
       }
-      if(binary){
-        const binaryPlan=await scanAttachments(binary.source,catalog,indexFor,configDir,pendingPaths);check();
-        if(binaryPlan.missing.length)throw new Error("Missing attachments require review");
-        if(binaryPlan.newPaths.length && !options.approveNew)throw new Error("New attachments require approval");
+      if(binary && binaryPlan){
         for(const path of [...binaryPlan.newPaths,...binaryPlan.modified]){check();await enqueueAttachment(binary.source,catalog,indexFor,journal,contentKey,vaultId,path,options.approveNew,configDir);}
       }
     }
