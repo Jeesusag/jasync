@@ -134,6 +134,20 @@ test("automatic sync does not start while hidden and resumes when visible",async
   }finally{s.restore();}
 });
 
+test("automatic sync setting survives a clean restart and waits for key unlock",async()=>{
+  const s=await setup();try{
+    s.session.isUnlocked=false;let disk=null,callback=null,cycles=0;
+    s.plugin.loadData=async()=>disk;s.plugin.saveData=async value=>{disk=structuredClone(value);};
+    await s.plugin.setAutoSync(true);assert.equal(disk.autoSync,true);
+    const reopened=new Plugin(s.plugin.app);reopened.loadData=async()=>structuredClone(disk);await reopened.onload();
+    reopened.keySession=s.session;reopened.loadObservedPaths=async()=>{};reopened.ensureNotifications=()=>{};reopened.syncTestVault=async()=>{cycles++;};
+    window.setTimeout=fn=>{callback=fn;return 42;};
+    assert.equal(reopened.autoSync,true);reopened.scheduleAutoSync();assert.equal(callback,null);
+    s.session.isUnlocked=true;reopened.scheduleAutoSync();assert.ok(callback);callback();
+    await new Promise(resolve=>setImmediate(resolve));assert.equal(cycles,1);
+  }finally{s.restore();}
+});
+
 test("device capability report distinguishes declarations and does not enable folders",async()=>{
   const s=await setup();try{
     const device=s.plugin.deviceLink.deviceId,other="30000000-0000-4000-8000-000000000001",third="40000000-0000-4000-8000-000000000001";
