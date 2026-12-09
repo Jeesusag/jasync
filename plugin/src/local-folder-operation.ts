@@ -1,6 +1,6 @@
 import { sealFolderOperation,sealFolderOperationV2,openCompatibleFolderOperation,pendingFolderRevision } from "./folder-operation.ts";
 import { verifyResolvedFolderPath } from "./folder-path-check.ts";
-import { collisionKey } from "./paths.ts";
+import { collisionKey,validateNewPortablePath } from "./paths.ts";
 import type { FolderOperation } from "./folder-operation";
 import type { FolderPathSource } from "./folder-path-check";
 import type { EncryptedCatalog } from "./catalog";
@@ -14,6 +14,7 @@ type Dependencies={vaultId:string;deviceId:string;source:FolderPathSource;catalo
 export async function enqueueReviewedFolderOperation(options:Dependencies,input:FolderOperation,protocol:1|2=1):Promise<PendingOperation>{
   if(protocol!==1 && protocol!==2)throw new Error("Unsupported folder protocol");
   const operation={...input},deviceId=options.deviceId,configDir=options.configDir??".obsidian",check=()=>{if(!options.isActive())throw new Error("Sync session closed");};check();
+  if(operation.action==="create" || operation.action==="move")validateNewPortablePath(operation.path,configDir);
   const entries=await options.catalog.list(),pending=await options.journal.pending(),cancellation=await options.journal.cancellation();check();
   if(cancellation)throw new Error("Cancellation recovery required");
   const known=new Set(entries.map(entry=>entry.fileId));

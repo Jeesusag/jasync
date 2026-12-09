@@ -1,5 +1,5 @@
 import { encodeAttachmentAsync,maxAttachmentBytes,validateAttachmentPath } from "./attachment-payload.ts";
-import { collisionKey, validatePath } from "./paths.ts";
+import { collisionKey, validatePath,validateNewPortablePath } from "./paths.ts";
 import { sealPendingEnvelope } from "./pending-envelope.ts";
 import type { EncryptedCatalog } from "./catalog";
 import type { EncryptedIndex } from "./encrypted-index";
@@ -23,6 +23,7 @@ export async function enqueueAttachment(source:AttachmentSource,catalog:Encrypte
   if(matches!==1)throw new Error("File unavailable or ambiguous");
   const entry=(await catalog.list()).find(item=>collisionKey(item.path,configDir)===target);
   if(entry && entry.path!==path)throw new Error("Catalog path collision");
+  if(!entry)validateNewPortablePath(path,configDir);
   if(!entry && !approveNew)throw new Error("Initial upload requires confirmation");
   const fileId=entry?.fileId??crypto.randomUUID(),operationId=crypto.randomUUID();
   if((await journal.pending()).some(item=>item.fileId===fileId))throw new Error("File already has a pending operation");

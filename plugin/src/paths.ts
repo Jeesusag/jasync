@@ -15,3 +15,11 @@ export function collisionKey(path: string, configDir?: string): string {
   validatePath(path, configDir);
   return path.normalize("NFC").toLowerCase();
 }
+
+/** Policy for new destination paths. Historical paths remain readable even if
+ * an older client accepted a component that some filesystems cannot create. */
+export function validateNewPortablePath(path:string,configDir=".obsidian"):void {
+  validatePath(path,configDir);
+  const encoder=new TextEncoder();
+  if(path.split("/").some(part=>encoder.encode(part).byteLength>255))throw new Error("Path component exceeds portable UTF-8 byte limit");
+}

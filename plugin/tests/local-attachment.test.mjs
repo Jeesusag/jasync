@@ -21,6 +21,11 @@ async function setup(){
   const add=approved=>enqueueNewAttachment(source,catalog,indexFor,journal,content,vault,"synthetic.pdf",approved);
   return {content,indexFor,catalogKey,queueStorage,catalogStorage,catalog,journal,source,add};
 }
+test("new oversized attachment path does not enter the journal",async()=>{
+  const s=await setup(),path="界".repeat(85)+".bin";s.source.list=async()=>[path];
+  await assert.rejects(enqueueAttachment(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,path,true),/UTF-8 byte limit/);
+  assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
+});
 test("new attachment is encrypted and durable before its path is adopted",async()=>{
   const s=await setup();await assert.rejects(s.add(false),/confirmation/);
   const op=await s.add(true);

@@ -1,4 +1,4 @@
-import { collisionKey,validatePath } from "./paths.ts";
+import { collisionKey,validatePath,validateNewPortablePath } from "./paths.ts";
 import { sealPathOperation } from "./path-operation.ts";
 import type { CatalogEntry,EncryptedCatalog } from "./catalog";
 import type { EncryptedIndex,IndexEntry } from "./encrypted-index";
@@ -39,6 +39,7 @@ export async function enqueuePathChange(source:PathOperationSource,catalog:Encry
 }
 
 async function preparePathChange(source:PathOperationSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,change:ExplicitPathChange,configDir:string,snapshot?:FolderSnapshot,v2?:{deviceId:string}):Promise<PreparedPathChange>{
+  if(change.type==="move")validateNewPortablePath(change.to,configDir);
   const from=change.type==="move"?change.from:change.path,target=collisionKey(from,configDir);
   if(excludedPath(from,configDir) || (change.type==="move" && excludedPath(change.to,configDir)))throw new Error("Excluded path");
   const entries=snapshot?.entries??await catalog.list(),entry=snapshot?snapshot.byPath.get(from):entries.find(item=>item.path===from);

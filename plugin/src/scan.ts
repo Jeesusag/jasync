@@ -1,4 +1,4 @@
-import { collisionKey } from "./paths.ts";
+import { collisionKey,validateNewPortablePath } from "./paths.ts";
 import { exceedsUtf8Limit } from "./utf8-limit.ts";
 import type { CatalogEntry } from "./catalog";
 import type { IndexEntry } from "./encrypted-index";
@@ -51,7 +51,7 @@ export async function scanMarkdown(source:ScanSource,catalog:ScanCatalog,indexFo
     if(folderKeys.has(key)){result.blocked.push({path:group[0],reason:"path-collision"});continue;}
     const path=group[0],entry=tracked.get(key);
     if(entry && entry.path!==path){result.blocked.push({path,reason:"path-collision"});continue;}
-    if(!entry){result.newPaths.push(path);continue;}
+    if(!entry){try{validateNewPortablePath(path,configDir);result.newPaths.push(path);}catch{result.blocked.push({path,reason:"invalid-path"});}continue;}
     try{
       const base=await (await indexFor(entry.fileId)).get();
       if(!base || base.fileId!==entry.fileId || base.path!==path){result.blocked.push({path,reason:"base-unavailable"});continue;}

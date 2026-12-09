@@ -1,4 +1,4 @@
-import { collisionKey } from "./paths.ts";
+import { collisionKey,validateNewPortablePath } from "./paths.ts";
 import { excludedPath } from "./scan.ts";
 import { maxAttachmentBytes } from "./attachment-payload.ts";
 import type { AttachmentSource } from "./local-attachment";
@@ -28,7 +28,7 @@ export async function scanAttachments(source:AttachmentSource,catalog:EncryptedC
     if(++scanned%512===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
     if(group.length!==1)throw new Error("Attachment path collision");
     const path=group[0],entry=tracked.get(key);if(entry && entry.path!==path)throw new Error("Attachment path collision");
-    if(!entry){newPaths.push(path);continue;}
+    if(!entry){validateNewPortablePath(path,configDir);newPaths.push(path);continue;}
     const base=await (await indexFor(entry.fileId)).get();if(!base || base.fileId!==entry.fileId || base.path!==path)throw new Error("Attachment base unavailable");
     if(base.deleted)throw new Error("Deleted attachment exists locally; review required");
     const bytes=await source.readBinary(path);if(bytes.byteLength>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");

@@ -15,6 +15,15 @@ test("large scans yield while retaining their captured path lists",async()=>{
 });
 
 const id="40000000-0000-4000-8000-000000000001",id2="40000000-0000-4000-8000-000000000002";
+test("new oversized names require review while historical tracked names remain readable",async()=>{
+  const long="界".repeat(85)+".md",source={list:async()=>[long],readText:async()=>"synthetic"},index=async fileId=>({get:async()=>({fileId,revision:"1",path:long,content:"synthetic"})});
+  const fresh=await scanMarkdown(source,{list:async()=>[]},index,true);
+  assert.deepEqual(fresh.newPaths,[]);assert.deepEqual(fresh.blocked,[{path:long,reason:"invalid-path"}]);
+  const tracked=await scanMarkdown(source,{list:async()=>[{fileId:id,path:long}]},index,true);
+  assert.deepEqual(tracked.unchanged,[{fileId:id,path:long}]);assert.deepEqual(tracked.missing,[]);
+  const attachment="界".repeat(85)+".bin";
+  await assert.rejects(scanAttachments({list:async()=>[attachment]}, {list:async()=>[]},index),/UTF-8 byte limit/);
+});
 test("tracked folders are not scanned as notes and block a file with the same portable path",async()=>{
   const catalog={list:async()=>[{fileId:id,path:"Notes.md",kind:"folder"}]},index=async()=>{throw new Error("folder index must not be opened as a file");};
   const empty=await scanMarkdown({list:async()=>[],readText:async()=>""},catalog,index,true);

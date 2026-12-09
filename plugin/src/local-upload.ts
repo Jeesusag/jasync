@@ -1,5 +1,5 @@
 import { sealPendingEnvelope } from "./pending-envelope.ts";
-import { collisionKey,validatePath } from "./paths.ts";
+import { collisionKey,validatePath,validateNewPortablePath } from "./paths.ts";
 import { excludedPath } from "./scan.ts";
 import { exceedsUtf8Limit } from "./utf8-limit.ts";
 import type { EncryptedCatalog } from "./catalog";
@@ -22,6 +22,7 @@ export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedC
   if(matches!==1)throw new Error("File unavailable or ambiguous");
   const entries=await catalog.list(),entry=entries.find(item=>collisionKey(item.path,configDir)===target);
   if(entry && entry.path!==path)throw new Error("Catalog path collision");
+  if(!entry)validateNewPortablePath(path,configDir);
   if(!entry && !approveNew)throw new Error("Initial upload requires confirmation");
   const fileId=entry?.fileId??crypto.randomUUID();
   if((await journal.pending()).some(op=>op.fileId===fileId))throw new Error("File already has a pending operation");
