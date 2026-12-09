@@ -572,7 +572,6 @@ export default class JasyncPlugin extends Plugin {
     try{
       await this.lockedWrites;await this.observedWrites;
       check();await guard.acknowledge(markerGeneration,check);
-      try{check();}catch(error){await guard.observe();throw error;}
       if(observedGeneration!==this.observedGeneration){await this.lockedWrites;throw new Error("Hubo más cambios durante la revisión");}
       this.lockedReviewRequired=false;this.scheduleObservedMoves();
     }finally{this.lockedReviewInProgress=false;}

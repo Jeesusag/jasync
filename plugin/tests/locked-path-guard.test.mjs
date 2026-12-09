@@ -26,6 +26,14 @@ test("session invalidation during acknowledgement preserves the warning",async()
   await assert.rejects(guard.acknowledge(1,()=>{if(!active)throw new Error("session closed");}),/session closed/);
   storage.read=original;assert.equal((await new LockedPathGuard(storage).snapshot()).dirty,true);
 });
+test("session invalidation during marker replacement restores the warning before queued events",async()=>{
+  const storage=new Storage(),guard=new LockedPathGuard(storage);await guard.observe();
+  let active=true;const replace=storage.replace.bind(storage);
+  storage.replace=async raw=>{await replace(raw);if(!JSON.parse(raw).dirty)active=false;};
+  const acknowledgement=guard.acknowledge(1,()=>{if(!active)throw new Error("session closed");});
+  const newEvent=guard.observe();await assert.rejects(acknowledgement,/session closed/);await newEvent;
+  assert.deepEqual(await new LockedPathGuard(storage).snapshot(),{version:1,generation:2,dirty:true});
+});
 test("conflicting duplicated dirty fields do not clear the locked-path warning",async()=>{
   const storage=new Storage();storage.data='{"version":1,"generation":1,"dirty":true,"dir\\u0074y":false}';
   const guard=new LockedPathGuard(storage);

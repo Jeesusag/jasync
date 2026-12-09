@@ -28,5 +28,8 @@ export class LockedPathGuard{
     check();const state=parse(await this.storage.read());check();
     if(!state.dirty || state.generation!==generation)throw new Error("Locked path changes changed during review");
     await this.write({...state,dirty:false});
+    // If the review became stale during the asynchronous replacement, restore
+    // the warning before releasing this instance's serialization queue.
+    try{check();}catch(error){await this.write(state);throw error;}
   });}
 }
