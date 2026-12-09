@@ -1,4 +1,5 @@
 import { NetworkError } from "../src/retry.ts";
+import { strictRequester } from "../src/network-request.ts";
 // Synthetic Node integration harness. No Obsidian vault or real data is used.
 import assert from "node:assert/strict";
 import { seal,open } from "../src/crypto.ts";
@@ -60,9 +61,17 @@ let lost=true,digestRequests=0,capabilityReadbacks=0;
 const transport=new Transport(url,vault,token,async request=>{
   if(request.url.endsWith("/digest"))digestRequests++;
   if(request.url.endsWith("/device-capabilities/self"))capabilityReadbacks++;
+  if(request.method==="POST" && request.url.endsWith("/operations") && lost){
+    lost=false;const original=globalThis.fetch;let release,received=false;
+    globalThis.fetch=async(...args)=>{const response=await original(...args);if(response.ok){received=true;await new Promise(resolve=>{release=resolve;});}return response;};
+    try{
+      await assert.rejects(strictRequester({...request,timeoutMs:1000}),NetworkError);
+      assert.equal(received,true,"server must commit before the simulated timeout");
+      throw new NetworkError();
+    }finally{globalThis.fetch=original;release?.();}
+  }
   const response=await fetch(request.url,{method:request.method,headers:request.headers,body:request.body,redirect:"error"});
   const text=await response.text();
-  if(request.method==="POST" && lost && response.ok){lost=false;throw new Error("simulated lost acknowledgement");}
   return {status:response.status,text};
 },true,writerId);
 await transport.storeRecovery(recovery.envelope);
@@ -111,7 +120,7 @@ const deadline=async(promise,label)=>{let timer;try{return await Promise.race([p
 await deadline(ready,"WebSocket ready");
 sockets[0].close();await deadline(retryScheduled,"WebSocket retry scheduled");
 // The server commits while notifications are disconnected; lose the ACK as well.
-await assert.rejects(new Uploader(journal,transport).flush());assert.equal((await journal.pending()).length,1);
+await assert.rejects(new Uploader(journal,transport).flush(),NetworkError);assert.equal((await journal.pending()).length,1);
 retryCall();await deadline(reconnected,"WebSocket reconnect");assert.equal(sockets.length,2);
 const missed=await second.changes("0");assert.equal(missed.length,1);assert.equal(missed[0].operation_id,operation.operationId);
 assert.deepEqual(await decryptMarkdownRevision(key,vault,missed[0]),{path:"synthetic.md",content:"synthetic fixture"});
