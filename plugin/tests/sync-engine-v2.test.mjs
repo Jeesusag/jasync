@@ -136,6 +136,17 @@ test("v2 preserves a queued move when a remote destination appears after invento
   assert.equal(f.files.get("new.md"),"local");assert.equal(f.revisions.length,2);assert.equal(f.revisions[1].operation_id,remote.operationId);
 });
 
+test("v2 submits an explicit deletion with a vault cursor precondition",async()=>{
+  const f=await fixture();f.files.set("old.md","local");await syncV2(f.options);f.files.delete("old.md");
+  const content=await f.key(device,"content"),indexKey=await f.key(device,"index"),catalogKey=await f.key(device,"catalog");
+  const catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true),journal=await OperationJournal.load(f.storage(`out-${suffix}`));
+  const indexFor=async id=>new EncryptedIndex(f.storage(`idx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id);
+  await enqueuePathChange({listPaths:async()=>[],readContent:async()=>{throw new Error("unexpected");}},catalog,indexFor,journal,content,vault,{type:"delete",path:"old.md"},".obsidian",{deviceId:device});
+  const conditional=f.transport.submitConditional;let cutSeen;f.transport.submitConditional=async(op,cut)=>{cutSeen=cut;return conditional(op,cut);};
+  await syncV2(f.options);assert.equal(cutSeen,"1");assert.equal(f.revisions[1].kind,"delete");
+  assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[]);
+});
+
 test("offline work cannot establish v2 from an absent or legacy journal",async()=>{
   const f=await fixture();f.files.set("note.md","local");f.transport.requireSyncCapabilities=async()=>{throw new TypeError("synthetic offline");};
   await assert.rejects(syncV2(f.options),/offline/);assert.equal(f.storage(`out-${suffix}`).data,null);assert.equal(f.storage(`in-${suffix}`).data,null);

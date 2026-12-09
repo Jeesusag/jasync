@@ -472,15 +472,16 @@ paths:
       - $ref: '#/components/parameters/Vault'
     post:
       description: >-
-        Inserta una revisión cifrada de forma idempotente. La precondición
-        opcional solo se aplica a nuevas operaciones de protocolo 2; un
-        reintento ya confirmado conserva su resultado aunque el cursor cambie.
-        La precondición aún no es obligatoria ni protege a clientes antiguos.
+        Inserta una revisión cifrada de forma idempotente. Para operaciones
+        nuevas de protocolo 2, el almacenamiento exige la precondición si la
+        base es cero o el formato es 3 o 4. Un reintento idéntico confirmado
+        conserva su resultado incluso sin encabezado o si el cursor cambió.
+        Los procesos antiguos pueden ignorar esta restricción.
       parameters:
         - name: Jasync-If-Vault-Cursor
           in: header
           required: false
-          description: Cursor de bóveda observado; rechaza la operación nueva si el cursor ya cambió.
+          description: Cursor observado; obligatorio para las operaciones nuevas descritas y rechazado si el cursor ya cambió.
           schema: {$ref: '#/components/schemas/Cursor'}
       requestBody:
         required: true

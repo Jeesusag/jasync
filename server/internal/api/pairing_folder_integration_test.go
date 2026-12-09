@@ -147,6 +147,9 @@ func TestFolderPairingHTTPWithEnabledFence(t *testing.T) {
 	if w := conditional(stale, "0"); w.Code != http.StatusConflict {
 		t.Fatalf("stale vault cut accepted: %d", w.Code)
 	}
+	if w := conditional(stale); w.Code != http.StatusBadRequest {
+		t.Fatalf("unconditional v2 creation accepted: %d", w.Code)
+	}
 	if w := conditional(stale, "01"); w.Code != http.StatusBadRequest {
 		t.Fatalf("noncanonical cut accepted: %d", w.Code)
 	}

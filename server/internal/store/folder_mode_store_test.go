@@ -68,11 +68,29 @@ func TestFolderAwareRevisionTransactionsEnforceModeAndCapability(t *testing.T) {
 	if _, err = s.Apply(ctx, v2); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("legacy path accepted v2: %v", err)
 	}
+	if _, err = s.ApplyFolderV4(ctx, v2); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unconditional creation accepted: %v", err)
+	}
+	v2.CheckVaultCursor, v2.ExpectedVaultCursor = true, 1
 	if cursor, err := s.ApplyFolderV4(ctx, v2); err != nil || cursor != 2 {
 		t.Fatalf("v2 write: %d %v", cursor, err)
 	}
 	if cursor, err := s.ApplyFolderV4(ctx, v2); err != nil || cursor != 2 {
 		t.Fatalf("v2 replay: %d %v", cursor, err)
+	}
+	withoutCut := v2
+	withoutCut.CheckVaultCursor, withoutCut.ExpectedVaultCursor = false, 0
+	if cursor, err := s.ApplyFolderV4(ctx, withoutCut); err != nil || cursor != 2 {
+		t.Fatalf("committed replay without precondition: %d %v", cursor, err)
+	}
+	for _, format := range []int{3, 4} {
+		move := withoutCut
+		move.ID = "e9000000-0000-4000-8000-000000000049"
+		move.Base = 2
+		move.PayloadFormat = format
+		if _, err = s.ApplyFolderV4(ctx, move); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("unconditional path format %d accepted: %v", format, err)
+		}
 	}
 	different := v2
 	different.PayloadFormat = 3

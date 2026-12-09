@@ -333,7 +333,7 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	if _, err = admin.Exec(ctx, `UPDATE vaults SET folder_v4_enabled=true WHERE id=$1`, modeVault); err != nil {
 		t.Fatal(err)
 	}
-	modeOp := store.Operation{VaultID: modeVault, DeviceID: modeDevice, ID: modeOperation, FileID: modeFile, Kind: "put", ProtocolVersion: 2, PayloadFormat: 4, Nonce: make([]byte, 12), Ciphertext: make([]byte, 16)}
+	modeOp := store.Operation{VaultID: modeVault, DeviceID: modeDevice, ID: modeOperation, FileID: modeFile, Kind: "put", ProtocolVersion: 2, PayloadFormat: 4, CheckVaultCursor: true, Nonce: make([]byte, 12), Ciphertext: make([]byte, 16)}
 	if _, err = runtime.ApplyFolderV4(ctx, modeOp); err != nil {
 		t.Fatalf("restricted v4 write: %v", err)
 	}

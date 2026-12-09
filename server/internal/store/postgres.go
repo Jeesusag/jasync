@@ -253,6 +253,13 @@ func (s Store) apply(ctx context.Context, op Operation, folderV4 bool) (int64, e
 	if cancelled {
 		return 0, ErrCancelled
 	}
+	// New identities and encrypted path operations may reserve a different
+	// namespace position. A conforming client must compare an authenticated
+	// inventory at this cut before submitting them. Existing retries returned
+	// above remain recoverable even if they predate this requirement.
+	if folderV4 && op.ProtocolVersion == 2 && (op.Base == 0 || op.PayloadFormat == 3 || op.PayloadFormat == 4) && !op.CheckVaultCursor {
+		return 0, ErrInvalid
+	}
 	// A committed retry above remains valid even if the vault advanced after
 	// its acknowledgement was lost. Only a new operation is conditional.
 	if op.CheckVaultCursor && op.ExpectedVaultCursor != cursor {

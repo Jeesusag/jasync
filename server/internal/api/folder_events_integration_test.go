@@ -101,6 +101,7 @@ func TestFolderEventsWithPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Header.Set("Authorization", auth)
+	r.Header.Set("Jasync-If-Vault-Cursor", "0")
 	response, err := http.DefaultClient.Do(r)
 	if err != nil {
 		t.Fatal(err)

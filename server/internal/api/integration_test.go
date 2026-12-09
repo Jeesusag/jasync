@@ -294,7 +294,7 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 }
 
 func syntheticV2Operation() store.Operation {
-	return store.Operation{VaultID: "ed000000-0000-4000-8000-000000000001", DeviceID: "ed000000-0000-4000-8000-000000000002", ID: "ed000000-0000-4000-8000-000000000003", FileID: "ed000000-0000-4000-8000-000000000004", Kind: "put", ProtocolVersion: 2, PayloadFormat: 4, Nonce: bytes.Repeat([]byte{0x61}, 12), Ciphertext: bytes.Repeat([]byte{0x62}, 16)}
+	return store.Operation{VaultID: "ed000000-0000-4000-8000-000000000001", DeviceID: "ed000000-0000-4000-8000-000000000002", ID: "ed000000-0000-4000-8000-000000000003", FileID: "ed000000-0000-4000-8000-000000000004", Kind: "put", ProtocolVersion: 2, PayloadFormat: 4, CheckVaultCursor: true, Nonce: bytes.Repeat([]byte{0x61}, 12), Ciphertext: bytes.Repeat([]byte{0x62}, 16)}
 }
 
 func TestRestoredSyntheticRevision(t *testing.T) {
