@@ -58,6 +58,13 @@ export function checkSnapshotCheckpointV2(raw:string|null,cursorValue:string,dow
   if(state.finished && (downloadWasAbsent || BigInt(cursorValue)<BigInt(state.cut)))throw new Error("Snapshot download checkpoint is missing or rolled back");
   if(state.finished)assertMatchingAnchor(state,cursorValue,anchor);
 }
+/** The saved cut remains independent evidence after incremental progress. */
+export async function verifySnapshotCut<T extends CompatibleRevision>(raw:string|null,source:{revision(cursor:string):Promise<T>},allowV2:boolean):Promise<void>{
+  if(raw===null)return;const state=parse(raw,allowV2).state;
+  if(!state.finished || !state.cut_anchor)return;
+  const remote=await source.revision(state.cut);
+  if(!(allowV2?validCompatibleRevision(remote):validRemoteRevision(remote)) || remote.cursor!==state.cut || await revisionAnchor(remote)!==state.cut_anchor)throw new Error("Server revision differs from snapshot cut; recovery required");
+}
 
 /** The cursor is advanced only after each staged encrypted item is durable. */
 export async function bootstrapSnapshot(storage:AtomicStorage,download:DownloadJournal,outgoing:OperationJournal,source:SnapshotSource<RemoteRevision>,applier:RevisionApplier):Promise<void>{

@@ -18,7 +18,7 @@ import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { openPathOperation } from "./path-operation.ts";
 import { IndexedPathApplier } from "./indexed-path-applier.ts";
 import { encodeBase64 } from "./base64.ts";
-import { bootstrapSnapshot,checkSnapshotCheckpoint,snapshotPending } from "./snapshot-bootstrap.ts";
+import { bootstrapSnapshot,checkSnapshotCheckpoint,snapshotPending,verifySnapshotCut } from "./snapshot-bootstrap.ts";
 import { SnapshotApplier } from "./snapshot-applier.ts";
 import { checkInitialQueuedPaths,checkQueuedTarget } from "./preflight-initial.ts";
 import { pendingOperationVersion } from "./pending-operation-version.ts";
@@ -120,6 +120,7 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
     check();
     if(cut===null)throw new Error("Initial inventory cut unavailable");
     assertRemoteCutNotBehind(downloads,cut);
+    await verifySnapshotCut(await snapshotStorage.read(),transport,false);check();
     await verifyConfirmedRevision(downloads,transport);check();
     await verifyStagedRevision(downloads,transport);check();
     return transport.submitConditional(op,cut);
@@ -134,6 +135,7 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
         try{await bootstrapSnapshot(snapshotStorage,downloads,journal,transport,initialSnapshot);snapshotInProgress=false;}
         catch(error){snapshotInProgress=snapshotPending(await snapshotStorage.read());throw error;}
       }
+      await verifySnapshotCut(await snapshotStorage.read(),transport,false);check();
       let count:number;do{check();count=await downloader.drain(1000);}while(count===1000);
     },
     upload:async()=>{

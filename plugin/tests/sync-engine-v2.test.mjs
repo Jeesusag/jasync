@@ -59,6 +59,25 @@ test("v2 refuses to upload when the server cursor is behind the local journal",a
   const pending=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();
   assert.equal(pending.length,1);assert.equal(pending[0].baseRevision,"2");assert.equal(f.revisions.length,1);assert.equal(f.files.get("note.md"),"local after rollback");
 });
+test("v2 detects a changed snapshot cut even after later revisions",async()=>{
+  const f=await fixture(),content=await f.key(device,"content"),id=crypto.randomUUID();
+  const initial=await sealPendingEnvelope(content,{vaultId:vault,fileId:id,operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"note.md","content":"base"}'),{deviceId:device,payloadFormat:1});
+  await f.transport.submit(initial);await syncV2(f.options);f.files.set("note.md","second");await syncV2(f.options);
+  assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot().cursor,"2");
+  f.files.set("note.md","offline edit");f.transport.requireSyncCapabilities=async()=>{throw new TypeError("offline");};await assert.rejects(syncV2(f.options),/offline/);
+  const before=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();assert.equal(before.length,1);
+  f.revisions[0]={...f.revisions[0],operation_id:crypto.randomUUID()};f.transport.requireSyncCapabilities=async()=>{};
+  await assert.rejects(syncV2(f.options),/differs from snapshot cut/);
+  assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),before);assert.equal(f.revisions.length,2);assert.equal(f.files.get("note.md"),"offline edit");
+});
+test("v2 does not submit an unconditioned legacy operation",async()=>{
+  const f=await fixture();f.files.set("note.md","base");await syncV2(f.options);f.files.set("note.md","legacy edit");
+  const content=await f.key(device,"content"),indexKey=await f.key(device,"index"),catalogKey=await f.key(device,"catalog"),catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true),journal=await OperationJournal.load(f.storage(`out-${suffix}`));
+  const indexFor=async id=>new EncryptedIndex(f.storage(`idx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id);
+  const legacy=await enqueueLocalMarkdown(f.options.source,catalog,indexFor,journal,content,vault,"note.md",true);assert.equal(legacy.protocolVersion,1);
+  await assert.rejects(syncV2(f.options),/Legacy queued operation requires reconciliation/);
+  assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[legacy]);assert.equal(f.revisions.length,1);assert.equal(f.files.get("note.md"),"legacy edit");
+});
 
 test("v2 cycle stages a folder snapshot and resumes only after explicit review",async()=>{
   const f=await fixture(),folderId="40000000-0000-4000-8000-000000000001",content=await f.key(device,"content"),op=await sealFolderOperationV2(content,vault,device,folderId,"0",{version:4,type:"folder",action:"create",path:"empty"});

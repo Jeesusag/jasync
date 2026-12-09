@@ -16,7 +16,7 @@ import { MixedOutgoingCommitter } from "./mixed-outgoing-committer.ts";
 import { OutgoingIndexer } from "./outgoing-indexer.ts";
 import { CoordinatedApplier } from "./coordinated-applier.ts";
 import { SnapshotApplier } from "./snapshot-applier.ts";
-import { bootstrapSnapshotV2,checkSnapshotCheckpointV2,snapshotPendingV2 } from "./snapshot-bootstrap.ts";
+import { bootstrapSnapshotV2,checkSnapshotCheckpointV2,snapshotPendingV2,verifySnapshotCut } from "./snapshot-bootstrap.ts";
 import { checkInitialQueuedPathsV2,checkQueuedTargetV2 } from "./preflight-initial.ts";
 import { enqueueLocalMarkdown } from "./local-upload.ts";
 import { enqueueAttachment } from "./local-attachment.ts";
@@ -118,7 +118,7 @@ export async function syncV2(options:SyncV2Options):Promise<void>{
     if(!attachment)throw new Error("Unsupported encrypted revision");await attachment.apply(revision);
   }};
   const conditionalSubmitter={submit:async(op:PendingOperation)=>{
-    if(op.protocolVersion!==2){if(op.baseRevision==="0")throw new Error("Initial creation requires protocol 2");return transport.submit(op);}
+    if(op.protocolVersion!==2)throw new Error("Legacy queued operation requires reconciliation before version 2 upload");
     let cut:string|null=null;
     if(op.baseRevision==="0")cut=await checkInitialQueuedPathsV2(vaultId,configDir,[op],catalog,transport,keyFor,check);
     else if(op.payloadFormat===3){const change=await openPathOperation(contentKey,vaultId,pendingRevision(op),configDir);check();cut=change.type==="delete"?(typeof transport.vaultCursor==="function"?await transport.vaultCursor():(await transport.snapshot()).cut):await checkQueuedTargetV2(vaultId,configDir,{id:op.fileId,path:change.path,folder:false},catalog,transport,keyFor,check);}
@@ -127,6 +127,7 @@ export async function syncV2(options:SyncV2Options):Promise<void>{
     check();
     if(cut===null)throw new Error("Initial inventory cut unavailable");
     assertRemoteCutNotBehind(downloads,cut);
+    await verifySnapshotCut(await snapshotStorage.read(),transport,true);check();
     await verifyConfirmedRevision(downloads,transport);check();
     await verifyStagedRevision(downloads,transport);check();
     return transport.submitConditional(op,cut);
@@ -158,6 +159,7 @@ export async function syncV2(options:SyncV2Options):Promise<void>{
         try{await bootstrapSnapshotV2(snapshotStorage,downloads,journal,transport,snapshotRoute);snapshotInProgress=false;}
         catch(error){snapshotInProgress=snapshotPendingV2(await snapshotStorage.read());throw error;}
       }
+      await verifySnapshotCut(await snapshotStorage.read(),transport,true);check();
       let count:number;do{check();count=await downloader.drain(1000);}while(count===1000);
       if(downloads.requiresInitialInventory() && !(await journal.pending()).length)await downloads.completeInitialInventory();
     },
