@@ -15,6 +15,7 @@ import { OperationJournal } from "../src/queue.ts";
 import { ObservedPathJournal } from "../src/observed-path-journal.ts";
 import { LockedPathGuard } from "../src/locked-path-guard.ts";
 import { enqueueLocalMarkdown } from "../src/local-upload.ts";
+import { enqueueAttachment } from "../src/local-attachment.ts";
 import { enqueuePathChange } from "../src/local-path-operation.ts";
 import { EncryptedIndex } from "../src/encrypted-index.ts";
 import { sealPendingEnvelope } from "../src/pending-envelope.ts";
@@ -94,6 +95,45 @@ test("v2 explicitly migrates a legacy file while retaining its original encrypte
   assert.equal((await savedBase.get()).content,"base");
   const [replacement]=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();assert.equal(replacement.protocolVersion,2);assert.notEqual(replacement.operationId,old.operationId);
   await syncV2(f.options);assert.equal(f.revisions.length,2);assert.equal(f.revisions[1].operation_id,replacement.operationId);assert.equal(f.files.get("note.md"),"legacy edit");
+});
+test("v2 migrates an attachment while retaining both binary versions",async()=>{
+  const f=await fixture(),original=Uint8Array.of(0,1,127,255),edited=Uint8Array.of(255,0,2,128,3);
+  f.files.set("file.bin",original);await syncV2(f.options);f.files.set("file.bin",edited);
+  const content=await f.key(device,"content"),indexKey=await f.key(device,"index"),catalogKey=await f.key(device,"catalog"),catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true),journal=await OperationJournal.load(f.storage(`out-${suffix}`));
+  const indexFor=async id=>new EncryptedIndex(f.storage(`idx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id);
+  const old=await enqueueAttachment(f.options.binary.source,catalog,indexFor,journal,content,vault,"file.bin",true);
+  assert.equal(await migrateLegacyFileV2(f.options,old.operationId),"migrated");
+  const archived=await OperationJournal.load(f.storage(`keep-${suffix}-${old.operationId.replaceAll("-","")}`));assert.deepEqual(await archived.pending(),[old]);
+  const savedBase=new EncryptedIndex(f.storage(`base-${suffix}-${old.operationId.replaceAll("-","")}`),indexKey,vault,old.fileId);
+  assert.equal((await savedBase.get()).content,btoa(String.fromCharCode(...original)));
+  const copy=await preparePreservedOperation(f.options,old.operationId);assert.deepEqual(f.files.get(copy),edited);f.files.delete(copy);
+  await syncV2(f.options);assert.deepEqual(f.files.get("file.bin"),edited);assert.equal(f.revisions[1].payload_format,2);
+});
+test("v2 does not cancel a legacy operation when ciphertext archival fails",async()=>{
+  const f=await fixture();f.files.set("file.bin",Uint8Array.of(1,2));await syncV2(f.options);f.files.set("file.bin",Uint8Array.of(3,4));
+  const content=await f.key(device,"content"),indexKey=await f.key(device,"index"),catalogKey=await f.key(device,"catalog"),catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true),journal=await OperationJournal.load(f.storage(`out-${suffix}`));
+  const indexFor=async id=>new EncryptedIndex(f.storage(`idx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id);
+  const old=await enqueueAttachment(f.options.binary.source,catalog,indexFor,journal,content,vault,"file.bin",true);let cancellations=0;
+  f.transport.cancelOperation=async()=>{cancellations++;};const keep=f.storage(`keep-${suffix}-${old.operationId.replaceAll("-","")}`),replace=keep.replace.bind(keep);
+  keep.replace=async()=>{throw new Error("synthetic archive full");};
+  await assert.rejects(migrateLegacyFileV2(f.options,old.operationId),/synthetic archive full/);
+  const reopened=await OperationJournal.load(f.storage(`out-${suffix}`));assert.deepEqual(await reopened.pendingForUpload(),[old]);assert.equal(await reopened.cancellation(),null);assert.equal(cancellations,0);
+  keep.replace=replace;assert.equal(await migrateLegacyFileV2(f.options,old.operationId),"migrated");assert.equal(cancellations,1);
+});
+test("v2 attachment migration recovers from failed replacement after cancellation",async()=>{
+  const f=await fixture(),base=Uint8Array.of(0,1,255),edited=Uint8Array.of(255,1,0,2);
+  f.files.set("file.bin",base);await syncV2(f.options);f.files.set("file.bin",edited);
+  const content=await f.key(device,"content"),indexKey=await f.key(device,"index"),catalogKey=await f.key(device,"catalog"),catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true),journal=await OperationJournal.load(f.storage(`out-${suffix}`));
+  const indexFor=async id=>new EncryptedIndex(f.storage(`idx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id),old=await enqueueAttachment(f.options.binary.source,catalog,indexFor,journal,content,vault,"file.bin",true);
+  const out=f.storage(`out-${suffix}`),replace=out.replace.bind(out);let fail=true,cancellations=0;
+  out.replace=async value=>{const state=JSON.parse(value);if(fail && state.cancelling===null && state.pending.some(op=>op.protocolVersion===2)){fail=false;throw new Error("synthetic replacement failure");}await replace(value);};
+  f.transport.cancelOperation=async()=>{cancellations++;};
+  await assert.rejects(migrateLegacyFileV2(f.options,old.operationId),/synthetic replacement failure/);
+  const reopened=await OperationJournal.load(out);assert.deepEqual(await reopened.pending(),[old]);assert.equal((await reopened.cancellation()).confirmed,true);
+  assert.deepEqual(await (await OperationJournal.load(f.storage(`keep-${suffix}-${old.operationId.replaceAll("-","")}`))).pending(),[old]);
+  assert.equal(await migrateLegacyFileV2(f.options,old.operationId),"migrated");assert.equal(cancellations,2);
+  const copy=await preparePreservedOperation(f.options,old.operationId);assert.deepEqual(f.files.get(copy),edited);f.files.delete(copy);
+  await syncV2(f.options);assert.deepEqual(f.files.get("file.bin"),edited);assert.equal(f.revisions[1].payload_format,2);
 });
 test("v2 file migration resumes after cancellation response is lost",async()=>{
   const f=await fixture();f.files.set("note.md","base");await syncV2(f.options);f.files.set("note.md","legacy edit");
