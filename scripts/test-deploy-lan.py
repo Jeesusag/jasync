@@ -66,6 +66,9 @@ def main():
                 original = credential.read_bytes()
                 owner = json.loads(original)
                 port = json.loads((private / "deployment.json").read_text())["api_port"]
+                fixture = {"mode": "seed", "vault": owner["vault_id"], "device": owner["device_id"], "token": owner["token"], "url": f"http://127.0.0.1:{port}"}
+                crypto_test = ROOT / "plugin/tests/lan-restore-crypto.mjs"
+                synthetic_code = json.loads(command(["node", str(crypto_test)], input=json.dumps(fixture), capture_output=True, text=True).stdout)["code"]
                 if preflight(port, "app://obsidian.md") != 403:
                     raise RuntimeError("unconfigured origin was accepted")
                 command(compose + ["exec", "-T", "db", "psql", "-U", "jasync", "-d", "jasync", "-v", "ON_ERROR_STOP=1", "-c", "INSERT INTO vaults(id) VALUES ('10000000-0000-4000-8000-000000000099')"], env=env, stdout=subprocess.DEVNULL)
@@ -98,6 +101,11 @@ def main():
                 count = command(compose + ["exec", "-T", "db", "psql", "-U", "jasync", "-d", database, "-Atc", "SELECT count(*) FROM vaults WHERE id='10000000-0000-4000-8000-000000000099'"], env=env, capture_output=True, text=True).stdout.strip()
                 if count != "1":
                     raise RuntimeError("active or restored database differs")
+            sql = "SELECT json_build_object('salt',encode(e.salt,'base64'),'nonce',encode(e.nonce,'base64'),'ciphertext',encode(e.ciphertext,'base64'),'revision_nonce',encode(r.nonce,'base64'),'revision_ciphertext',encode(r.ciphertext,'base64')) FROM vault_recovery_envelopes e JOIN revisions r ON r.vault_id=e.vault_id WHERE r.operation_id='32000000-0000-4000-8000-000000000001'"
+            saved = json.loads(command(compose + ["exec", "-T", "db", "psql", "-U", "jasync", "-d", "jasync_restore_test", "-Atc", sql], env=env, capture_output=True, text=True).stdout)
+            b64url = lambda value: value.replace("+", "-").replace("/", "_").rstrip("=")
+            verification = {"mode": "verify", "vault": owner["vault_id"], "device": owner["device_id"], "code": synthetic_code, "nonce": saved["revision_nonce"], "ciphertext": saved["revision_ciphertext"], "envelope": {"version": 1, "vaultId": owner["vault_id"], "kdf": "argon2id-v19-m65536-t3-p1", "salt": b64url(saved["salt"]), "nonce": b64url(saved["nonce"]), "ciphertext": b64url(saved["ciphertext"])}}
+            command(["node", str(crypto_test)], input=json.dumps(verification), capture_output=True, text=True)
             invite_argv = ["invite-lan.py", "--private-dir", str(private)]
             with mock.patch.object(invite.deploy, "PROJECT", project), mock.patch.object(invite.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(invite.sys, "platform", "linux"), mock.patch.object(invite.sys, "argv", invite_argv):
                 invite.main()
