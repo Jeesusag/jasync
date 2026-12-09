@@ -74,7 +74,7 @@ export function inspectAttachmentPath(plain:Uint8Array,configDir=".obsidian"):st
 // Fast path for the exact wire layout written by encodeAttachment. Other valid
 // JSON layouts still use the compatibility parser below. The decrypted input
 // must already be authenticated; no full-size JSON or Base64 string is built.
-function decodeCanonicalAttachment(plain:Uint8Array,configDir:string,includeBytes=true):{path:string;bytes:Uint8Array<ArrayBuffer>}|null{
+function* decodeCanonicalSteps(plain:Uint8Array,configDir:string,includeBytes=true):Generator<void,{path:string;bytes:Uint8Array<ArrayBuffer>}|null,void>{
   const prefix=encoder.encode('{"version":2,"type":"attachment","path":');
   if(plain.length<prefix.length+15 || prefix.some((byte,i)=>plain[i]!==byte) || plain[prefix.length]!==0x22)return null;
   const start=prefix.length;let end=start+1;
@@ -106,9 +106,32 @@ function decodeCanonicalAttachment(plain:Uint8Array,configDir:string,includeByte
       }else{
         const decoded=decodeBase64(part,chunk/4*3,true);try{bytes.set(decoded,offset);offset+=decoded.length;}finally{decoded.fill(0);}
       }
+      yield;
     }
     if(offset!==length)throw new Error("Invalid attachment encoding");complete=true;return {path,bytes};
   }catch{throw new Error("Invalid attachment encoding");}finally{if(!complete)bytes.fill(0);}
+}
+
+function decodeCanonicalAttachment(plain:Uint8Array,configDir:string,includeBytes=true):{path:string;bytes:Uint8Array<ArrayBuffer>}|null{
+  const steps=decodeCanonicalSteps(plain,configDir,includeBytes);
+  for(;;){const result=steps.next();if(result.done)return result.value;}
+}
+
+// The authenticated plaintext is owned by decryptAttachment, so it cannot be
+// changed by a caller while this decoder yields between chunks.
+async function decodeAuthenticatedAttachment(plain:Uint8Array,configDir:string):Promise<{path:string;bytes:Uint8Array<ArrayBuffer>}>{
+  const steps=decodeCanonicalSteps(plain,configDir);let chunks=0;
+  try{
+    for(;;){
+      const result=steps.next();
+      if(result.done){
+        if(result.value)return result.value;
+        const payload=parseAttachment(plain,configDir,false);
+        try{return {path:payload.path,bytes:decodeBase64(payload.content,maxAttachmentBytes,true)};}catch{throw new Error("Invalid attachment encoding");}
+      }
+      if(++chunks%32===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
+    }
+  }finally{steps.return(null);}
 }
 
 export function decodeAttachment(plain: Uint8Array, configDir = ".obsidian"): {path: string; bytes: Uint8Array<ArrayBuffer>} {
@@ -127,5 +150,5 @@ export async function decryptAttachment(key: CryptoKey, vaultId: string, revisio
   try{nonce=decodeBase64(revision.nonce,12);ciphertext=decodeBase64(revision.ciphertext,maxPlaintextBytes+16);}catch{throw new Error("Invalid encrypted payload");}
   const context={vaultId,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind};
   const plain=revision.protocol_version===2?await openV2(key,{...context,deviceId:revision.device_id,payloadFormat:2},{version:2,nonce,ciphertext}):await open(key,context,{version:1,nonce,ciphertext});
-  try { return decodeAttachment(plain, configDir); } finally { plain.fill(0); }
+  try { return await decodeAuthenticatedAttachment(plain, configDir); } finally { plain.fill(0); }
 }

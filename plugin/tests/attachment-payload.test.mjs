@@ -67,6 +67,25 @@ test("attachment revision validates its encrypted operation context",async()=>{
   await assert.rejects(decryptAttachment(key,context.vaultId,{...revision,file_id:"40000000-0000-4000-8000-000000000002"}));
   await assert.rejects(decryptAttachment(key,context.vaultId,{...revision,kind:"delete"}));
 });
+test("authenticated attachment decoding yields while preserving exact bytes",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),bytes=Uint8Array.from({length:2*1024*1024},(_,i)=>i%251);
+  const envelope=await seal(key,context,encodeAttachment("synthetic.bin",bytes));
+  const revision={cursor:"1",file_id:context.fileId,operation_id:context.operationId,device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:Buffer.from(envelope.nonce).toString("base64"),ciphertext:Buffer.from(envelope.ciphertext).toString("base64")};
+  const original=crypto.subtle.decrypt;let yielded=false;
+  try{
+    crypto.subtle.decrypt=async function(...args){const plain=await original.apply(this,args);setTimeout(()=>{yielded=true;},0);return plain;};
+    const result=await decryptAttachment(key,context.vaultId,revision);
+    assert.equal(yielded,true);assert.equal(result.path,"synthetic.bin");assert.deepEqual(result.bytes,bytes);
+  }finally{crypto.subtle.decrypt=original;}
+});
+test("authenticated attachment decoding retains historical JSON compatibility and rejects ambiguous content",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const revisionFor=async text=>{const envelope=await seal(key,context,new TextEncoder().encode(text));return {cursor:"1",file_id:context.fileId,operation_id:context.operationId,device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:Buffer.from(envelope.nonce).toString("base64"),ciphertext:Buffer.from(envelope.ciphertext).toString("base64")};};
+  const valid=await revisionFor('{ "content": "AAE=", "path": "a.bin", "type": "attachment", "version": 2 }');
+  assert.deepEqual(await decryptAttachment(key,context.vaultId,valid),{path:"a.bin",bytes:Uint8Array.of(0,1)});
+  const invalid=await revisionFor('{"version":2,"type":"attachment","path":"a.bin","content":"AAE=","content":"AAAA"}');
+  await assert.rejects(decryptAttachment(key,context.vaultId,invalid),/Invalid attachment/);
+});
 test("rejects oversize, excluded, malformed and noncanonical payloads",()=>{
   assert.throws(()=>encodeAttachment("large.pdf",new Uint8Array(maxAttachmentBytes+1)),/size limit/);
   assert.throws(()=>encodeAttachment(".obsidian/private.pdf",new Uint8Array()));
