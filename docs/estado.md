@@ -8,6 +8,8 @@
 
 - Los mensajes locales del despliegue y del instalador de la ruta loopback ahora indican que HTTPS y el acceso desde la LAN no fueron comprobados por ese comando, sin afirmar que estén desactivados. Pasaron 31 pruebas Python; el ajuste aún no está en el servidor y no verifica la ruta TLS.
 
+- El diagnóstico local de despliegue comprueba los orígenes guardados mediante preflights a la API en loopback y verifica que un origen aleatorio no permitido sea rechazado, sin transmitir credenciales. Pasaron 32 pruebas Python y el ensayo de despliegue en Docker aislado; esto no comprueba HTTPS, WSS, todos los orígenes posibles ni el cliente físico. El cambio aún no está en el servidor.
+
 - Dos preflights adicionales a ese servidor, con `http://localhost` y `null`, también recibieron HTTP 403. Son orígenes de prueba y no identifican el que usa Obsidian. En la Mac se generó `plugin/dist/jasync` desde el código local y se comprobaron sus tres checksums; el paquete es experimental, no se ha instalado ni se han modificado las vinculaciones existentes.
 
 - La ruta temporal de la bóveda sintética anterior (`/private/tmp/jasync-obsidian-jIARk6`) ya no existe. Se preparó otra bóveda sintética independiente en `/private/tmp/jasync-lan-prueba-vr8gjr8t`, con una nota ficticia y los tres archivos del complemento verificados contra el paquete local. El usuario confirmó que activó Jasync en Obsidian; aún falta conocer el estado de vinculación que muestra y comprobar el origen de red. La bóveda es temporal y puede desaparecer. No se han modificado el almacén de secretos ni el intento pendiente de Android.

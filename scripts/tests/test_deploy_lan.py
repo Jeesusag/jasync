@@ -28,6 +28,41 @@ status = load("status_lan", "status-lan.py")
 
 
 class DeployLanTests(unittest.TestCase):
+    def test_status_checks_configured_and_unconfigured_origins_without_credentials(self):
+        seen = []
+        class Response:
+            def __init__(self, origin):
+                self.status = 204 if origin == "app://obsidian.md" else 403
+                self.origin = origin if self.status == 204 else None
+            def getheader(self, name):
+                return self.origin if name == "Access-Control-Allow-Origin" else None
+        class Connection:
+            def __init__(self, host, port, timeout):
+                self.host, self.port, self.timeout = host, port, timeout
+            def request(self, method, path, headers):
+                seen.append((self.host, self.port, method, path, headers))
+                self.origin = headers["Origin"]
+            def getresponse(self):
+                return Response(self.origin)
+            def close(self):
+                pass
+        with mock.patch.object(status.http.client, "HTTPConnection", Connection):
+            status.verify_origins(18787, ["app://obsidian.md"])
+            self.assertEqual(len(seen), 2)
+            self.assertTrue(all(item[0:4] == ("127.0.0.1", 18787, "OPTIONS", "/readyz") for item in seen))
+            self.assertTrue(all("Authorization" not in item[4] for item in seen))
+            self.assertTrue(seen[1][4]["Origin"].endswith(".invalid"))
+            with self.assertRaisesRegex(RuntimeError, "no acepta"):
+                status.verify_origins(18787, ["https://not-configured.example"])
+        class Permissive(Connection):
+            def getresponse(self):
+                result = Response(self.origin)
+                result.status, result.origin = 204, self.origin
+                return result
+        with mock.patch.object(status.http.client, "HTTPConnection", Permissive):
+            with self.assertRaisesRegex(RuntimeError, "no rechazó"):
+                status.verify_origins(18787, [])
+
     def test_status_rejects_stopped_service_without_reading_credentials(self):
         with tempfile.TemporaryDirectory() as tmp:
             private = Path(tmp) / "private"

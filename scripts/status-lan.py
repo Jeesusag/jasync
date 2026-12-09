@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Check the local Jasync LAN deployment without displaying credentials."""
 import argparse
+import http.client
 import importlib.util
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 from urllib.error import URLError
@@ -12,6 +14,24 @@ ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("jasync_deploy_status", ROOT / "scripts/deploy-lan.py")
 deploy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deploy)
+
+
+def verify_origins(api_port: int, origins: list[str]) -> None:
+    # Probe the API itself, with no credentials or proxy environment. A random
+    # unconfigured origin checks that an accidentally permissive policy fails.
+    denied = f"https://jasync-{secrets.token_hex(12)}.invalid"
+    for origin, allowed in [(value, True) for value in origins] + [(denied, False)]:
+        conn = http.client.HTTPConnection("127.0.0.1", api_port, timeout=5)
+        try:
+            conn.request("OPTIONS", "/readyz", headers={"Origin": origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization,content-type", "Connection": "close"})
+            response = conn.getresponse()
+            status, actual = response.status, response.getheader("Access-Control-Allow-Origin")
+            if allowed and (status != 204 or actual != origin):
+                raise RuntimeError("la API no acepta un origen configurado")
+            if not allowed and (status != 403 or actual is not None):
+                raise RuntimeError("la API no rechazó un origen no configurado")
+        finally:
+            conn.close()
 
 
 def main() -> None:
@@ -42,7 +62,10 @@ def main() -> None:
             raise RuntimeError("no se encontró la credencial administrativa privada")
         deploy.verify_owner(owner, state)
         deploy.verify_proxy(state)
+        origins = deploy.origin_config.read(private)
+        verify_origins(state["api_port"], origins)
     print("Base y API en ejecución; autenticación y ruta Nginx local verificadas.")
+    print(f"Política CORS local comprobada para {len(origins)} origen(es) configurado(s) y un origen no permitido.")
     print("Esta comprobación no verifica DNS, HTTPS, firewall ni acceso desde dispositivos.")
 
 
