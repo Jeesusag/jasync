@@ -34,6 +34,8 @@ import { checkInitialQueuedPathsV2 } from "../src/preflight-initial.ts";
 import { syncV2,FolderReviewRequired } from "../src/sync-engine-v2.ts";
 import { snapshotInflightV2 } from "../src/snapshot-bootstrap.ts";
 import { sealPendingEnvelope } from "../src/pending-envelope.ts";
+import { migrateLegacyOperation } from "../src/legacy-migration.ts";
+import { inspectPendingPayload } from "../src/pending-operation-version.ts";
 
 const { JASYNC_LIVE_VAULT:vault, JASYNC_LIVE_DEVICE:device, JASYNC_LIVE_TOKEN:token, JASYNC_LIVE_DEVICE_2:device2, JASYNC_LIVE_TOKEN_2:token2, JASYNC_LIVE_URL:url } = process.env;
 const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
@@ -53,11 +55,17 @@ let lost=true;
 const transport=new TransportV2(url,vault,device,token,async request=>{
   const response=await fetch(request.url,{method:request.method,headers:request.headers,body:request.body,redirect:"error"});
   const text=await response.text();
-  if(request.method==="POST" && response.ok && lost){lost=false;throw new Error("synthetic lost acknowledgement");}
+  if(request.method==="POST" && request.url.endsWith("/operations") && response.ok && lost){lost=false;throw new Error("synthetic lost acknowledgement");}
   return {status:response.status,text};
 },true);
 const guarded={submit:async item=>transport.submitConditional(item,(await transport.snapshot()).cut)};
 await transport.requireSyncCapabilities();
+const migrationJournal=await OperationJournal.load(empty()),migrationDownload=await DownloadJournal.loadV2(empty());
+const migrationOld=await sealPendingEnvelope(key,{vaultId:vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"migration.md","content":"synthetic"}'));
+await migrationJournal.enqueue(migrationOld);let archivedMigration;
+const migrationCommitter={prepare:async item=>{await inspectPendingPayload(key,vault,item,version=>assert.equal(version,1),device);},commit:async()=>{throw new Error("unexpected");}};
+assert.equal(await migrateLegacyOperation({journal:migrationJournal,download:migrationDownload,snapshot:empty(),source:transport,committer:migrationCommitter,archive:async item=>{archivedMigration={...item};},key,vaultId:vault,deviceId:device,operationId:migrationOld.operationId,isActive:()=>true}),"migrated");
+assert.deepEqual(archivedMigration,migrationOld);assert.equal((await migrationJournal.pending())[0].protocolVersion,2);
 await assert.rejects(new Uploader(journal,guarded,committer(journal)).flush());
 const reopened=await OperationJournal.load(storage);assert.deepEqual(await reopened.pending(),[op]);
 assert.deepEqual(await new Uploader(reopened,guarded,committer(reopened)).flush(),{sent:1,remaining:0});

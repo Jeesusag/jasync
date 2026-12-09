@@ -98,6 +98,22 @@ test("a failed cancellation fence write retains the original retryable queue",as
   await assert.rejects(q.pending(),/reloaded/);storage.fail=false;
   assert.deepEqual(await (await OperationJournal.load(storage)).pendingForUpload(),[op]);
 });
+test("migration fence retains legacy bytes and atomically replaces only after cancellation",async()=>{
+  const storage=new MemoryStorage(),q=await OperationJournal.load(storage),old={...op,baseRevision:"7"};
+  await q.advanceBase(old.fileId,"7");await q.enqueue(old);await q.beginMigration(old.operationId);
+  let reopened=await OperationJournal.load(storage);
+  assert.deepEqual(await reopened.cancellation(),{operation:old,confirmed:false,purpose:"migration"});
+  await assert.rejects(reopened.nextForUpload(),/Cancellation recovery/);
+  await assert.rejects(reopened.finishCancellation(old.operationId,old.fileId),/unavailable/);
+  const next={...old,operationId:"30000000-0000-4000-8000-000000000002",protocolVersion:2,payloadFormat:1};
+  await assert.rejects(reopened.replaceMigrated(old.operationId,next),/unavailable/);
+  await reopened.confirmCancellation(old.operationId);
+  await assert.rejects(reopened.replaceMigrated(old.operationId,{...next,baseRevision:"6"}),/unavailable/);
+  storage.fail=true;await assert.rejects(reopened.replaceMigrated(old.operationId,next),/disk full/);storage.fail=false;
+  reopened=await OperationJournal.load(storage);assert.deepEqual(await reopened.pending(),[old]);assert.equal((await reopened.cancellation()).confirmed,true);
+  await reopened.replaceMigrated(old.operationId,next);reopened=await OperationJournal.load(storage);
+  assert.deepEqual(await reopened.pendingForUpload(),[next]);assert.equal(await reopened.cancellation(),null);assert.equal(await reopened.confirmedBase(old.fileId),"7");
+});
 test("queue rejects duplicate top-level and nested fields without changing storage",async()=>{
   const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
   const base=JSON.stringify({version:2,pending:[op],confirmed:{},cancelling:null});

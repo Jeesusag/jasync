@@ -29,7 +29,7 @@ export function requireLegacyOperation(op:PendingOperation):asserts op is Legacy
   if(op.protocolVersion!==1)throw new Error("Version 2 operation requires an updated synchronization engine");
 }
 
-type Cancellation = { operationId:string; confirmed:boolean };
+type Cancellation = { operationId:string; confirmed:boolean; purpose?:"migration" };
 type State = { version: 2; pending: PendingOperation[]; confirmed: Record<string, string>; cancelling: Cancellation | null };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const decimal = /^(0|[1-9][0-9]{0,18})$/;
@@ -76,9 +76,9 @@ async function parse(contents: string | null): Promise<State> {
   if(current && state.cancelling!==null){
     const raw=state.cancelling;
     if(typeof raw==="string")cancelling={operationId:raw,confirmed:false};
-    else if(raw && typeof raw==="object" && !Array.isArray(raw) && Object.keys(raw).sort().join(",")==="confirmed,operationId" && typeof (raw as Cancellation).operationId==="string" && typeof (raw as Cancellation).confirmed==="boolean")cancelling={...(raw as Cancellation)};
+    else if(raw && typeof raw==="object" && !Array.isArray(raw) && (Object.keys(raw).sort().join(",")==="confirmed,operationId" || (Object.keys(raw).sort().join(",")==="confirmed,operationId,purpose" && (raw as Cancellation).purpose==="migration")) && typeof (raw as Cancellation).operationId==="string" && typeof (raw as Cancellation).confirmed==="boolean")cancelling={...(raw as Cancellation)};
     else throw new Error("Invalid cancellation intent");
-    if(!ids.has(cancelling.operationId) || !(state.pending as PendingOperation[]).some(op=>op.operationId===cancelling!.operationId && op.baseRevision==="0" && op.kind==="put"))throw new Error("Invalid cancellation intent");
+    if(!ids.has(cancelling.operationId) || !(state.pending as PendingOperation[]).some(op=>op.operationId===cancelling!.operationId && (cancelling!.purpose==="migration"?op.protocolVersion===1:op.baseRevision==="0" && op.kind==="put")))throw new Error("Invalid cancellation intent");
   }
   return {version:2,pending:state.pending as PendingOperation[],confirmed:confirmed as Record<string,string>,cancelling};
 }
@@ -116,19 +116,30 @@ export class OperationJournal {
     return this.run(async()=>{
       const op=this.state.pending.find(item=>item.operationId===operationId);
       if(!op || op.baseRevision!=="0" || op.kind!=="put")throw new Error("Initial creation unavailable");
-      if(this.state.cancelling?.operationId===operationId)return;
+      if(this.state.cancelling?.operationId===operationId && !this.state.cancelling.purpose)return;
       if(this.state.cancelling!==null)throw new Error("Another cancellation is pending");
       await this.persist({...this.state,cancelling:{operationId,confirmed:false}});
     });
   }
 
-  cancellation():Promise<{operation:PendingOperation;confirmed:boolean}|null>{
+  /** The encrypted operation must be preserved and authenticated before this fence. */
+  beginMigration(operationId:string):Promise<void>{
+    return this.run(async()=>{
+      const op=this.state.pending.find(item=>item.operationId===operationId);
+      if(!op || op.protocolVersion!==1)throw new Error("Legacy migration unavailable");
+      if(this.state.cancelling?.operationId===operationId && this.state.cancelling.purpose==="migration")return;
+      if(this.state.cancelling)throw new Error("Another cancellation is pending");
+      await this.persist({...this.state,cancelling:{operationId,confirmed:false,purpose:"migration"}});
+    });
+  }
+
+  cancellation():Promise<{operation:PendingOperation;confirmed:boolean;purpose?:"migration"}|null>{
     return this.run(async()=>{
       const intent=this.state.cancelling;
       if(!intent)return null;
       const op=this.state.pending.find(item=>item.operationId===intent.operationId);
       if(!op)throw new Error("Invalid cancellation intent");
-      return {operation:{...op},confirmed:intent.confirmed};
+      return {operation:{...op},confirmed:intent.confirmed,...(intent.purpose?{purpose:intent.purpose}:{})};
     });
   }
 
@@ -137,7 +148,7 @@ export class OperationJournal {
     return this.run(async()=>{
       const intent=this.state.cancelling;
       if(!intent || intent.operationId!==operationId)throw new Error("Cancellation intent changed");
-      if(!intent.confirmed)await this.persist({...this.state,cancelling:{operationId,confirmed:true}});
+      if(!intent.confirmed)await this.persist({...this.state,cancelling:{...intent,confirmed:true}});
     });
   }
 
@@ -145,8 +156,18 @@ export class OperationJournal {
   finishCancellation(operationId:string,fileId:string):Promise<void>{
     return this.run(async()=>{
       const intent=this.state.cancelling,op=this.state.pending.find(item=>item.operationId===operationId);
-      if(!intent?.confirmed || intent.operationId!==operationId || !op || op.fileId!==fileId)throw new Error("Confirmed cancellation unavailable");
+      if(!intent?.confirmed || intent.purpose || intent.operationId!==operationId || !op || op.fileId!==fileId)throw new Error("Confirmed cancellation unavailable");
       await this.persist({...this.state,cancelling:null,pending:this.state.pending.filter(item=>item.operationId!==operationId)});
+    });
+  }
+
+  /** Caller has verified cancellation, archived the original, and authenticated
+   * the replacement. One durable replacement keeps queue order and base. */
+  replaceMigrated(operationId:string,replacement:PendingOperationV2):Promise<void>{
+    return this.run(async()=>{
+      const intent=this.state.cancelling,index=this.state.pending.findIndex(item=>item.operationId===operationId),old=this.state.pending[index];
+      if(!intent?.confirmed || intent.purpose!=="migration" || intent.operationId!==operationId || !old || old.protocolVersion!==1 || !(await validOperation(replacement)) || replacement.protocolVersion!==2 || replacement.operationId===old.operationId || replacement.fileId!==old.fileId || replacement.baseRevision!==old.baseRevision || replacement.kind!==old.kind || this.state.pending.some(item=>item.operationId===replacement.operationId))throw new Error("Migration replacement unavailable");
+      const pending=this.state.pending.slice();pending[index]={...replacement};await this.persist({...this.state,cancelling:null,pending});
     });
   }
 

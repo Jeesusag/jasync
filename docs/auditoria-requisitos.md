@@ -16,6 +16,8 @@ Los ciclos también vuelven a consultar el corte guardado antes de intercambiar 
 
 Si una operación antigua ya fue confirmada, el ciclo experimental puede identificarla por lectura del historial y confirmar la cola tras comparar sus bytes; no reenvía la operación. Las no encontradas siguen pendientes y requieren una conversión y recuperación seguras.
 
+Existe un coordinador experimental de conversión con intención y reemplazo durable; requiere archivado verificado proporcionado por el llamador y validación completa del contenido. Sus pruebas usan un archivador simulado y no está conectado al complemento ni al flujo de transición; no se considera completada la migración.
+
 | Requisito | Estado y trabajo pendiente |
 | --- | --- |
 | RF-01, RF-12 | Parcial: inicialización, invitaciones y credenciales por dispositivo existen. El flujo experimental conserva los datos antes del canje o de su cancelación, y pruebas sintéticas recuperaron respuestas perdidas; los registros pendientes anteriores siguen siendo recuperables si se recibió la respuesta. Faltan la revisión independiente de seguridad, la durabilidad real, la compatibilidad entre versiones y la experiencia entre dispositivos físicos; un servidor inaccesible o antiguo puede impedir confirmar una cancelación. QR es opcional. Véase [ADR 006](adr/006-vinculacion-reintentable.md). |

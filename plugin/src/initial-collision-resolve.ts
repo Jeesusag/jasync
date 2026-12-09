@@ -22,6 +22,7 @@ export async function resolveInitialCollision(options:SyncEngineOptions,path:str
   const journal=await OperationJournal.load(options.storage(`out-${suffix}`));
   const catalog=new EncryptedCatalog(options.storage(`cat-${suffix}`),await options.deviceKey(options.deviceId,"catalog"),options.vaultId,options.deviceId,options.configDir);
   let intent=await journal.cancellation();
+  if(intent?.purpose==="migration")throw new Error("Legacy migration recovery required");
   if(!intent){
     const entry=(await catalog.list()).find(item=>item.path===path);if(!entry)throw new Error("Queued initial path unavailable");
     const pending=(await journal.pending()).find(item=>item.fileId===entry.fileId && item.baseRevision==="0" && item.kind==="put");
