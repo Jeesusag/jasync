@@ -67,7 +67,7 @@ Ante un fallo después de actualizar el índice de una operación ya confirmada,
 | AC-15 | Parcial: restauración Markdown, recuperación de archivos borrados y de clave sintéticas; falta reinstalación real y verificación en dispositivos. |
 | AC-16 | Pendiente: rotación y distribución de claves. |
 | AC-17 | Parcial: Compose aislado, reinicio de base y persistencia sintética en macOS; faltan actualización desde checkout limpio y verificación en servidor. |
-| AC-18 | Parcial: respaldo y restauración sintéticos hasta el esquema 013, incluidas etiquetas y reintentos versión 2 y acceso con rol limitado a bases restauradas; faltan recuperación criptográfica completa del formato nuevo, cambio de servicio y operación real. |
+| AC-18 | Parcial: respaldo y restauración sintéticos hasta el esquema 015, incluidas etiquetas, reintentos y descifrado por el cliente de una operación versión 2 con clave de prueba; se ensayó también acceso con rol limitado a bases restauradas. Faltan recuperación y distribución de la clave versión 2, cambio de servicio y operación real. |
 | AC-19 | Parcial: validación de rutas y colisiones, incluidos archivos que bloquean rutas descendientes en el inventario inicial; faltan serialización entre dispositivos, enlaces simbólicos y pruebas reales entre plataformas. |
 | AC-20 | Parcial: workflow prepara artefacto experimental con checksums; faltan ejecución remota del workflow y auditoría de secretos/dependencias. |
 | AC-21 | Pendiente: iOS/iPadOS físico, instalación y ciclo de vida. |

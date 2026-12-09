@@ -99,3 +99,5 @@ jobs:
       - name: Respaldo y restauración sintéticos
         shell: pwsh
         run: ./scripts/test-backup-restore.ps1
+      - name: Respaldo y restauración con scripts Python
+        run: sh ./scripts/test-backup-restore.sh

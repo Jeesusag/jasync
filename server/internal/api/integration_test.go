@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -280,7 +281,7 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 		t.Fatalf("revoked recovery read: %d", w.Code)
 	}
 	// A separate synthetic vault exercises the new metadata through backup.
-	v2 := syntheticV2Operation()
+	v2 := syntheticV2Operation(t)
 	s := store.Store{DB: conn}
 	if err = s.Bootstrap(ctx, v2.VaultID, v2.DeviceID, bytes.Repeat([]byte{0x65}, 32)); err != nil {
 		t.Fatal(err)
@@ -296,8 +297,25 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 	}
 }
 
-func syntheticV2Operation() store.Operation {
-	return store.Operation{VaultID: "ed000000-0000-4000-8000-000000000001", DeviceID: "ed000000-0000-4000-8000-000000000002", ID: "ed000000-0000-4000-8000-000000000003", FileID: "ed000000-0000-4000-8000-000000000004", Kind: "put", ProtocolVersion: 2, PayloadFormat: 4, CheckVaultCursor: true, Nonce: bytes.Repeat([]byte{0x61}, 12), Ciphertext: bytes.Repeat([]byte{0x62}, 16)}
+func syntheticV2Operation(t *testing.T) store.Operation {
+	t.Helper()
+	op := store.Operation{VaultID: "ed000000-0000-4000-8000-000000000001", DeviceID: "ed000000-0000-4000-8000-000000000002", ID: "ed000000-0000-4000-8000-000000000003", FileID: "ed000000-0000-4000-8000-000000000004", Kind: "put", ProtocolVersion: 2, PayloadFormat: 4, CheckVaultCursor: true, Nonce: bytes.Repeat([]byte{0x61}, 12)}
+	// Fixed key and nonce are strictly synthetic, for deterministic backup
+	// replay only. Never reuse these values in product data.
+	block, err := aes.NewCipher(bytes.Repeat([]byte{0x72}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aad, err := json.Marshal([]any{"jasync-envelope", 2, op.VaultID, op.DeviceID, op.FileID, op.ID, "0", op.Kind, op.PayloadFormat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	op.Ciphertext = gcm.Seal(nil, op.Nonce, []byte(`{"version":4,"type":"folder","action":"create","path":"synthetic-empty"}`), aad)
+	return op
 }
 
 func TestRestoredSyntheticRevision(t *testing.T) {
@@ -318,11 +336,20 @@ func TestRestoredSyntheticRevision(t *testing.T) {
 	if err = migrations.Verify(ctx, conn); err != nil {
 		t.Fatalf("restored schema verification: %v", err)
 	}
-	v2 := syntheticV2Operation()
+	v2 := syntheticV2Operation(t)
 	restoredV2 := store.Store{DB: conn}
 	versioned, err := restoredV2.RevisionFolderV4(ctx, v2.VaultID, v2.DeviceID, 1)
 	if err != nil || versioned.ProtocolVersion != 2 || versioned.PayloadFormat == nil || *versioned.PayloadFormat != v2.PayloadFormat || !bytes.Equal(versioned.Nonce, v2.Nonce) || !bytes.Equal(versioned.Ciphertext, v2.Ciphertext) {
 		t.Fatalf("restored v2 revision metadata or content differs: %v", err)
+	}
+	encodedRevision, err := json.Marshal(versioned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := exec.CommandContext(ctx, "node", "../../../plugin/tests/verify-restored-v2.mjs")
+	client.Stdin = bytes.NewReader(encodedRevision)
+	if output, err := client.CombinedOutput(); err != nil {
+		t.Fatalf("restored v2 revision failed client authentication: %v\n%s", err, output)
 	}
 	if cursor, err := restoredV2.ApplyFolderV4(ctx, v2); err != nil || cursor != 1 {
 		t.Fatalf("restored v2 retry: %d %v", cursor, err)
