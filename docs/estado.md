@@ -2,6 +2,8 @@
 
 Jasync sigue siendo experimental. No usar bóvedas reales ni exponer el servidor públicamente.
 
+- Si una operación antigua ya confirmada actualiza el índice pero falla la confirmación de la cola, la migración puede reanudar usando la base cifrada archivada antes del intento. Una prueba sintética cubre ese fallo y comprueba que la ausencia de la base archivada detiene la recuperación sin descartar la operación. No se reconstruye la base a partir del índice nuevo ni del servidor; faltan pruebas físicas y validación del flujo de transición.
+
 - La migración experimental de una operación antigua consulta el cursor remoto antes de preservar y cancelar, y vuelve a comprobarlo antes de sustituir la cola. Rechaza un cursor inferior al diario de descarga o a la base de la operación. Pruebas sintéticas cubren restauración antes y durante la cancelación y una revisión confirmada diferente con el mismo cursor; conservan los bytes y permiten reanudar al recuperar la historia original. Un cursor igual o superior no garantiza que toda la historia coincida; las consultas no son atómicas con acciones posteriores.
 
 - La migración experimental de archivos vuelve a comprobar los eventos de ruta durante la cancelación y antes de sustituir la cola. Una prueba intercaló un evento durante la respuesta del servidor y conservó la operación antigua y la intención confirmada hasta resolverlo. También se migraron borrados y movimientos sintéticos y se recuperó el contenido desde las bases archivadas. Las comprobaciones no son atómicas con el sistema de archivos; se sigue requiriendo serializar la bóveda y probar dispositivos físicos.

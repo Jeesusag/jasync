@@ -18,7 +18,7 @@ import { enqueueLocalMarkdown } from "../src/local-upload.ts";
 import { enqueuePathChange } from "../src/local-path-operation.ts";
 import { EncryptedIndex } from "../src/encrypted-index.ts";
 import { sealPendingEnvelope } from "../src/pending-envelope.ts";
-import { RevisionConflictError } from "../src/transport.ts";
+import { RevisionConflictError,CancellationConflictError } from "../src/transport.ts";
 import { migrateLegacyFileV2 } from "../src/legacy-migration-v2.ts";
 import { preparePreservedOperation } from "../src/preserved-operation.ts";
 
@@ -105,6 +105,20 @@ test("v2 file migration resumes after cancellation response is lost",async()=>{
   const pending=await OperationJournal.load(f.storage(`out-${suffix}`));assert.deepEqual(await pending.pending(),[old]);assert.equal((await pending.cancellation()).purpose,"migration");
   assert.deepEqual(await (await OperationJournal.load(f.storage(`keep-${suffix}-${old.operationId.replaceAll("-","")}`))).pending(),[old]);
   assert.equal(await migrateLegacyFileV2(f.options,old.operationId),"migrated");assert.equal(calls,2);await syncV2(f.options);assert.equal(f.files.get("note.md"),"legacy edit");
+});
+test("v2 migration resumes committed legacy recovery after queue confirmation fails",async()=>{
+  const f=await fixture();f.files.set("note.md","base");await syncV2(f.options);f.files.set("note.md","legacy edit");
+  const content=await f.key(device,"content"),indexKey=await f.key(device,"index"),catalogKey=await f.key(device,"catalog"),catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true),journal=await OperationJournal.load(f.storage(`out-${suffix}`));
+  const indexFor=async id=>new EncryptedIndex(f.storage(`idx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id),old=await enqueueLocalMarkdown(f.options.source,catalog,indexFor,journal,content,vault,"note.md",true);
+  await f.transport.submit(old);f.transport.cancelOperation=async()=>{throw new CancellationConflictError();};
+  const out=f.storage(`out-${suffix}`),replace=out.replace.bind(out);let fail=true;
+  out.replace=async value=>{const state=JSON.parse(value);if(fail && state.cancelling===null && state.confirmed[old.fileId]==="2"){fail=false;throw new Error("synthetic queue failure");}await replace(value);};
+  await assert.rejects(migrateLegacyFileV2(f.options,old.operationId),/synthetic queue failure/);
+  assert.equal((await (await indexFor(old.fileId)).get()).revision,"2");assert.deepEqual(await (await OperationJournal.load(out)).pending(),[old]);
+  const archivedBase=f.storage(`base-${suffix}-${old.operationId.replaceAll("-","")}`),savedBase=archivedBase.data;archivedBase.data=null;
+  await assert.rejects(migrateLegacyFileV2(f.options,old.operationId),/Authenticated migration base unavailable/);assert.deepEqual(await (await OperationJournal.load(out)).pending(),[old]);archivedBase.data=savedBase;
+  assert.equal(await migrateLegacyFileV2(f.options,old.operationId),"committed");
+  assert.deepEqual(await (await OperationJournal.load(out)).pending(),[]);assert.equal(f.files.get("note.md"),"legacy edit");assert.equal(f.revisions.length,2);
 });
 test("v2 migration preserves deleted and moved file bases for recovery",async()=>{
   for(const kind of ["delete","move"]){

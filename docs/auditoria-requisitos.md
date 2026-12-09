@@ -22,6 +22,8 @@ Pruebas sintéticas recuperaron la base de borrados y movimientos migrados y con
 
 La migración también rechaza un servidor cuyo cursor precede el diario local o la base en cola y vuelve a comprobarlo antes de sustituirla. Un cursor suficiente no demuestra continuidad completa del historial; faltan reconciliación de divergencias y ensayos físicos.
 
+Ante un fallo después de actualizar el índice de una operación ya confirmada, la recuperación reutiliza la base cifrada previamente archivada; si falta, conserva la cola y se detiene. La evidencia es sintética y el flujo sigue sin estar integrado en la interfaz.
+
 | Requisito | Estado y trabajo pendiente |
 | --- | --- |
 | RF-01, RF-12 | Parcial: inicialización, invitaciones y credenciales por dispositivo existen. El flujo experimental conserva los datos antes del canje o de su cancelación, y pruebas sintéticas recuperaron respuestas perdidas; los registros pendientes anteriores siguen siendo recuperables si se recibió la respuesta. Faltan la revisión independiente de seguridad, la durabilidad real, la compatibilidad entre versiones y la experiencia entre dispositivos físicos; un servidor inaccesible o antiguo puede impedir confirmar una cancelación. QR es opcional. Véase [ADR 006](adr/006-vinculacion-reintentable.md). |

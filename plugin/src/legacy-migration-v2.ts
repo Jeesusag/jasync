@@ -28,7 +28,14 @@ export async function migrateLegacyFileV2(options:SyncV2Options,operationId:stri
   const indexFor=async(id:string)=>new EncryptedIndex(storage(`idx-${suffix}-${id.replace(/-/g,"")}`),indexKey,vaultId,id,configDir);
   const committer=new OutgoingIndexer(vaultId,deviceId,contentKey,indexFor,catalog,configDir);
   return migrateLegacyOperation({journal,download,snapshot:storage(`snap-${suffix}`),source:transport,committer,guard,key:contentKey,vaultId,deviceId,operationId,isActive:options.isActive,archive:async op=>{
-    const base=op.baseRevision==="0"?undefined:await (await indexFor(op.fileId)).get();check();
+    let base=op.baseRevision==="0"?undefined:await (await indexFor(op.fileId)).get();check();
+    // The commit may have updated the live index before queue confirmation
+    // failed. Only reuse a previously archived, authenticated base; never
+    // infer the old base from a newer index or from the server.
+    if(op.baseRevision!=="0" && (!base || base.revision!==op.baseRevision)){
+      const name=`base-${suffix}-${op.operationId.replace(/-/g,"")}`;
+      base=await new EncryptedIndex(storage(name),indexKey,vaultId,op.fileId,configDir).get();check();
+    }
     if(op.baseRevision!=="0" && (!base || base.revision!==op.baseRevision))throw new Error("Authenticated migration base unavailable");
     await preserveOperation({...options,storage},op,base??undefined);check();
   }});
