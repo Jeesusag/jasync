@@ -20,7 +20,7 @@ export class IndexedPathApplier {
   }
   async apply(revision:CompatibleRevision):Promise<void>{
     if(this.busy)throw new Error("Vault application already in progress");this.busy=true;
-    try{await this.applyOne(revision);}finally{this.busy=false;}
+    try{await this.applyOne({...revision});}finally{this.busy=false;}
   }
   private async applyOne(revision:CompatibleRevision):Promise<void>{
     const operation=await openPathOperation(await this.keyFor(revision.device_id),this.vaultId,revision,this.configDir);

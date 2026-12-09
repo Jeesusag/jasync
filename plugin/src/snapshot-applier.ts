@@ -16,7 +16,8 @@ import type { CompatibleRevision } from "./transport-v2";
 export type SnapshotMaterial={path:string;content:string;format:"markdown"|"attachment";deleted:boolean};
 type Material=Omit<SnapshotMaterial,"deleted">;
 
-export async function inspectSnapshotRevision(vaultId:string,configDir:string,keyFor:(id:string)=>Promise<CryptoKey>,readRevision:(cursor:string)=>Promise<CompatibleRevision>,binaryAvailable:boolean,revision:CompatibleRevision):Promise<SnapshotMaterial>{
+export async function inspectSnapshotRevision(vaultId:string,configDir:string,keyFor:(id:string)=>Promise<CryptoKey>,readRevision:(cursor:string)=>Promise<CompatibleRevision>,binaryAvailable:boolean,input:CompatibleRevision):Promise<SnapshotMaterial>{
+  const revision={...input};
   const materialOf=async(rev:CompatibleRevision):Promise<Material>=>{
     const key=await keyFor(rev.device_id);
     try{const note=await decryptMarkdownRevision(key,vaultId,rev);return {...note,format:"markdown"};}
@@ -32,7 +33,7 @@ export async function inspectSnapshotRevision(vaultId:string,configDir:string,ke
   if(revision.kind==="delete"){
     const op=await openPathOperation(await keyFor(revision.device_id),vaultId,revision,configDir);
     if(op.type!=="delete")throw new Error("Invalid snapshot deletion");
-    const base=await readRevision(revision.base_revision);
+    const base={...await readRevision(revision.base_revision)};
     if(base.cursor!==revision.base_revision || base.file_id!==revision.file_id || base.kind!=="put")throw new Error("Snapshot deletion base unavailable");
     if(revision.protocol_version===1 && base.protocol_version===2)throw new Error("Snapshot protocol regressed");
     material=await materialOf(base);if(material.path!==op.path)throw new Error("Snapshot deletion path differs from base");deleted=true;
@@ -51,7 +52,8 @@ export class SnapshotApplier {
   constructor(vault:MarkdownVault,binary:BinaryVault|null,vaultId:string,keyFor:(id:string)=>Promise<CryptoKey>,revision:(cursor:string)=>Promise<CompatibleRevision>,indexFor:(id:string)=>Promise<EncryptedIndex>,intentFor:(id:string)=>Promise<EncryptedApplyIntent>,catalog:EncryptedCatalog,configDir:string,recognizeExisting?:(revision:CompatibleRevision,material:SnapshotMaterial)=>Promise<boolean>){
     this.vault=vault;this.binary=binary;this.vaultId=vaultId;this.keyFor=keyFor;this.revision=revision;this.indexFor=indexFor;this.intentFor=intentFor;this.catalog=catalog;this.configDir=configDir;this.recognizeExisting=recognizeExisting;
   }
-  async apply(revision:CompatibleRevision):Promise<void>{
+  async apply(input:CompatibleRevision):Promise<void>{
+    const revision={...input};
     const material=await inspectSnapshotRevision(this.vaultId,this.configDir,this.keyFor,this.revision,this.binary!==null,revision),deleted=material.deleted;
     const desired={fileId:revision.file_id,revision:revision.cursor,path:material.path,content:material.content,...(deleted?{deleted:true as const}:{})};
     validateIndexEntry(desired,revision.file_id,this.configDir);await this.catalog.checkRemote(revision.file_id,material.path);
@@ -69,7 +71,7 @@ export class SnapshotApplier {
       const expected=keys.get(key);if(expected!==undefined && path!==expected)throw new LocalConflict("Snapshot path collision");
       if(path===material.path)exists=true;
     }
-    if(exists && !deleted && !pending && material.format==="markdown" && this.recognizeExisting && await this.recognizeExisting(revision,material)){
+    if(exists && !deleted && !pending && material.format==="markdown" && this.recognizeExisting && await this.recognizeExisting({...revision},{...material})){
       await this.vault.processText(material.path,current=>{if(current!==material.content)throw new LocalConflict("Synthetic probe changed locally");return current;});
       await index.put(desired,null);await this.catalog.adopt(revision.file_id,material.path);return;
     }

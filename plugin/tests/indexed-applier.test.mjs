@@ -20,8 +20,15 @@ async function setup(){
   const catalog=()=>new EncryptedCatalog(catalogStorage,catalogKey,vaultId,deviceId);
   const applier=()=>new IndexedMarkdownApplier(v,vaultId,async()=>contentKey,async()=>index(),async()=>intent(),".obsidian",catalog());
   async function revision(cursor,base,content){const operationId=`30000000-0000-4000-8000-${cursor.padStart(12,"0")}`;const e=await seal(contentKey,{vaultId,fileId,operationId,baseRevision:base,kind:"put"},new TextEncoder().encode(JSON.stringify({version:1,path:"synthetic.md",content})));return {cursor,file_id:fileId,operation_id:operationId,device_id:deviceId,base_revision:base,kind:"put",protocol_version:1,nonce:encode(e.nonce),ciphertext:encode(e.ciphertext)};}
-  return {v,indexKey,indexStorage,intentStorage,downloadStorage,catalogStorage,index,intent,catalog,applier,revision};
+  return {v,contentKey,indexKey,indexStorage,intentStorage,downloadStorage,catalogStorage,index,intent,catalog,applier,revision};
 }
+test("markdown application captures its revision before asynchronous key lookup",async()=>{
+  const s=await setup(),revision=await s.revision("1","0","remote");let release,started;
+  const entered=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const applier=new IndexedMarkdownApplier(s.v,vaultId,async()=>{started();await gate;return s.contentKey;},async()=>s.index(),async()=>s.intent(),".obsidian",s.catalog());
+  const pending=applier.apply(revision);await entered;revision.operation_id=crypto.randomUUID();revision.cursor="2";release();await pending;
+  assert.equal(s.v.files.get("synthetic.md"),"remote");assert.equal((await s.index().get()).revision,"1");
+});
 test("encrypted index and apply intent capture inputs before asynchronous storage reads",async()=>{
   for(const mode of ["index","intent"])for(const moment of ["before-validation","during-read"]){
     const s=await setup(),storage=mode==="index"?s.indexStorage:s.intentStorage,originalRead=storage.read.bind(storage);

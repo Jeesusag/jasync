@@ -156,12 +156,13 @@ export class Downloader<T extends CompatibleRevision=RemoteRevision> {
           const page=await this.source.changes(state.cursor);
           if(page.length===0)return applied;
           if(page.length!==1 || !validCompatibleRevision(page[0]) || BigInt(page[0].cursor)!==BigInt(state.cursor)+1n)throw new Error("Invalid or missing revision");
-          revision=page[0];await this.journal.stage(revision);
+          await this.journal.stage(page[0]);
+          revision=this.journal.snapshot().inflight;
         }
         if(!revision)throw new Error("Missing staged revision");
         if(this.source.revision)await verifyStagedRevision(this.journal,{revision:cursor=>this.source.revision!(cursor),...(this.source.verifyRevision?{verifyRevision:item=>this.source.verifyRevision!(item)}:{})});
         const revisionCursor=revision.cursor;
-        await this.applier.apply(revision);
+        await this.applier.apply({...revision});
         // Applying can await storage or user-visible filesystem operations.
         // If the server was restored during that interval, retain the staged
         // revision and old checkpoint for recovery instead of advancing it.

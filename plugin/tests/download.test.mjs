@@ -7,6 +7,15 @@ class Storage {data=null; writes=0; failAt=0;async read(){return this.data;}asyn
 const source={changes:async cursor=>cursor==="0"?[revision]:[]};
 const v2={...revision,protocol_version:2,payload_format:4};
 
+test("application uses the durable revision even if the source mutates its returned object",async()=>{
+  const storage=new Storage(),journal=await DownloadJournal.load(storage),returned={...revision};let applied;
+  const remote={changes:async cursor=>cursor==="0"?[returned]:[],revision:async()=>({...revision}),verifyRevision:async item=>{
+    assert.deepEqual(item,revision);returned.operation_id="30000000-0000-4000-8000-000000000002";
+  }};
+  assert.equal(await new Downloader(journal,remote,{apply:async item=>{applied={...item};}}).drain(),1);
+  assert.deepEqual(applied,revision);assert.equal(journal.snapshot().cursor,"1");
+});
+
 test("confirmed revision anchor survives restart and rejects a divergent server",async()=>{
   for(const protocol of [1,2]){
     const storage=new Storage(),journal=protocol===1?await DownloadJournal.load(storage):await DownloadJournal.loadV2(storage),item=protocol===1?revision:v2;
