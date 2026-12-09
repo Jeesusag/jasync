@@ -8,7 +8,7 @@ Hay disponibilidad comunicada de Mac, Windows y iPhone; el iPad estará disponib
 
 | Equipo | Preparación | Ejecución |
 | --- | --- | --- |
-| Mac | Bóveda ficticia temporal y paquete preparados | Apertura y carga del complemento pendientes |
+| Mac | Bóveda ficticia temporal y paquete preparados | El usuario confirmó que abrió la bóveda y ve la nota; carga del complemento pendiente |
 | Windows | Disponible; preparar bóveda ficticia independiente | Pendiente |
 | iPhone | Disponible; preparar bóveda ficticia independiente | Pendiente |
 | iPad | Disponible más adelante | Pendiente |
@@ -17,7 +17,7 @@ Se preparó una bóveda exclusivamente ficticia en `/private/tmp/jasync-obsidian
 
 El paquete copiado corresponde al código del commit `89bc8f5`; solo sirve para la comprobación inicial de apertura. Antes de probar sincronización, preparar y verificar un paquete actualizado en bóvedas ficticias separadas de todos los dispositivos.
 
-Primera comprobación manual en Mac: en Obsidian abrir esa carpeta como una bóveda existente, verificar que solo contiene la nota ficticia, permitir complementos de la comunidad en esa bóveda y habilitar Jasync. Registrar si se carga, si aparecen sus comandos y si el reinicio conserva el estado; no vincular todavía una cuenta ni sincronizar una bóveda personal. El intento de acceso automatizado a la ventana agotó el tiempo de espera; esta comprobación sigue pendiente.
+Primera comprobación manual en Mac: el usuario confirmó que abrió la carpeta como bóveda y ve la nota ficticia. La herramienta de control no pudo acceder a la ventana, por lo que la observación procede del usuario. Sigue pendiente habilitar Jasync en esa bóveda y registrar si se carga, si aparecen sus comandos y si el reinicio conserva el estado; no vincular todavía una cuenta ni sincronizar una bóveda personal.
 
 Las pruebas cruzadas posteriores requieren un servidor de prueba aislado accesible desde los equipos, credenciales nuevas y bóvedas ficticias independientes. La preparación del servidor y los canales de red y TLS deben validarse antes de pedir que se conecten los dispositivos. No activar la barrera experimental de carpetas.
 
