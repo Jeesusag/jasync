@@ -98,6 +98,16 @@ test("a failed cancellation fence write retains the original retryable queue",as
   await assert.rejects(q.pending(),/reloaded/);storage.fail=false;
   assert.deepEqual(await (await OperationJournal.load(storage)).pendingForUpload(),[op]);
 });
+test("a pending cancellation prevents new queue mutations across restart",async()=>{
+  for(const mode of ["cancellation","migration"]){
+    const storage=new MemoryStorage(),q=await OperationJournal.load(storage);await q.enqueue(op);
+    if(mode==="cancellation")await q.beginCancellation(op.operationId);else await q.beginMigration(op.operationId);
+    const reopened=await OperationJournal.load(storage),before=storage.data,other={...op,operationId:"30000000-0000-4000-8000-000000000002",fileId:"40000000-0000-4000-8000-000000000002"};
+    await reopened.enqueue(op);assert.equal(storage.data,before);
+    await assert.rejects(reopened.enqueueBatch([op,other]),/Cancellation recovery required/);
+    assert.equal(storage.data,before);assert.deepEqual(await reopened.pending(),[op]);assert.ok(await reopened.cancellation());
+  }
+});
 test("migration fence retains legacy bytes and atomically replaces only after cancellation",async()=>{
   const storage=new MemoryStorage(),q=await OperationJournal.load(storage),old={...op,baseRevision:"7"};
   await q.advanceBase(old.fileId,"7");await q.enqueue(old);await q.beginMigration(old.operationId);

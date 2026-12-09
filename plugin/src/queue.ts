@@ -224,6 +224,7 @@ export class OperationJournal {
         if ((this.state.confirmed[op.fileId] ?? "0") !== op.baseRevision) throw new Error("Operation base is stale");
         pending.push(op);byId.set(op.operationId,op);files.add(op.fileId);changed=true;
       }
+      if(changed && this.state.cancelling)throw new Error("Cancellation recovery required before adding operations");
       if(changed)await this.persist({...this.state,pending});
     });
   }
