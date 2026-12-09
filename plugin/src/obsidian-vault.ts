@@ -2,6 +2,7 @@ import { TFile, TFolder, type Vault } from "obsidian";
 import type { MarkdownVault } from "./apply-markdown";
 import type { FolderPathEntry,FolderPathSource } from "./folder-path-check";
 import { maxAttachmentBytes } from "./attachment-payload.ts";
+import { AttachmentTooLargeError } from "./attachment-size-error.ts";
 
 /** Read-only adapter; reconciliation and mutations remain engine concerns. */
 export class ObsidianFolderPathSource implements FolderPathSource{
@@ -41,11 +42,11 @@ export class ObsidianMarkdownVault implements MarkdownVault {
   async readBinary(path:string):Promise<Uint8Array<ArrayBuffer>>{
     const file=this.vault.getAbstractFileByPath(path);if(!(file instanceof TFile))throw new Error("File is unavailable");
     const size=file.stat.size,mtime=file.stat.mtime;
-    if(size>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
+    if(size>maxAttachmentBytes)throw new AttachmentTooLargeError();
     const data=await this.vault.readBinary(file);if(file.path!==path)throw new Error("File moved during reading");
     if(this.vault.getAbstractFileByPath(path)!==file)throw new Error("File replaced during reading");
     if(file.stat.size!==size || file.stat.mtime!==mtime)throw new Error("File changed during reading");
-    if(data.byteLength>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
+    if(data.byteLength>maxAttachmentBytes)throw new AttachmentTooLargeError();
     return new Uint8Array(data);
   }
   async list():Promise<string[]>{return this.vault.getMarkdownFiles().map(file=>file.path);}

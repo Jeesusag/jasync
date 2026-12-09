@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 
 // Bundle the real adapter with a minimal API-shaped Obsidian test double.
-const compiled=await build({stdin:{contents:'export {ObsidianMarkdownVault,ObsidianFolderPathSource} from "./src/obsidian-vault.ts"; export {TFile,TFolder} from "obsidian";',resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,platform:"node",format:"esm",plugins:[{name:"fake-obsidian",setup(build){
+const compiled=await build({stdin:{contents:'export {ObsidianMarkdownVault,ObsidianFolderPathSource} from "./src/obsidian-vault.ts"; export {readAttachmentForSync} from "./src/local-attachment.ts"; export {scanAttachments} from "./src/scan-attachments.ts"; export {LocalScanReviewError} from "./src/local-scan-review.ts"; export {TFile,TFolder} from "obsidian";',resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,platform:"node",format:"esm",plugins:[{name:"fake-obsidian",setup(build){
   build.onResolve({filter:/^obsidian$/},()=>({path:"obsidian",namespace:"fake"}));
   build.onLoad({filter:/.*/,namespace:"fake"},()=>({contents:'export class TFile { constructor(path,size=0){this.path=path;this.stat={size};} } export class TFolder { constructor(path){this.path=path;} }',loader:"js"}));
 }}]});
-const {ObsidianMarkdownVault,ObsidianFolderPathSource,TFile,TFolder}=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].contents).toString("base64")}`);
+const {ObsidianMarkdownVault,ObsidianFolderPathSource,readAttachmentForSync,scanAttachments,LocalScanReviewError,TFile,TFolder}=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].contents).toString("base64")}`);
 
 test("Obsidian adapter creates nested binary files and reads their exact bytes",async()=>{
   const files=new Map(),contents=new Map();
@@ -51,6 +51,19 @@ test("Obsidian adapter rejects a replaced parent while preparing nested files",a
 test("Obsidian adapter rejects an attachment that grows beyond the limit during reading",async()=>{
   const file=new TFile("a.pdf",1),api={getAbstractFileByPath:()=>file,readBinary:async()=>new ArrayBuffer(16*1024*1024+1)};
   await assert.rejects(new ObsidianMarkdownVault(api).readBinary("a.pdf"),/size limit/);
+});
+test("Obsidian size guards reach sync review without losing other source errors",async()=>{
+  const path="synthetic.pdf",id="40000000-0000-4000-8000-000000000001",file=new TFile(path,16*1024*1024+1);
+  let reads=0;const api={getAbstractFileByPath:()=>file,readBinary:async()=>{reads++;return new ArrayBuffer(16*1024*1024+1);}};
+  const vault=new ObsidianMarkdownVault(api),source={list:async()=>[path],readBinary:path=>vault.readBinary(path)};
+  const review=error=>error instanceof LocalScanReviewError && error.issues[0].path===path && error.issues[0].reason==="too-large" && !error.message.includes(path);
+  await assert.rejects(readAttachmentForSync(source,path),review);assert.equal(reads,0);
+  const catalog={list:async()=>[{fileId:id,path}]},index=async()=>({get:async()=>({fileId:id,path,content:""})});
+  await assert.rejects(scanAttachments(source,catalog,index),review);assert.equal(reads,0);
+  file.stat.size=1;
+  await assert.rejects(readAttachmentForSync(source,path),review);assert.equal(reads,1);
+  const failure=new Error("synthetic read failure");api.readBinary=async()=>{throw failure;};
+  await assert.rejects(readAttachmentForSync(source,path),error=>error===failure);
 });
 test("Obsidian adapter rejects a replacement at the same path during reads and updates",async()=>{
   for(const mode of ["text","binary","process"]){

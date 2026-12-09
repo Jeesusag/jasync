@@ -1,7 +1,6 @@
 import { collisionKey,validateNewPortablePath } from "./paths.ts";
 import { excludedPath } from "./scan.ts";
-import { maxAttachmentBytes } from "./attachment-payload.ts";
-import type { AttachmentSource } from "./local-attachment";
+import { readAttachmentForSync,type AttachmentSource } from "./local-attachment.ts";
 import type { EncryptedCatalog } from "./catalog";
 import type { EncryptedIndex } from "./encrypted-index";
 import { equalsBase64 } from "./base64.ts";
@@ -48,7 +47,7 @@ export async function scanAttachments(source:AttachmentSource,catalog:EncryptedC
     }
     const base=await (await indexFor(entry.fileId)).get();if(!base || base.fileId!==entry.fileId || base.path!==path)throw new LocalScanReviewError("attachments",[{path,reason:"base-unavailable"}]);
     if(base.deleted)throw new LocalScanReviewError("attachments",[{path,reason:"deleted-local-file"}]);
-    const bytes=await source.readBinary(path);if(bytes.byteLength>maxAttachmentBytes)throw new LocalScanReviewError("attachments",[{path,reason:"too-large"}]);
+    const bytes=await readAttachmentForSync(source,path);
     if(!equalsBase64(bytes,base.content))modified.push(path);
   }
   for(const entry of entries){

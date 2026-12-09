@@ -6,10 +6,23 @@ import type { EncryptedIndex } from "./encrypted-index";
 import type { OperationJournal, PendingOperation } from "./queue";
 import { equalsBase64 } from "./base64.ts";
 import { LocalScanReviewError } from "./local-scan-review.ts";
+import { AttachmentTooLargeError } from "./attachment-size-error.ts";
 
 export interface AttachmentSource {
   list(): Promise<string[]>;
   readBinary(path: string): Promise<Uint8Array<ArrayBuffer>>;
+}
+
+/** Preserve unexpected source errors; translate only the explicit size signal. */
+export async function readAttachmentForSync(source:AttachmentSource,path:string):Promise<Uint8Array<ArrayBuffer>>{
+  try{
+    const bytes=await source.readBinary(path);
+    if(bytes.byteLength>maxAttachmentBytes)throw new AttachmentTooLargeError();
+    return bytes;
+  }catch(error){
+    if(error instanceof AttachmentTooLargeError)throw new LocalScanReviewError("attachments",[{path,reason:"too-large"}]);
+    throw error;
+  }
 }
 
 /** Persist an attachment revision before updating the catalog. */
@@ -33,9 +46,8 @@ export async function enqueueAttachment(source:AttachmentSource,catalog:Encrypte
   if(entry && (!base || base.fileId!==fileId || base.path!==path))throw new Error("Authenticated base unavailable");
   if(base?.deleted)throw new Error("Deleted file requires explicit restoration");
   if(!entry && base)throw new Error("Unexpected existing index");
-  const bytes=await source.readBinary(path);
+  const bytes=await readAttachmentForSync(source,path);
   validateAttachmentPath(path,configDir);
-  if(bytes.byteLength>maxAttachmentBytes)throw new LocalScanReviewError("attachments",[{path,reason:"too-large"}]);
   if(base && equalsBase64(bytes,base.content))return null;
   const plain=await encodeAttachmentAsync(path,bytes,configDir);
   let operation:PendingOperation;
