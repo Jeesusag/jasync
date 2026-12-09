@@ -38,3 +38,9 @@ if python3 "$root/scripts/restore-new-database.py" --project "$project" --compos
   printf '%s\n' 'Restore unexpectedly replaced an existing database' >&2; exit 1
 fi
 JASYNC_TEST_DATABASE_URL="$base/$target?sslmode=disable" JASYNC_RESTORE_TEST=1 go test -count=1 -run '^TestRestoredSyntheticRevision$' ./internal/api
+# The password is generated exclusively for this disposable project; pass SQL
+# through stdin and do not display the credential.
+printf "CREATE ROLE jasync_restore_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '%s';\n" "$JASYNC_TEST_PASSWORD" |
+  docker compose -p "$project" -f "$compose" exec -T db psql -U jasync_test -d postgres -v ON_ERROR_STOP=1 >/dev/null
+JASYNC_DATABASE_URL="$base/$target?sslmode=disable" go run ./cmd/jasync-admin grant-api -role jasync_restore_api
+JASYNC_TEST_DATABASE_URL="postgres://jasync_restore_api:${JASYNC_TEST_PASSWORD}@127.0.0.1:${port}/${target}?sslmode=disable" JASYNC_RESTORE_TEST=1 JASYNC_RESTORE_RESTRICTED=1 go test -count=1 -run '^TestRestoredSyntheticRevision$' ./internal/api

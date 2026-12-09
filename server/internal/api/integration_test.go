@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -286,6 +287,9 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 	if err = s.Bootstrap(ctx, v2.VaultID, v2.DeviceID, bytes.Repeat([]byte{0x65}, 32)); err != nil {
 		t.Fatal(err)
 	}
+	if err = s.SetRecovery(ctx, v2.VaultID, v2.DeviceID, syntheticV2Recovery(t, v2.VaultID)); err != nil {
+		t.Fatal(err)
+	}
 	if err = s.SetFolderCapability(ctx, v2.VaultID, v2.DeviceID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -300,9 +304,17 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 func syntheticV2Operation(t *testing.T) store.Operation {
 	t.Helper()
 	op := store.Operation{VaultID: "ed000000-0000-4000-8000-000000000001", DeviceID: "ed000000-0000-4000-8000-000000000002", ID: "ed000000-0000-4000-8000-000000000003", FileID: "ed000000-0000-4000-8000-000000000004", Kind: "put", ProtocolVersion: 2, PayloadFormat: 4, CheckVaultCursor: true, Nonce: bytes.Repeat([]byte{0x61}, 12)}
-	// Fixed key and nonce are strictly synthetic, for deterministic backup
+	// Fixed key material and nonce are strictly synthetic, for deterministic backup
 	// replay only. Never reuse these values in product data.
-	block, err := aes.NewCipher(bytes.Repeat([]byte{0x72}, 32))
+	info, err := json.Marshal([]any{"jasync-content", 1, op.VaultID, op.DeviceID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := hkdf.Key(sha256.New, bytes.Repeat([]byte{0x72}, 32), []byte("jasync-hkdf-v1"), string(info), 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := aes.NewCipher(key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,6 +328,25 @@ func syntheticV2Operation(t *testing.T) store.Operation {
 	}
 	op.Ciphertext = gcm.Seal(nil, op.Nonce, []byte(`{"version":4,"type":"folder","action":"create","path":"synthetic-empty"}`), aad)
 	return op
+}
+
+func syntheticV2Recovery(t *testing.T, vault string) store.RecoveryEnvelope {
+	t.Helper()
+	salt, nonce := bytes.Repeat([]byte{0x41}, 16), bytes.Repeat([]byte{0x42}, 12)
+	derived := argon2.IDKey(bytes.Repeat([]byte{0x43}, 32), salt, 3, 65536, 1, 32)
+	block, err := aes.NewCipher(derived)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aad, err := json.Marshal([]any{"jasync-recovery", 1, vault, store.RecoveryKDF, base64.RawURLEncoding.EncodeToString(salt)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store.RecoveryEnvelope{Version: 1, KDF: store.RecoveryKDF, Salt: salt, Nonce: nonce, Ciphertext: gcm.Seal(nil, nonce, bytes.Repeat([]byte{0x72}, 32), aad)}
 }
 
 func TestRestoredSyntheticRevision(t *testing.T) {
@@ -342,12 +373,10 @@ func TestRestoredSyntheticRevision(t *testing.T) {
 	if err != nil || versioned.ProtocolVersion != 2 || versioned.PayloadFormat == nil || *versioned.PayloadFormat != v2.PayloadFormat || !bytes.Equal(versioned.Nonce, v2.Nonce) || !bytes.Equal(versioned.Ciphertext, v2.Ciphertext) {
 		t.Fatalf("restored v2 revision metadata or content differs: %v", err)
 	}
-	encodedRevision, err := json.Marshal(versioned)
-	if err != nil {
-		t.Fatal(err)
-	}
+	server := httptest.NewServer((API{Backend: restoredV2}).Handler())
+	defer server.Close()
 	client := exec.CommandContext(ctx, "node", "../../../plugin/tests/verify-restored-v2.mjs")
-	client.Stdin = bytes.NewReader(encodedRevision)
+	client.Env = append(os.Environ(), "JASYNC_TEST_RESTORE_URL="+server.URL, "JASYNC_TEST_RESTORE_TOKEN="+base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x65}, 32)))
 	if output, err := client.CombinedOutput(); err != nil {
 		t.Fatalf("restored v2 revision failed client authentication: %v\n%s", err, output)
 	}
