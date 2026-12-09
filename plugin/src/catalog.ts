@@ -94,14 +94,21 @@ export class EncryptedCatalog {
     if(current.path!==path)throw new Error("Catalog path changed");
     await this.write(entries.filter(entry=>entry.fileId!==fileId));
   });}
-  /** Only after a confirmed cancellation and a separately verified archive. */
-  releaseCancelledFolderCreation(fileId:string,path:string):Promise<void>{return this.run(async()=>{
+  private checkCancelledFolderEntries(entries:CatalogEntry[],fileId:string,path:string):void{
     if(!this.allowFolders || !uuid.test(fileId))throw new Error("Folder catalog unavailable");
     validatePath(path,this.configDir);
-    const entries=await this.read(),current=entries.find(entry=>entry.fileId===fileId),target=collisionKey(path,this.configDir);
+    const current=entries.find(entry=>entry.fileId===fileId),target=collisionKey(path,this.configDir);
     if(entries.some(entry=>entry.fileId!==fileId && (collisionKey(entry.path,this.configDir)===target || collisionKey(entry.path,this.configDir).startsWith(target+"/"))))throw new Error("Folder path or descendants require review");
+    if(current && (current.kind!=="folder" || current.path!==path))throw new Error("Folder catalog changed");
+  }
+  /** Check without altering the catalog before requesting cancellation. */
+  checkCancelledFolderCreation(fileId:string,path:string):Promise<void>{return this.run(async()=>{
+    this.checkCancelledFolderEntries(await this.read(),fileId,path);
+  });}
+  /** Only after a confirmed cancellation and a separately verified archive. */
+  releaseCancelledFolderCreation(fileId:string,path:string):Promise<void>{return this.run(async()=>{
+    const entries=await this.read();this.checkCancelledFolderEntries(entries,fileId,path);const current=entries.find(entry=>entry.fileId===fileId);
     if(!current)return;
-    if(current.kind!=="folder" || current.path!==path)throw new Error("Folder catalog changed");
     await this.write(entries.filter(entry=>entry.fileId!==fileId));
   });}
   /** Check a move without mutating state; a replay may already be at the target. */

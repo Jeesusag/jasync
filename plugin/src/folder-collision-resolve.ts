@@ -28,14 +28,14 @@ export async function cancelCollidingFolderCreation(options:Options,approved:Rev
     const op=(await journal.pending()).find(item=>item.operationId===current.operationId);check();
     if(!op)throw new Error("Queued folder unavailable");
     if(await (await options.indexFor(op.fileId)).get())throw new Error("Folder base already exists");check();
-    await requireFree();await preserve(op);check();await requireFree();
+    await catalog.checkCancelledFolderCreation(op.fileId,path);check();await requireFree();await preserve(op);check();await requireFree();
     await journal.beginCancellation(op.operationId);check();intent=await journal.cancellation();check();
   }
   if(!intent || intent.purpose)throw new Error("Folder cancellation unavailable");
   const op=intent.operation,decoded=await openCompatibleFolderOperation(contentKey,vaultId,pendingFolderRevision(op,deviceId,"1"),config);check();
   if(op.baseRevision!=="0" || decoded.action!=="create" || decoded.path!==path)throw new Error("Folder cancellation differs");
   if(await (await options.indexFor(op.fileId)).get())throw new Error("Folder base already exists");check();
-  await preserve(op);check();await requireFree();
+  await preserve(op);check();await catalog.checkCancelledFolderCreation(op.fileId,path);check();await requireFree();
   await recoverCancellation(journal,options.transport,check);check();
   if(await (await options.indexFor(op.fileId)).get())throw new Error("Folder base already exists");check();
   await requireFree();await catalog.releaseCancelledFolderCreation(op.fileId,path);check();await requireFree();

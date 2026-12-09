@@ -114,6 +114,11 @@ test("folder collision cancellation archives ciphertext and recovers a lost resp
   await assert.rejects(cancelCollidingFolderCreation(options(),review),/requires review/);
   assert.equal(calls,0);assert.deepEqual(await journal.pending(),[local]);
   f.folders.delete("shared");
+  const child=crypto.randomUUID();await catalog.adopt(child,"shared/child.md");
+  await assert.rejects(cancelCollidingFolderCreation(options(),review),/descendants require review/);
+  assert.equal(calls,0);assert.equal(await journal.cancellation(),null);assert.deepEqual(await journal.pending(),[local]);
+  assert.equal((await catalog.list()).some(item=>item.fileId===child),true);
+  await catalog.releaseCancelledCreation(child,"shared/child.md");
   const archiveStorage=f.storage(`keep-${suffix}-${local.operationId.replaceAll("-","")}`),writeArchive=archiveStorage.replace.bind(archiveStorage);
   archiveStorage.replace=async()=>{throw new Error("synthetic archive failure");};
   await assert.rejects(cancelCollidingFolderCreation(options(),review),/archive failure/);

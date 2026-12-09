@@ -258,3 +258,13 @@ assert.deepEqual(await folderRaceQueue.pending(),[]);assert.equal(await folderRa
 const archive=await OperationJournal.load(archiveStorage(`keep-${suffix}-${localFolder.operationId.replaceAll("-","")}`));assert.deepEqual(await archive.pending(),[localFolder]);
 assert.deepEqual(await inspectPreservedFolderCreation({...collisionOptions,configDir:".obsidian"},localFolder.operationId),{operationId:localFolder.operationId,folderId:localFolder.fileId,path:"race-folder"});
 assert.equal((await transport.revision("10")).operation_id,remoteFolder.operationId);assert.deepEqual(await transport.changes("10"),[]);
+// After explicit local reconciliation, adopt the winning remote folder and keep
+// the losing encrypted creation available for later inspection.
+folderRaceVisible=true;
+const winningFolder=await transport.revision("10"),winningKey=id=>id===device2?key2:key;
+const winningReview=await inspectFolderSnapshot(vault,winningFolder,winningKey,id=>transport.revision(id),()=>true);
+const winningApplier=new FolderSnapshotApplier({vaultId:vault,source:folderRaceSource,catalog:folderRaceCatalog,indexFor:folderRaceIndex,keyFor:winningKey,readRevision:id=>transport.revision(id),isActive:()=>true});
+await winningApplier.applyReviewed(winningFolder,winningReview.proof);await winningApplier.applyReviewed(winningFolder,winningReview.proof);
+assert.equal((await folderRaceCatalog.list()).find(item=>item.fileId===remoteFolder.fileId)?.path,"race-folder");
+assert.equal((await (await folderRaceIndex(remoteFolder.fileId)).get()).revision,"10");
+assert.deepEqual(await archive.pending(),[localFolder]);
