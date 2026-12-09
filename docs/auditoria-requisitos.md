@@ -64,3 +64,5 @@ El ciclo versión 1 comprueba el inventario para creaciones pendientes también 
 El cliente versión 1 condiciona ahora cada creación al corte de inventario y exige el anuncio del servidor. Una integración HTTP/PostgreSQL con dos dispositivos sintéticos intercaló una creación y conservó la cola. La condición aún es opcional para otros clientes y requiere una transición compatible y pruebas reales.
 
 El ciclo versión 1 comprueba ahora destinos de movimientos y restauraciones y condiciona también borrados explícitos. Una prueba sintética intercaló una creación en un destino de movimiento; faltan obligatoriedad para todos los escritores, auditoría y mediciones reales de rendimiento.
+
+Los ciclos versión 1 y 2 condicionan también las ediciones de contenido y recuperan reintentos con acuse perdido en pruebas sintéticas. El servidor aún acepta ciertas escrituras sin condición y consultar el corte puede transferir una revisión completa; faltan obligatoriedad compatible y mediciones.

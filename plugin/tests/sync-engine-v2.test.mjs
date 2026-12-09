@@ -43,6 +43,14 @@ test("v2 cycle uploads files, verifies their bases and resumes incremental sync"
   assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot().cursor,"2");
   await syncV2(f.options);assert.equal(f.revisions.length,2);
 });
+test("v2 content edits use the vault cursor and retry a lost acknowledgement",async()=>{
+  const f=await fixture();f.files.set("note.md","base");await syncV2(f.options);f.files.set("note.md","edited");
+  const submit=f.transport.submitConditional;let lost=true,cutSeen;
+  f.transport.submitConditional=async(op,cut)=>{cutSeen=cut;const result=await submit(op,cut);if(lost){lost=false;throw new TypeError("lost acknowledgement");}return result;};
+  await assert.rejects(syncV2(f.options),/lost acknowledgement/);assert.equal(cutSeen,"1");assert.equal(f.revisions.length,2);
+  const journal=()=>OperationJournal.load(f.storage(`out-${suffix}`));assert.equal((await (await journal()).pending()).length,1);
+  await syncV2(f.options);assert.equal(f.revisions.length,2);assert.deepEqual(await (await journal()).pending(),[]);assert.equal(f.files.get("note.md"),"edited");
+});
 
 test("v2 cycle stages a folder snapshot and resumes only after explicit review",async()=>{
   const f=await fixture(),folderId="40000000-0000-4000-8000-000000000001",content=await f.key(device,"content"),op=await sealFolderOperationV2(content,vault,device,folderId,"0",{version:4,type:"folder",action:"create",path:"empty"});

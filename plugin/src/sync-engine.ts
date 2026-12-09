@@ -109,15 +109,14 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
   const uploader=new Uploader(journal,{submit:async op=>{
     requireLegacyOperation(op);
     const version=op.baseRevision==="0"?null:await pendingOperationVersion(contentKey,vaultId,op);check();
-    if(op.baseRevision!=="0" && version!==3)return transport.submit(op);
-    if(typeof transport.snapshot!=="function" || typeof transport.submitConditional!=="function")throw new Error("Conditional initial inventory is unavailable");
+    if(typeof transport.snapshot!=="function" || typeof transport.submitConditional!=="function")throw new Error("Conditional inventory is unavailable");
     let cut:string|null;
     if(op.baseRevision==="0")cut=await checkInitialQueuedPaths(vaultId,configDir,[op],catalog,transport,id=>options.deviceKey(id,"content"),check);
-    else{
+    else if(version===3){
       const revision={cursor:(BigInt(op.baseRevision)+1n).toString(),file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
       const change=await openPathOperation(contentKey,vaultId,revision,configDir);check();
       cut=change.type==="delete"?(await transport.snapshot()).cut:await checkQueuedTarget(vaultId,configDir,{id:op.fileId,path:change.path},catalog,transport,id=>options.deviceKey(id,"content"),check);
-    }
+    }else cut=(await transport.snapshot()).cut;
     check();
     if(cut===null)throw new Error("Initial inventory cut unavailable");
     return transport.submitConditional(op,cut);

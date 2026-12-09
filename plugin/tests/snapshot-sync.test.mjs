@@ -114,6 +114,15 @@ test("a competing creation at a move destination preserves the queued move",asyn
   assert.deepEqual(await (await OperationJournal.load(out)).pending(),pending);assert.equal(b.vault.files.get("new.md"),"original");
 });
 
+test("content edits use a vault cursor and recover a lost acknowledgement",async()=>{
+  const {clients,revisions}=await setup(),[a]=clients;a.vault.files.set("note.md","base");await syncMarkdown(a.options);
+  a.vault.files.set("note.md","edited");const submit=a.transport.submitConditional;let lost=true,cutSeen;
+  a.transport.submitConditional=async(op,cut)=>{cutSeen=cut;const cursor=await submit(op,cut);if(lost){lost=false;throw new TransportError(503);}return cursor;};
+  await assert.rejects(syncMarkdown(a.options),TransportError);assert.equal(cutSeen,"1");assert.equal(revisions.length,2);
+  const out=a.options.storage(`out-${devices[0].replaceAll("-","")}`);assert.equal((await (await OperationJournal.load(out)).pending()).length,1);
+  await syncMarkdown(a.options);assert.equal(revisions.length,2);assert.deepEqual(await (await OperationJournal.load(out)).pending(),[]);assert.equal(a.vault.files.get("note.md"),"edited");
+});
+
 test("snapshot reconstructs latest files, moves and tombstones, resumes failures and catches concurrent changes",async()=>{
   const {clients,revisions}=await setup(),[a,b]=clients;
   a.vault.files.set("old.md","old");a.vault.files.set("deleted.md","preserve base");a.vault.files.set("binary.bin",Uint8Array.of(0,128,255));
