@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -16,6 +17,67 @@ import (
 	"jasync/server/internal/store"
 	"jasync/server/migrations"
 )
+
+func TestTypeScriptDivergentHistoriesWithPostgres(t *testing.T) {
+	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires isolated PostgreSQL and Node 24")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	control, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.Close()
+	vault, device := "da000000-0000-4000-8000-000000000001", "da000000-0000-4000-8000-000000000002"
+	token := make([]byte, 32)
+	if _, err = rand.Read(token); err != nil {
+		t.Fatal(err)
+	}
+	servers := make([]*httptest.Server, 0, 2)
+	for i := 0; i < 2; i++ {
+		random := make([]byte, 8)
+		if _, err = rand.Read(random); err != nil {
+			t.Fatal(err)
+		}
+		schema := "jasync_divergence_" + hex.EncodeToString(random)
+		quoted := pgx.Identifier{schema}.Sanitize()
+		if _, err = control.Exec(ctx, "CREATE SCHEMA "+quoted); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, e := control.Exec(context.Background(), "DROP SCHEMA "+quoted+" CASCADE"); e != nil {
+				t.Errorf("remove isolated schema: %v", e)
+			}
+		}()
+		config, e := pgxpool.ParseConfig(url)
+		if e != nil {
+			t.Fatal(e)
+		}
+		config.ConnConfig.RuntimeParams["search_path"] = schema
+		pool, e := pgxpool.NewWithConfig(ctx, config)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer pool.Close()
+		if e = migrations.Apply(ctx, pool); e != nil {
+			t.Fatal(e)
+		}
+		s := store.Store{DB: pool}
+		if e = s.Bootstrap(ctx, vault, device, token); e != nil {
+			t.Fatal(e)
+		}
+		server := httptest.NewServer((API{Backend: s}).Handler())
+		defer server.Close()
+		servers = append(servers, server)
+	}
+	cmd := exec.CommandContext(ctx, "node", "../../../plugin/tests/live-divergent-history.mjs")
+	cmd.Env = append(os.Environ(), "JASYNC_LIVE_VAULT="+vault, "JASYNC_LIVE_DEVICE="+device, "JASYNC_LIVE_TOKEN="+base64.RawURLEncoding.EncodeToString(token), "JASYNC_LIVE_URL="+servers[0].URL, "JASYNC_ALTERNATE_URL="+servers[1].URL)
+	if output, e := cmd.CombinedOutput(); e != nil {
+		t.Fatalf("divergent synthetic histories failed: %v\n%s", e, output)
+	}
+}
 
 func TestTypeScriptV2EnvelopeWithPostgres(t *testing.T) {
 	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
