@@ -60,6 +60,16 @@ test("Obsidian adapter rejects a replacement at the same path during reads and u
     assert.equal(applied,false);
   }
 });
+test("Obsidian adapter rejects detected changes to a file during reading",async()=>{
+  for(const mode of ["text","binary"])for(const field of ["mtime","size"]){
+    const file=new TFile("synthetic.md",1);file.stat.mtime=100;
+    const change=()=>{file.stat[field]++;};
+    const api={getAbstractFileByPath:()=>file,read:async()=>{change();return "a";},readBinary:async()=>{change();return Uint8Array.of(1).buffer;}};
+    const vault=new ObsidianMarkdownVault(api);
+    if(mode==="text")await assert.rejects(vault.readText(file.path),/changed during reading/);
+    else await assert.rejects(vault.readBinary(file.path),/changed during reading/);
+  }
+});
 test("folder path adapter includes files and folders and rejects unknown entries",async()=>{
   let items=[new TFolder("/"),new TFolder("empty"),new TFile("empty/file.md")];
   const source=new ObsidianFolderPathSource({getAllLoadedFiles:()=>items});

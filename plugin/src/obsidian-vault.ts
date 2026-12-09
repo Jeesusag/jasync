@@ -40,9 +40,11 @@ export class ObsidianMarkdownVault implements MarkdownVault {
   async listBinary():Promise<string[]>{return this.vault.getFiles().map(file=>file.path);}
   async readBinary(path:string):Promise<Uint8Array<ArrayBuffer>>{
     const file=this.vault.getAbstractFileByPath(path);if(!(file instanceof TFile))throw new Error("File is unavailable");
-    if(file.stat.size>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
+    const size=file.stat.size,mtime=file.stat.mtime;
+    if(size>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
     const data=await this.vault.readBinary(file);if(file.path!==path)throw new Error("File moved during reading");
     if(this.vault.getAbstractFileByPath(path)!==file)throw new Error("File replaced during reading");
+    if(file.stat.size!==size || file.stat.mtime!==mtime)throw new Error("File changed during reading");
     if(data.byteLength>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
     return new Uint8Array(data);
   }
@@ -50,9 +52,11 @@ export class ObsidianMarkdownVault implements MarkdownVault {
   async readText(path:string):Promise<string>{
     const file=this.vault.getAbstractFileByPath(path);
     if(!(file instanceof TFile))throw new Error("File is unavailable");
+    const size=file.stat.size,mtime=file.stat.mtime;
     const text=await this.vault.read(file);
     if(file.path!==path)throw new Error("File moved during reading");
     if(this.vault.getAbstractFileByPath(path)!==file)throw new Error("File replaced during reading");
+    if(file.stat.size!==size || file.stat.mtime!==mtime)throw new Error("File changed during reading");
     return text;
   }
   async processText(path: string, fn: (current:string)=>string): Promise<void> {
