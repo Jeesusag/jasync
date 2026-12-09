@@ -32,3 +32,12 @@ test("upload waits for a matching remote revision to finish applying",async()=>{
   hold.release();assert.equal(await receiving,1);
   assert.deepEqual(await new Uploader(journal,{submit:async()=>{sends++;return "1";}}).flush(),{sent:0,remaining:0});assert.equal(sends,0);
 });
+test("a cancellation arriving during remote application keeps the revision staged",async()=>{
+  const journal=await OperationJournal.load(new Storage());await journal.enqueue(op);
+  const incoming=await DownloadJournal.load(new Storage()),hold=gate();let applied=0;
+  const remote={...revision,file_id:"40000000-0000-4000-8000-000000000002",operation_id:"30000000-0000-4000-8000-000000000002"};
+  const downloader=new Downloader(incoming,{changes:async cursor=>cursor==="0"?[remote]:[]},new CoordinatedApplier({apply:async()=>{applied++;hold.enter();await hold.waiting;}},journal));
+  const receiving=downloader.drain();await hold.entered;await journal.beginCancellation(op.operationId);hold.release();
+  await assert.rejects(receiving,/Cancellation recovery/);assert.equal(applied,1);assert.equal(incoming.snapshot().cursor,"0");assert.deepEqual(incoming.snapshot().inflight,remote);
+  assert.equal(await journal.confirmedBase(remote.file_id),"0");assert.deepEqual(await journal.pending(),[op]);
+});

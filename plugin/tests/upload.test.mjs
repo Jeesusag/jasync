@@ -80,6 +80,14 @@ test("an upload already in flight cannot clear an operation after the fence is s
   await assert.rejects(reopened.pendingForUpload(),/Cancellation recovery/);
 });
 
+test("a cancellation for another operation preserves an in-flight acknowledgement",async()=>{
+  const storage=new Storage(),journal=await OperationJournal.load(storage),other={...op,operationId:"30000000-0000-4000-8000-000000000002",fileId:"40000000-0000-4000-8000-000000000002"};
+  await journal.enqueueBatch([op,other]);let started,release;const entered=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const sending=new Uploader(journal,{submit:async()=>{started();await gate;return "1";}}).flush();
+  await entered;await journal.beginCancellation(other.operationId);release();await assert.rejects(sending,/Cancellation recovery/);
+  const reopened=await OperationJournal.load(storage);assert.deepEqual(await reopened.pending(),[op,other]);assert.equal((await reopened.cancellation()).operation.operationId,other.operationId);
+});
+
 test("large queue resumes exact remaining operations after a lost acknowledgement",async()=>{
   const storage=new Storage(),journal=await OperationJournal.load(storage);
   const operations=Array.from({length:150},()=>({...op,operationId:crypto.randomUUID(),fileId:crypto.randomUUID()}));

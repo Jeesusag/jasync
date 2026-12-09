@@ -234,7 +234,7 @@ export class OperationJournal {
       if (!validCursor(revision) || revision === "0") throw new Error("Invalid confirmation");
       const op = this.state.pending.find(item => item.operationId === operationId);
       if (!op) throw new Error("Unknown pending operation");
-      if(this.state.cancelling?.operationId===operationId)throw new Error("Cancellation recovery required before confirmation");
+      if(this.state.cancelling)throw new Error("Cancellation recovery required before confirmation");
       if (BigInt(revision) <= BigInt(op.baseRevision)) throw new Error("Invalid confirmation");
       await this.persist({...this.state, pending: this.state.pending.filter(item => item.operationId !== operationId), confirmed: {...this.state.confirmed, [op.fileId]: revision}});
     });
@@ -253,6 +253,7 @@ export class OperationJournal {
   /** Record an applied remote base without ever discarding a pending local edit. */
   advanceBase(fileId:string,revision:string):Promise<void>{
     return this.run(async()=>{
+      if(this.state.cancelling)throw new Error("Cancellation recovery required before advancing a base");
       if(!uuid.test(fileId) || !validCursor(revision) || revision==="0")throw new Error("Invalid remote base");
       if(this.state.pending.some(item=>item.fileId===fileId))throw new Error("Local operation pending");
       const current=this.state.confirmed[fileId]??"0";
