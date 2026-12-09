@@ -25,6 +25,7 @@ test("a stalled handshake closes and retries without reviving stale timers",asyn
   assert.equal(sockets[0].closed,true);assert.equal(callbacks[1].delay,1000);
   callbacks[1].fn();await tick();assert.equal(sockets.length,2);assert.equal(callbacks[2].delay,10000);
   callbacks[0].fn();assert.equal(sockets[1].closed,false);
+  sockets[0].onclose({});assert.equal(callbacks.length,3);
   sockets[1].onopen({});sockets[1].onmessage({data:'{"type":"ready"}'});assert.ok(cleared.includes(3));
   callbacks[2].fn();assert.equal(sockets[1].closed,false);live.stop();
 });

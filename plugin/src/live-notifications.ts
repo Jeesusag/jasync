@@ -30,7 +30,7 @@ export class LiveNotifications {
   }
   private clearHandshake():void{this.handshakeGeneration++;if(this.handshakeTimer!==null){this.clearTimer(this.handshakeTimer);this.handshakeTimer=null;}}
   private retry(generation:number):void{
-    if(!this.running || generation!==this.generation || this.timer!==null)return;
+    if(!this.running || generation!==this.generation || this.timer!==null || this.socket!==null)return;
     const base=Math.min(60000,1000*2**Math.min(this.failures++,6));
     const delay=Math.round(base*(0.75+0.5*this.random()));
     const retryGeneration=++this.retryGeneration,timer=this.setTimer(()=>{
@@ -65,7 +65,7 @@ export class LiveNotifications {
         this.hint();
       };
       socket.onerror=()=>socket.close();
-      socket.onclose=()=>{ticket=null;if(this.socket===socket){this.clearHandshake();this.socket=null;}this.retry(generation);};
+      socket.onclose=()=>{ticket=null;if(this.socket!==socket)return;this.clearHandshake();this.socket=null;this.retry(generation);};
     }catch(error){
       if(!this.running || generation!==this.generation)return;
       if(error instanceof TransportError && (error.status===401 || error.status===403)){this.stop();this.fatal();return;}
