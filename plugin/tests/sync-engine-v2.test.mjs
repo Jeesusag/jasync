@@ -1,4 +1,5 @@
 import test from "node:test";
+import { withVaultOperation } from "../src/vault-operation-lease.ts";
 import assert from "node:assert/strict";
 import { syncV2,FolderReviewRequired } from "../src/sync-engine-v2.ts";
 import { syncMarkdown } from "../src/sync-engine.ts";
@@ -49,6 +50,8 @@ test("separate engine and migration calls cannot concurrently open the same devi
   const wait=new Promise(resolve=>{unblock=resolve;}),entered=new Promise(resolve=>{started=resolve;});
   f.transport.requireSyncCapabilities=async()=>{started();await wait;throw new Error("synthetic preflight failure");};
   const first=syncV2(f.options);await entered;
+  let probeStarted=false;
+  await assert.rejects(withVaultOperation(vault,device,async()=>{probeStarted=true;}),/Vault operation already in progress/);assert.equal(probeStarted,false);
   await assert.rejects(syncV2({...f.options}),/Vault operation already in progress/);
   await assert.rejects(syncMarkdown({...f.options}),/Vault operation already in progress/);
   await assert.rejects(migrateLegacyFileV2({...f.options},crypto.randomUUID()),/Vault operation already in progress/);
@@ -57,6 +60,8 @@ test("separate engine and migration calls cannot concurrently open the same devi
   await assert.rejects(syncV2(other.options),/other device reached preflight/);
   unblock();await assert.rejects(first,/synthetic preflight failure/);
   f.transport.requireSyncCapabilities=async()=>{throw new Error("lease released");};await assert.rejects(syncV2(f.options),/lease released/);
+  await assert.rejects(withVaultOperation(vault,device,async()=>{await assert.rejects(syncMarkdown(f.options),/Vault operation already in progress/);throw new Error("probe failed");}),/probe failed/);
+  await assert.rejects(syncV2(f.options),/lease released/);
 });
 test("v2 initial snapshot recognizes only an unchanged probe with matching local evidence",async()=>{
   for(const mode of ["valid","edited","missing-proof","different-anchor"]){

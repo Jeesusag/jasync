@@ -8,3 +8,9 @@ export function claimVaultOperation(vaultId:string,deviceId:string):()=>void{
   active.add(key);let released=false;
   return ()=>{if(!released){released=true;active.delete(key);}};
 }
+
+/** Release the shared in-process exclusion even if the operation fails. */
+export async function withVaultOperation<T>(vaultId:string,deviceId:string,operation:()=>Promise<T>):Promise<T>{
+  const release=claimVaultOperation(vaultId,deviceId);
+  try{return await operation();}finally{release();}
+}

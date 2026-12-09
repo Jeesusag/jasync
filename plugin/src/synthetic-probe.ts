@@ -14,11 +14,15 @@ import type { KeySession } from "./key-session";
 import type { Transport } from "./transport";
 import type { MarkdownVault } from "./apply-markdown";
 import { recordSyntheticProbeProof } from "./synthetic-probe-recognition";
+import { withVaultOperation } from "./vault-operation-lease";
 
 function b64(bytes:Uint8Array):string {let raw="";for(let i=0;i<bytes.length;i+=0x8000)raw+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(raw);}
 
 /** One-file proof only: the guard refuses to touch any other vault path. */
 export async function runSyntheticProbe(vault:Vault,link:DeviceLink,keys:KeySession,transport:Transport):Promise<string> {
+  return withVaultOperation(link.vaultId,link.deviceId,()=>runProbe(vault,link,keys,transport));
+}
+async function runProbe(vault:Vault,link:DeviceLink,keys:KeySession,transport:Transport):Promise<string> {
   if(!keys.isUnlocked)throw new Error("Recovery key is locked");
   const directory=`${vault.configDir}/plugins/jasync`,device=link.deviceId.replace(/-/g,"");
   const storage=(prefix:string)=>new ObsidianJournalStorage(vault.adapter,directory,prefix);
