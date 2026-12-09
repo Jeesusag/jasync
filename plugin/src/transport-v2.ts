@@ -89,6 +89,15 @@ export class TransportV2 {
     if(page.items.length===0 && page.next_after!=="")throw new Error("Invalid server response");
     return {cut:page.cut,items:page.items as CompatibleRevision[],nextAfter:page.next_after};
   }
+  /** Older servers fall back only on HTTP 404, not on authorization errors. */
+  async vaultCursor():Promise<string>{
+    const response=await this.call("GET","cursor");
+    if(response.status===404)return (await this.snapshot()).cut;
+    if(response.status<200 || response.status>=300)throw new TransportError(response.status);
+    const value=this.parsed(response.text,1024);
+    if(response.status!==200 || !value || typeof value!=="object" || Array.isArray(value) || Object.keys(value).join(",")!=="cursor" || !validCursor((value as Record<string,unknown>).cursor))throw new Error("Invalid server response");
+    return (value as {cursor:string}).cursor;
+  }
   async history(fileId:string,before="0"):Promise<CompatibleRevision[]>{
     if(!uuid.test(fileId) || !validCursor(before))throw new Error("Invalid history request");
     const response=await this.call("GET",`files/${fileId}/revisions?before=${before}`);

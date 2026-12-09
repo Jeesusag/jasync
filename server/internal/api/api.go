@@ -70,6 +70,7 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/vaults/{vault}/folder-mode", deviceCapabilities.wrap(a.folderMode))
 	mux.HandleFunc("GET /v1/vaults/{vault}/changes", bulk.wrap(a.changes))
 	mux.HandleFunc("GET /v1/vaults/{vault}/snapshot", bulk.wrap(a.snapshot))
+	mux.HandleFunc("GET /v1/vaults/{vault}/cursor", bulk.wrap(a.vaultCursor))
 	mux.HandleFunc("GET /v1/vaults/{vault}/recovery", recovery.wrap(a.getRecovery))
 	mux.HandleFunc("PUT /v1/vaults/{vault}/recovery", recovery.wrap(a.setRecovery))
 	mux.HandleFunc("GET /v1/vaults/{vault}/revisions/{cursor}", bulk.wrap(a.revision))
@@ -77,9 +78,10 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/vaults/{vault}/files/{file}/revisions", bulk.wrap(a.history))
 	folderBackend, _ := a.Backend.(folderRevisionBackend)
 	folderEvent, _ := a.Backend.(folderEventBackend)
+	folderCursor, _ := a.Backend.(folderCursorBackend)
 	folderAPI := a
 	_, folderAPI.cursorPrecondition = a.Backend.(interface{ SupportsVaultCursorPrecondition() })
-	folderAPI.Backend = folderRevisionAdapter{Backend: a.Backend, folder: folderBackend, event: folderEvent}
+	folderAPI.Backend = folderRevisionAdapter{Backend: a.Backend, folder: folderBackend, event: folderEvent, cursor: folderCursor}
 	folderAPI.folderProtocol = true
 	mux.HandleFunc("POST /v2/vaults/{vault}/ws-ticket", tickets.wrap(folderAPI.issueEventTicket))
 	mux.HandleFunc("GET /v2/vaults/{vault}/events", streams.wrap(folderAPI.eventStream))
@@ -88,6 +90,7 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("GET /v2/vaults/{vault}/operations/{operation}/cancel", cancellations.wrap(folderAPI.verifyCancellation))
 	mux.HandleFunc("GET /v2/vaults/{vault}/changes", bulk.wrap(folderAPI.changes))
 	mux.HandleFunc("GET /v2/vaults/{vault}/snapshot", bulk.wrap(folderAPI.snapshot))
+	mux.HandleFunc("GET /v2/vaults/{vault}/cursor", bulk.wrap(folderAPI.vaultCursor))
 	mux.HandleFunc("GET /v2/vaults/{vault}/revisions/{cursor}", bulk.wrap(folderAPI.revision))
 	mux.HandleFunc("GET /v2/vaults/{vault}/revisions/{cursor}/digest", bulk.wrap(folderAPI.revisionDigest))
 	mux.HandleFunc("GET /v2/vaults/{vault}/files/{file}/revisions", bulk.wrap(folderAPI.history))
@@ -175,6 +178,32 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 
 type snapshotBackend interface {
 	SnapshotPage(context.Context, string, string, *int64, *string) (int64, []store.Revision, error)
+}
+
+type cursorBackend interface {
+	VaultCursor(context.Context, string, string) (int64, error)
+}
+
+func (a API) vaultCursor(w http.ResponseWriter, r *http.Request) {
+	device, ok := a.device(w, r)
+	if !ok {
+		return
+	}
+	backend, ok := a.Backend.(cursorBackend)
+	if !ok {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	cursor, err := backend.VaultCursor(r.Context(), r.PathValue("vault"), device)
+	if err != nil {
+		recoveryError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(struct {
+		Cursor int64 `json:"cursor,string"`
+	}{cursor})
 }
 
 func (a API) snapshot(w http.ResponseWriter, r *http.Request) {

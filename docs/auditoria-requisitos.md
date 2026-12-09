@@ -66,3 +66,5 @@ El cliente versión 1 condiciona ahora cada creación al corte de inventario y e
 El ciclo versión 1 comprueba ahora destinos de movimientos y restauraciones y condiciona también borrados explícitos. Una prueba sintética intercaló una creación en un destino de movimiento; faltan obligatoriedad para todos los escritores, auditoría y mediciones reales de rendimiento.
 
 Los ciclos versión 1 y 2 condicionan también las ediciones de contenido y recuperan reintentos con acuse perdido en pruebas sintéticas. El servidor aún acepta ciertas escrituras sin condición y consultar el corte puede transferir una revisión completa; faltan obligatoriedad compatible y mediciones.
+
+Una consulta autenticada compacta evita transferir revisiones para leer el cursor en ediciones y borrados cuando el servidor la implementa; existe compatibilidad por snapshot solo ante 404. Los inventarios de destinos siguen completos y faltan mediciones en dispositivos reales.

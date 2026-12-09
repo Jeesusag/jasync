@@ -30,6 +30,14 @@ test("legacy conditional writes require capability and send the authenticated cu
   assert.equal(await t.submitConditional(mutable,"0"),"1");assert.equal(calls[1].headers["Jasync-If-Vault-Cursor"],"0");assert.equal(JSON.parse(calls[1].body).file_id,op.fileId);
   mutable.fileId=op.fileId;conflict=true;await assert.rejects(t.submitConditional(mutable,"0"),RevisionConflictError);
 });
+test("compact cursor read is strict and only falls back on an absent endpoint",async()=>{
+  let response={status:200,text:'{"cursor":"7"}'},calls=[];
+  const t=new Transport("https://example.test",vault,token,async r=>{calls.push(r.url);return r.url.endsWith("/cursor")?response:{status:200,text:'{"cut":"0","items":[],"next_after":""}'};},false,device);
+  assert.equal(await t.vaultCursor(),"7");assert.equal(calls.length,1);
+  for(const text of ['{"cursor":"01"}','{"cursor":"1","cursor":"1"}','{"cursor":"1","other":0}']){response={status:200,text};await assert.rejects(t.vaultCursor(),/Invalid server response/);}
+  response={status:401,text:"unauthorized"};calls=[];await assert.rejects(t.vaultCursor(),TransportError);assert.equal(calls.length,1);
+  response={status:404,text:"not found"};calls=[];assert.equal(await t.vaultCursor(),"0");assert.equal(calls.length,2);
+});
 test("ambiguous revision acknowledgements never confirm queued operations",async()=>{
   const storage={data:null,async read(){return this.data;},async replace(value){this.data=value;}};
   const journal=await OperationJournal.load(storage);await journal.enqueue(op);

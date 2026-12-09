@@ -189,6 +189,9 @@ func TestFolderPairingHTTPWithEnabledFence(t *testing.T) {
 			t.Fatalf("v2 read %s: %d", path, w.Code)
 		}
 	}
+	if w := call(http.MethodGet, base+"/cursor", nil); w.Code != http.StatusOK || w.Body.String() != "{\"cursor\":\"1\"}\n" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("v2 cursor read: %d %s", w.Code, w.Body.String())
+	}
 	for _, method := range []string{http.MethodPost, http.MethodGet} {
 		if w := call(method, base+"/operations/"+cancelID+"/cancel", nil); w.Code != http.StatusNoContent {
 			t.Fatalf("v2 cancellation %s: %d", method, w.Code)

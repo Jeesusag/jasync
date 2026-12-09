@@ -178,6 +178,10 @@ export class Transport {
       if(result.status!==200 || result.text.length>1024)throw new Error("Invalid folder mode response");
       try{return parseFlatJson(result.text);}catch{throw new Error("Invalid folder mode response");}
     }
+    if(method==="GET" && endpoint==="cursor"){
+      if(result.status!==200 || result.text.length>1024)throw new Error("Invalid server response");
+      try{return parseFlatJson(result.text);}catch{throw new Error("Invalid server response");}
+    }
     if(method==="GET" && result.status!==200)throw new Error("Invalid server response");
     // An ambiguous acknowledgement must never clear durable work. The
     // current API returns HTTP 200 and exactly one canonical cursor field.
@@ -305,6 +309,14 @@ export class Transport {
     }
     if(page.items.length===0 && page.next_after!=="")throw new Error("Invalid server response");
     return {cut:page.cut,items:page.items as RemoteRevision[],nextAfter:page.next_after};
+  }
+  /** An old server may lack the compact endpoint; only HTTP 404 falls back. */
+  async vaultCursor():Promise<string>{
+    let value:unknown;
+    try{value=await this.call("GET","cursor");}
+    catch(error){if(error instanceof TransportError && error.status===404)return (await this.snapshot()).cut;throw error;}
+    if(!value || typeof value!=="object" || Array.isArray(value) || Object.keys(value).join(",")!=="cursor" || !validCursor((value as Record<string,unknown>).cursor))throw new Error("Invalid server response");
+    return (value as {cursor:string}).cursor;
   }
   async revision(id:string):Promise<RemoteRevision> {
     if(!validCursor(id) || id==="0")throw new Error("Invalid revision");

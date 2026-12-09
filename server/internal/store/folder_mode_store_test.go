@@ -46,11 +46,20 @@ func TestFolderAwareRevisionTransactionsEnforceModeAndCapability(t *testing.T) {
 	if _, err = s.Apply(ctx, op); err != nil {
 		t.Fatal(err)
 	}
+	if cursor, err := s.VaultCursor(ctx, vault, device); err != nil || cursor != 1 {
+		t.Fatalf("legacy cursor: %d %v", cursor, err)
+	}
 	if _, err = pool.Exec(ctx, `UPDATE vaults SET folder_v4_enabled=true WHERE id=$1`, vault); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.Apply(ctx, op); !errors.Is(err, ErrFolderMode) {
 		t.Fatalf("legacy retry allowed: %v", err)
+	}
+	if _, err = s.VaultCursor(ctx, vault, device); !errors.Is(err, ErrFolderMode) {
+		t.Fatalf("legacy cursor after activation: %v", err)
+	}
+	if cursor, err := s.VaultCursorFolderV4(ctx, vault, device); err != nil || cursor != 1 {
+		t.Fatalf("v4 cursor: %d %v", cursor, err)
 	}
 	_, err = pool.Exec(ctx, `INSERT INTO revisions(vault_id,cursor,file_id,base_cursor,device_id,operation_id,kind,protocol_version,nonce,ciphertext) VALUES($1,2,$2,0,$3,$4,'put',1,$5,$6)`, vault, "e9000000-0000-4000-8000-000000000051", device, "e9000000-0000-4000-8000-000000000052", make([]byte, 12), make([]byte, 16))
 	if err == nil {
@@ -162,6 +171,9 @@ func TestFolderAwareRevisionTransactionsEnforceModeAndCapability(t *testing.T) {
 	}
 	if _, err = s.ChangesFolderV4(ctx, vault, device, 0, 1); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("revoked v4 read: %v", err)
+	}
+	if _, err = s.VaultCursorFolderV4(ctx, vault, device); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("revoked cursor: %v", err)
 	}
 	if active, err := s.DeviceActiveFolderV4(ctx, vault, device); err != nil || active {
 		t.Fatalf("revoked v4 event eligibility: %t %v", active, err)

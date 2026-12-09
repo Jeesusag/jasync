@@ -121,9 +121,9 @@ export async function syncV2(options:SyncV2Options):Promise<void>{
     if(op.protocolVersion!==2){if(op.baseRevision==="0")throw new Error("Initial creation requires protocol 2");return transport.submit(op);}
     let cut:string|null=null;
     if(op.baseRevision==="0")cut=await checkInitialQueuedPathsV2(vaultId,configDir,[op],catalog,transport,keyFor,check);
-    else if(op.payloadFormat===3){const change=await openPathOperation(contentKey,vaultId,pendingRevision(op),configDir);check();cut=change.type==="delete"?(await transport.snapshot()).cut:await checkQueuedTargetV2(vaultId,configDir,{id:op.fileId,path:change.path,folder:false},catalog,transport,keyFor,check);}
-    else if(op.payloadFormat===4){const change=await openCompatibleFolderOperation(contentKey,vaultId,pendingRevision(op) as CompatibleFolderRevision,configDir);check();cut=change.action==="delete"?(await transport.snapshot()).cut:await checkQueuedTargetV2(vaultId,configDir,{id:op.fileId,path:change.path,folder:true},catalog,transport,keyFor,check);}
-    else cut=(await transport.snapshot()).cut;
+    else if(op.payloadFormat===3){const change=await openPathOperation(contentKey,vaultId,pendingRevision(op),configDir);check();cut=change.type==="delete"?(typeof transport.vaultCursor==="function"?await transport.vaultCursor():(await transport.snapshot()).cut):await checkQueuedTargetV2(vaultId,configDir,{id:op.fileId,path:change.path,folder:false},catalog,transport,keyFor,check);}
+    else if(op.payloadFormat===4){const change=await openCompatibleFolderOperation(contentKey,vaultId,pendingRevision(op) as CompatibleFolderRevision,configDir);check();cut=change.action==="delete"?(typeof transport.vaultCursor==="function"?await transport.vaultCursor():(await transport.snapshot()).cut):await checkQueuedTargetV2(vaultId,configDir,{id:op.fileId,path:change.path,folder:true},catalog,transport,keyFor,check);}
+    else cut=typeof transport.vaultCursor==="function"?await transport.vaultCursor():(await transport.snapshot()).cut;
     check();
     if(cut===null)throw new Error("Initial inventory cut unavailable");
     return transport.submitConditional(op,cut);

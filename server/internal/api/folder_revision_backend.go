@@ -22,6 +22,9 @@ type folderRevisionBackend interface {
 type folderEventBackend interface {
 	DeviceActiveFolderV4(context.Context, string, string) (bool, error)
 }
+type folderCursorBackend interface {
+	VaultCursorFolderV4(context.Context, string, string) (int64, error)
+}
 
 var errFolderBackendUnavailable = errors.New("folder revision backend unavailable")
 
@@ -29,6 +32,14 @@ type folderRevisionAdapter struct {
 	Backend
 	folder folderRevisionBackend
 	event  folderEventBackend
+	cursor folderCursorBackend
+}
+
+func (a folderRevisionAdapter) VaultCursor(ctx context.Context, v, d string) (int64, error) {
+	if a.cursor == nil {
+		return 0, errFolderBackendUnavailable
+	}
+	return a.cursor.VaultCursorFolderV4(ctx, v, d)
 }
 
 func (a folderRevisionAdapter) DeviceActive(ctx context.Context, v, d string) (bool, error) {

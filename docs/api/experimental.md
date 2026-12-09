@@ -28,6 +28,8 @@ Salvo salud y las rutas de vinculación, las rutas requieren `Authorization: Bea
 
   Los ciclos actuales también incluyen el cursor al enviar ediciones de contenido; el servidor no lo exige aún para todas las operaciones.
 
+- `GET /v1/vaults/{vault}/cursor` y `GET /v2/vaults/{vault}/cursor` devuelven solo el cursor actual tras comprobar dispositivo y modo bajo el bloqueo de bóveda. No devuelven revisiones y la respuesta no se almacena en caché. Los clientes recurren al snapshot únicamente si el endpoint no existe (404); otros errores detienen la operación. Esta lectura puntual no sustituye el inventario autenticado necesario para comparar rutas.
+
   En esquemas con migración 014, la base también rechaza las inserciones de esos formatos que omitan el cursor o indiquen uno distinto al estado bloqueado de la bóveda. La barrera no acredita que se haya revisado el contenido cifrado ni protege de alteraciones privilegiadas del esquema.
 - El lector experimental del complemento exige HTTP 200, nombres literales `devices`, `device_id` y `folder_v4`, identificadores canónicos estrictamente ordenados, un máximo de 1000 entradas y que figure su propio dispositivo. Rechaza campos duplicados o adicionales, identificadores repetidos y otros tipos; admite espacios y ambos órdenes de campos dentro de cada dispositivo. Es un corte informativo, no demuestra por sí solo que el servidor haya incluido a todos ni impide altas o cambios posteriores.
 - `GET /v1/vaults/{vault}/changes?after=0`: devuelve revisiones ordenadas posteriores al cursor. Por ahora cada página contiene como máximo una revisión para limitar memoria; el cliente debe continuar desde el cursor devuelto hasta una página vacía.

@@ -347,6 +347,24 @@ paths:
         '401': {description: Credencial inválida o revocada}
         '429': {description: Límite de autenticación o solicitudes simultáneas}
         '503': {description: Servicio no disponible}
+  /v1/vaults/{vault}/cursor:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    get:
+      description: Devuelve solo el cursor actual tras comprobar el dispositivo y el modo de protocolo.
+      responses:
+        '200':
+          description: Cursor actual sin contenido de revisiones; no debe almacenarse en caché.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [cursor]
+                properties:
+                  cursor: {$ref: '#/components/schemas/Cursor'}
+        '401': {description: Credencial inválida o revocada}
+        '503': {description: Servicio no disponible o modo de protocolo incompatible}
   /v1/vaults/{vault}/snapshot:
     parameters:
       - $ref: '#/components/parameters/Vault'
@@ -555,6 +573,24 @@ paths:
         '401': {description: Credencial inválida o revocada}
         '429': {description: Límite de autenticación o solicitudes simultáneas}
         '503': {description: Servicio no disponible}
+  /v2/vaults/{vault}/cursor:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    get:
+      description: Devuelve solo el cursor actual tras comprobar el dispositivo y el modo de carpetas.
+      responses:
+        '200':
+          description: Cursor actual sin contenido de revisiones; no debe almacenarse en caché.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [cursor]
+                properties:
+                  cursor: {$ref: '#/components/schemas/Cursor'}
+        '401': {description: Credencial inválida, revocada o sin capacidad}
+        '503': {description: Servicio no disponible o modo de protocolo incompatible}
   /v2/vaults/{vault}/snapshot:
     description: Ruta experimental; exige modo de carpetas activo y declaración positiva del dispositivo.
     parameters:

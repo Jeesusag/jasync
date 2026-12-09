@@ -115,8 +115,8 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
     else if(version===3){
       const revision={cursor:(BigInt(op.baseRevision)+1n).toString(),file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext};
       const change=await openPathOperation(contentKey,vaultId,revision,configDir);check();
-      cut=change.type==="delete"?(await transport.snapshot()).cut:await checkQueuedTarget(vaultId,configDir,{id:op.fileId,path:change.path},catalog,transport,id=>options.deviceKey(id,"content"),check);
-    }else cut=(await transport.snapshot()).cut;
+      cut=change.type==="delete"?(typeof transport.vaultCursor==="function"?await transport.vaultCursor():(await transport.snapshot()).cut):await checkQueuedTarget(vaultId,configDir,{id:op.fileId,path:change.path},catalog,transport,id=>options.deviceKey(id,"content"),check);
+    }else cut=typeof transport.vaultCursor==="function"?await transport.vaultCursor():(await transport.snapshot()).cut;
     check();
     if(cut===null)throw new Error("Initial inventory cut unavailable");
     return transport.submitConditional(op,cut);

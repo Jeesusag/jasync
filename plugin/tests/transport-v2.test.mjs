@@ -94,6 +94,14 @@ test("v2 validates snapshot cuts, ordering and history identity",async()=>{
   value=[{...revision,file_id:"40000000-0000-4000-8000-000000000002"}];await assert.rejects(t.history(op.fileId));
   value=[revision];await assert.rejects(t.history(op.fileId,"1"));
 });
+test("v2 compact cursor read is strict and falls back only on 404",async()=>{
+  let response={status:200,text:'{"cursor":"4"}'},calls=[];
+  const t=new TransportV2("https://example.test",vault,device,token,async r=>{calls.push(r.url);return r.url.endsWith("/cursor")?response:{status:200,text:'{"cut":"0","items":[],"next_after":""}'};});
+  assert.equal(await t.vaultCursor(),"4");assert.equal(calls.length,1);
+  for(const text of ['{"cursor":"01"}','{"cursor":"1","cursor":"1"}','{"cursor":"1","extra":true}']){response={status:200,text};await assert.rejects(t.vaultCursor(),/Invalid server response/);}
+  response={status:403,text:""};calls=[];await assert.rejects(t.vaultCursor());assert.equal(calls.length,1);
+  response={status:404,text:""};calls=[];assert.equal(await t.vaultCursor(),"0");assert.equal(calls.length,2);
+});
 
 test("v2 cancellation requires advertised support and readback",async()=>{
   const calls=[];let mode="ok";

@@ -250,6 +250,9 @@ func TestHTTPWithPostgresSyntheticClients(t *testing.T) {
 		}
 	}
 	w := request(http.MethodGet, "/v1/vaults/"+v+"/changes?after=0", tokens[1], nil)
+	if cursor := request(http.MethodGet, "/v1/vaults/"+v+"/cursor", tokens[1], nil); cursor.Code != http.StatusOK || cursor.Body.String() != "{\"cursor\":\"1\"}\n" || cursor.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("legacy cursor read: %d %s", cursor.Code, cursor.Body.String())
+	}
 	if w.Code != http.StatusOK {
 		t.Fatalf("read: %d", w.Code)
 	}
