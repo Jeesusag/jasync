@@ -1,5 +1,6 @@
 import test from "node:test";
 import { withVaultOperation } from "../src/vault-operation-lease.ts";
+import { KeySession } from "../src/key-session.ts";
 import assert from "node:assert/strict";
 import { syncV2,FolderReviewRequired } from "../src/sync-engine-v2.ts";
 import { syncMarkdown } from "../src/sync-engine.ts";
@@ -62,6 +63,22 @@ test("separate engine and migration calls cannot concurrently open the same devi
   f.transport.requireSyncCapabilities=async()=>{throw new Error("lease released");};await assert.rejects(syncV2(f.options),/lease released/);
   await assert.rejects(withVaultOperation(vault,device,async()=>{await assert.rejects(syncMarkdown(f.options),/Vault operation already in progress/);throw new Error("probe failed");}),/probe failed/);
   await assert.rejects(syncV2(f.options),/lease released/);
+});
+test("both engines stop after the key session changes during network preflight",async()=>{
+  for(const sync of [syncMarkdown,syncV2]){
+    const f=await fixture(),session=new KeySession();let envelope;
+    const recovery={storeRecovery:async value=>{envelope=value;},recovery:async()=>envelope};
+    const code=await session.prepare(vault);await session.publish(code,recovery);f.options.isActive=session.activeFor(vault);
+    let resume,signal;const paused=new Promise(resolve=>{resume=resolve;}),entered=new Promise(resolve=>{signal=resolve;});
+    f.transport.requireSyncCapabilities=async()=>{signal();await paused;};
+    const running=sync(f.options);await entered;
+    const before=new Map([...f.stores].map(([name,store])=>[name,store.data]));
+    session.lock();await session.unlock(code,vault,recovery);resume();
+    await assert.rejects(running,/Sync session closed/);
+    assert.equal(f.revisions.length,0);assert.equal(f.files.size,0);
+    assert.deepEqual(new Map([...f.stores].map(([name,store])=>[name,store.data])),before);
+    session.lock();
+  }
 });
 test("v2 initial snapshot recognizes only an unchanged probe with matching local evidence",async()=>{
   for(const mode of ["valid","edited","missing-proof","different-anchor"]){
