@@ -80,6 +80,23 @@ test("both engines stop after the key session changes during network preflight",
     session.lock();
   }
 });
+test("both engines retain a committed operation when its acknowledgement outlives the key session",async()=>{
+  for(const sync of [syncMarkdown,syncV2]){
+    const f=await fixture(),session=new KeySession();let envelope;
+    const recovery={storeRecovery:async value=>{envelope=value;},recovery:async()=>envelope};
+    const code=await session.prepare(vault);await session.publish(code,recovery);f.options.isActive=session.activeFor(vault);
+    await sync(f.options);f.files.set("synthetic.md","synthetic edit");
+    let resume,signal;const paused=new Promise(resolve=>{resume=resolve;}),entered=new Promise(resolve=>{signal=resolve;});
+    const submit=f.transport.submitConditional;let sent;
+    f.transport.submitConditional=async(op,cut)=>{sent={...op};const cursor=await submit(op,cut);signal();await paused;return cursor;};
+    const running=sync(f.options);await entered;assert.equal(f.revisions.length,1);
+    session.lock();await session.unlock(code,vault,recovery);resume();await assert.rejects(running,/Sync session closed/);
+    const outgoing=await OperationJournal.load(f.storage(`out-${suffix}`)),pending=await outgoing.pending();
+    assert.equal(pending.length,1);assert.deepEqual(pending[0],sent);assert.equal(f.files.get("synthetic.md"),"synthetic edit");
+    f.options.isActive=session.activeFor(vault);f.transport.submitConditional=submit;await sync(f.options);
+    assert.equal(f.revisions.length,1);assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[]);session.lock();
+  }
+});
 test("v2 initial snapshot recognizes only an unchanged probe with matching local evidence",async()=>{
   for(const mode of ["valid","edited","missing-proof","different-anchor"]){
     const f=await fixture(),id=crypto.randomUUID(),path=`jasync-test-${id}.md`,content="Nota sintética de prueba de Jasync.\n",key=await f.key(device,"content");
