@@ -10,6 +10,7 @@ import { LocalConflict } from "./apply-markdown.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { collisionKey } from "./paths.ts";
 import { preserveLocalSnapshot,preserveOperation } from "./preserved-operation.ts";
+import { claimVaultOperation } from "./vault-operation-lease.ts";
 import type { SyncEngineOptions } from "./sync-engine";
 import type { PendingOperation } from "./queue";
 import type { RemoteRevision } from "./transport";
@@ -42,12 +43,16 @@ async function preserveQueuedConflict(options:SyncEngineOptions,revision:RemoteR
   try{await applier.apply(revision);return copy;}
   catch(error){
     if(!(error instanceof LocalConflict))throw error;
-    const currentCopy=await preserveLocalConflict(options);return `${copy}, ${currentCopy}`;
+    const currentCopy=await runPreserveLocalConflict(options);return `${copy}, ${currentCopy}`;
   }
 }
 
 /** Explicitly preserve the local text before accepting an authenticated remote edit. */
 export async function preserveLocalConflict(options:SyncEngineOptions):Promise<string>{
+  const release=claimVaultOperation(options.vaultId,options.deviceId);
+  try{return await runPreserveLocalConflict(options);}finally{release();}
+}
+async function runPreserveLocalConflict(options:SyncEngineOptions):Promise<string>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   check();const suffix=options.deviceId.replace(/-/g,"");
   const incoming=await DownloadJournal.load(options.storage(`in-${suffix}`)),revision=incoming.snapshot().inflight;

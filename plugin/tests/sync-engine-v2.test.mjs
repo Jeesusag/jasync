@@ -23,6 +23,9 @@ import { sealPendingEnvelope } from "../src/pending-envelope.ts";
 import { RevisionConflictError,CancellationConflictError } from "../src/transport.ts";
 import { migrateLegacyFileV2 } from "../src/legacy-migration-v2.ts";
 import { preparePreservedOperation } from "../src/preserved-operation.ts";
+import { preserveLocalConflict } from "../src/resolve-conflict.ts";
+import { copyRemoteAttachmentForReview,prepareQueuedAttachmentForReview,preserveAttachmentConflict } from "../src/resolve-attachment-conflict.ts";
+import { preparePathReview } from "../src/review-path-operation.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001",suffix=device.replaceAll("-","");
 class Storage{data=null;async read(){return this.data;}async replace(value){this.data=value;}}
@@ -49,6 +52,7 @@ test("separate engine and migration calls cannot concurrently open the same devi
   await assert.rejects(syncV2({...f.options}),/Vault operation already in progress/);
   await assert.rejects(syncMarkdown({...f.options}),/Vault operation already in progress/);
   await assert.rejects(migrateLegacyFileV2({...f.options},crypto.randomUUID()),/Vault operation already in progress/);
+  for(const review of [preserveLocalConflict,copyRemoteAttachmentForReview,prepareQueuedAttachmentForReview,preserveAttachmentConflict,preparePathReview])await assert.rejects(review({...f.options}),/Vault operation already in progress/);
   const other=await fixture();other.options.deviceId="20000000-0000-4000-8000-000000000002";other.transport.requireSyncCapabilities=async()=>{throw new Error("other device reached preflight");};
   await assert.rejects(syncV2(other.options),/other device reached preflight/);
   unblock();await assert.rejects(first,/synthetic preflight failure/);

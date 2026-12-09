@@ -14,6 +14,7 @@ import type { PathOperation } from "./path-operation";
 import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
 import { maxAttachmentBytes } from "./attachment-payload.ts";
 import { preserveOperation } from "./preserved-operation.ts";
+import { claimVaultOperation } from "./vault-operation-lease.ts";
 
 type QueuedReview={queued:boolean;queuedCopy?:string;queuedKind?:string};
 export type PathReview=({type:"delete";path:string}|{type:"move";from:string;path:string;copy:string}|{type:"restore";path:string;copy:string})&QueuedReview;
@@ -70,6 +71,10 @@ async function preserveQueued(options:SyncEngineOptions,revision:RemoteRevision,
 
 /** Inspect an authenticated staged path operation without altering existing files. */
 export async function preparePathReview(options:SyncEngineOptions):Promise<PathReview>{
+  const release=claimVaultOperation(options.vaultId,options.deviceId);
+  try{return await runPreparePathReview(options);}finally{release();}
+}
+async function runPreparePathReview(options:SyncEngineOptions):Promise<PathReview>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   check();const suffix=options.deviceId.replace(/-/g,"");
   const incoming=await DownloadJournal.load(options.storage(`in-${suffix}`)),revision=incoming.snapshot().inflight;

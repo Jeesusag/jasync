@@ -30,6 +30,12 @@ test("a newer human edit during conflict resolution is never overwritten",async(
   const vault={allPaths:()=>[...files.keys()],createText:async(path,text)=>{files.set(path,text);},processText:async(path,fn)=>{files.set(path,"newer human edit");files.set(path,fn(files.get(path)));}};
   let serverFirst=first,serverSecond=second;
   const options={vaultId,deviceId,configDir:".obsidian",source,vault,storage,deviceKey,isActive:()=>true,transport:{revision:async cursor=>cursor==="1"?serverFirst:cursor==="2"?serverSecond:serverRevision}};
+  const readRevision=options.transport.revision;let unblock,started;
+  const gate=new Promise(resolve=>{unblock=resolve;}),entered=new Promise(resolve=>{started=resolve;});
+  options.transport.revision=async()=>{started();await gate;throw new Error("synthetic interrupted review");};
+  const firstReview=preserveLocalConflict(options);await entered;
+  await assert.rejects(preserveLocalConflict({...options}),/Vault operation already in progress/);
+  unblock();await assert.rejects(firstReview,/synthetic interrupted review/);options.transport.revision=readRevision;
   const completedSnapshot=storage(`snap-${suffix}`).data;
   storage(`snap-${suffix}`).data=JSON.stringify({version:1,cut:"1",after:"",inflight:first,done:false,finished:false,cut_anchor:null});
   await assert.rejects(preserveLocalConflict(options),/Snapshot must be recovered/);

@@ -14,6 +14,7 @@ import type { PendingOperation } from "./queue";
 import type { RemoteRevision } from "./transport";
 import { encodeBase64 as b64 } from "./base64.ts";
 import { preserveLocalSnapshot,preserveOperation } from "./preserved-operation.ts";
+import { claimVaultOperation } from "./vault-operation-lease.ts";
 
 function equal(a:Uint8Array,b:Uint8Array):boolean{return a.length===b.length && a.every((value,index)=>value===b[index]);}
 async function ensureCopy(options:SyncEngineOptions,path:string,bytes:Uint8Array<ArrayBuffer>):Promise<void>{
@@ -31,6 +32,10 @@ async function ensureCopy(options:SyncEngineOptions,path:string,bytes:Uint8Array
 
 /** Export a staged remote revision without modifying an existing local file. */
 export async function copyRemoteAttachmentForReview(options:SyncEngineOptions):Promise<{copy:string;path:string}>{
+  const release=claimVaultOperation(options.vaultId,options.deviceId);
+  try{return await runCopyRemoteAttachmentForReview(options);}finally{release();}
+}
+async function runCopyRemoteAttachmentForReview(options:SyncEngineOptions):Promise<{copy:string;path:string}>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   check();const binary=options.binary;if(!binary)throw new Error("Binary adapter unavailable");
   const suffix=options.deviceId.replace(/-/g,""),download=await DownloadJournal.load(options.storage(`in-${suffix}`));
@@ -52,6 +57,10 @@ export async function copyRemoteAttachmentForReview(options:SyncEngineOptions):P
 
 /** Preserve a queued edit and stage its competing remote version for review. */
 export async function prepareQueuedAttachmentForReview(options:SyncEngineOptions):Promise<{copy:string;path:string;queuedCopy:string}>{
+  const release=claimVaultOperation(options.vaultId,options.deviceId);
+  try{return await runPrepareQueuedAttachmentForReview(options);}finally{release();}
+}
+async function runPrepareQueuedAttachmentForReview(options:SyncEngineOptions):Promise<{copy:string;path:string;queuedCopy:string}>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   check();const binary=options.binary;if(!binary?.reviewOnly)throw new Error("Review-only binary adapter required");
   const suffix=options.deviceId.replace(/-/g,""),download=await DownloadJournal.load(options.storage(`in-${suffix}`));
@@ -116,12 +125,16 @@ async function preserveQueuedAttachment(options:SyncEngineOptions,revision:Remot
   try{await applier.apply(revision);return copy;}
   catch(error){
     if(!(error instanceof LocalConflict))throw error;
-    const currentCopy=await preserveAttachmentConflict(options);return `${copy}, ${currentCopy}`;
+    const currentCopy=await runPreserveAttachmentConflict(options);return `${copy}, ${currentCopy}`;
   }
 }
 
 /** Preserve local bytes before accepting the staged authenticated revision. */
 export async function preserveAttachmentConflict(options:SyncEngineOptions):Promise<string>{
+  const release=claimVaultOperation(options.vaultId,options.deviceId);
+  try{return await runPreserveAttachmentConflict(options);}finally{release();}
+}
+async function runPreserveAttachmentConflict(options:SyncEngineOptions):Promise<string>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   check();const binary=options.binary;if(!binary)throw new Error("Atomic binary adapter unavailable");
   const suffix=options.deviceId.replace(/-/g,""),download=await DownloadJournal.load(options.storage(`in-${suffix}`));

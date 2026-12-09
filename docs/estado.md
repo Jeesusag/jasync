@@ -2,6 +2,10 @@
 
 Jasync sigue siendo experimental. No usar bóvedas reales ni exponer el servidor públicamente.
 
+- La exclusión por bóveda y dispositivo dentro del proceso también cubre la resolución manual de notas, revisión de adjuntos y preparación de cambios de ruta. Pruebas mantienen un ciclo o revisión en espera y comprueban que otra acción no abra los diarios hasta que termine; las recuperaciones internas anidadas siguen funcionando. Otras acciones manuales y procesos o ventanas separados aún necesitan coordinación.
+
+- En macOS 27.2.1 con Obsidian 1.13.7, el usuario informó que abrió una bóveda ficticia, vio la nota, activó Jasync y ejecutó el comando de estado, que mostró «dispositivo sin vincular»; el archivo de complementos habilitados de esa bóveda contiene `jasync`. No se pudo observar la interfaz mediante la herramienta de control. El reinicio y la sincronización real entre dispositivos siguen pendientes; el paquete de esa bóveda corresponde al commit `89bc8f5`.
+
 - Los ciclos versión 1 y 2 y la migración explícita de archivos impiden que otra de esas operaciones abra simultáneamente sus diarios para la misma bóveda y dispositivo dentro del mismo proceso JavaScript. Una prueba cubre instancias independientes, protocolos cruzados, otra identidad y liberación tras error. No es un bloqueo entre procesos o ventanas independientes, ni cubre todas las acciones manuales y eventos; sigue siendo necesario serializar la actividad de la bóveda.
 
 - La migración experimental de un adjunto conservó sus bytes nuevos y la base binaria cifrada en una prueba sintética. Otra prueba hizo fallar el archivado del ciphertext y verificó que no se solicitara la cancelación y que la operación continuara en cola; al recuperar almacenamiento, la migración pudo reintentarse. No son pruebas en Obsidian ni en dispositivos físicos.
