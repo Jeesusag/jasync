@@ -24,6 +24,15 @@ func TestQuotaConfiguration(t *testing.T) {
 	}
 }
 
+func TestInvalidOriginsStopStartupBeforeDatabaseAccess(t *testing.T) {
+	t.Setenv("JASYNC_ALLOWED_ORIGIN", "app://obsidian.md,*")
+	t.Setenv("JASYNC_DATABASE_URL", "")
+	t.Setenv("JASYNC_DATABASE_URL_FILE", "")
+	if err := run(); err == nil || err.Error() != "invalid allowed origin" {
+		t.Fatalf("invalid origins did not stop startup: %v", err)
+	}
+}
+
 func TestReadinessRequiresSchemaVerification(t *testing.T) {
 	for _, tc := range []struct {
 		err    error
