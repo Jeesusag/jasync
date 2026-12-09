@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { decodeAttachment, decryptAttachment, encodeAttachment, encodeAttachmentAsync, inspectAttachmentPath, maxAttachmentBytes } from "../src/attachment-payload.ts";
 import { open, seal } from "../src/crypto.ts";
 
@@ -18,6 +19,15 @@ test("asynchronous attachment encoding yields and captures bytes before external
   const encoded=await encodeAttachmentAsync("synthetic.bin",bytes);
   assert.equal(yielded,true);assert.deepEqual(encoded,expected);
   await assert.rejects(encodeAttachmentAsync("synthetic.bin",new Uint8Array(maxAttachmentBytes+1)),/size limit/);
+});
+test("in-place attachment snapshot preserves wire bytes at chunk and maximum boundaries",async()=>{
+  const path="prueba/á.bin",prefix=JSON.stringify({version:2,type:"attachment",path,content:""}).slice(0,-2);
+  for(const size of [24575,24576,24577,maxAttachmentBytes-1,maxAttachmentBytes]){
+    const bytes=Uint8Array.from({length:size},(_,i)=>(i*73+19)&255);
+    const expected=createHash("sha256").update(prefix).update(Buffer.from(bytes).toString("base64")).update('"}').digest("hex");
+    const encoded=await encodeAttachmentAsync(path,bytes),actual=createHash("sha256").update(encoded).digest("hex");
+    assert.equal(actual,expected,`size ${size}`);encoded.fill(0);bytes.fill(0);
+  }
 });
 test("attachment encoding and decoding work without native Uint8Array Base64",async()=>{
   const original=Object.getOwnPropertyDescriptor(Uint8Array.prototype,"toBase64");

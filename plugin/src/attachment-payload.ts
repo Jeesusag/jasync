@@ -28,9 +28,14 @@ function* encodeAttachmentSteps(path:string,bytes:Uint8Array,configDir:string):G
   if(length>maxPlaintextBytes)throw new Error("Encoded attachment exceeds size limit");
   const plain=new Uint8Array(length);let completed=false;
   try{
+    // Base64 expands the payload: its unused output tail can hold a snapshot
+    // of the input. Each encoded chunk must stop before the next unread byte.
+    const inputOffset=length-2-bytes.byteLength;plain.set(bytes,inputOffset);
+    const captured=plain.subarray(inputOffset,inputOffset+bytes.byteLength);
     plain.set(prefix);let offset=prefix.length;const chunk=3*8192;
-    for(let start=0;start<bytes.length;start+=chunk){
-      const encoded=encodeBase64(bytes.subarray(start,Math.min(start+chunk,bytes.length)));
+    for(let start=0;start<captured.length;start+=chunk){
+      const end=Math.min(start+chunk,captured.length),encoded=encodeBase64(captured.subarray(start,end));
+      if(end<captured.length && offset+encoded.length>inputOffset+end)throw new Error("Attachment encoding overlap");
       if(typeof encoder.encodeInto==="function"){
         const result=encoder.encodeInto(encoded,plain.subarray(offset));
         if(result.read!==encoded.length || result.written!==encoded.length)throw new Error("Attachment encoding length differs");
@@ -55,10 +60,10 @@ export function encodeAttachment(path:string,bytes:Uint8Array,configDir=".obsidi
 /** Capture the input before yielding so an external owner cannot alter it. */
 export async function encodeAttachmentAsync(path:string,bytes:Uint8Array,configDir=".obsidian"):Promise<Uint8Array<ArrayBuffer>>{
   validateAttachmentPath(path,configDir);if(bytes.byteLength>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
-  const captured=bytes.slice(),steps=encodeAttachmentSteps(path,captured,configDir);let chunks=0;
+  const steps=encodeAttachmentSteps(path,bytes,configDir);let chunks=0;
   try{
     for(;;){const result=steps.next();if(result.done)return result.value;if(++chunks%32===0)await new Promise<void>(resolve=>setTimeout(resolve,0));}
-  }finally{steps.return(undefined as never);captured.fill(0);}
+  }finally{steps.return(undefined as never);}
 }
 
 /** Parse only after the caller has authenticated and decrypted the envelope. */
