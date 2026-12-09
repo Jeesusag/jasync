@@ -6,7 +6,7 @@
 
 - Con Node 24.23.0 en macOS se repitieron 588 pruebas del complemento, tipos, compilación e integración con API y PostgreSQL temporal después de los cambios recientes; el proyecto de base se retiró. Esto no demuestra comportamiento de WebView, dispositivos físicos ni restauración del servidor real.
 
-- El usuario informó que Jasync aparece y está activado en el iPhone tras transferir la bóveda ficticia. Falta confirmar su origen real de red, conectividad, vinculación y sincronización; todavía no se han creado nuevas credenciales ni alterado los intentos anteriores de Android.
+- El usuario informó que Jasync aparece y está activado en el iPhone tras transferir la bóveda ficticia y que completó la vinculación. Falta verificar descarga, autenticación de solicitudes posteriores y sincronización; no se han alterado los intentos anteriores de Android.
 
 - Desde la Mac se repitió un preflight HTTPS sin credenciales al servidor LAN: `app://obsidian.md` recibió 204 y `capacitor://localhost` recibió 403. Son solicitudes sintéticas con orígenes propuestos; no identifican la cabecera real del iPhone ni prueban su acceso, y no se modificó la configuración del servidor.
 
