@@ -1,0 +1,61 @@
+# Pendientes integrales de Jasync
+
+Corte: 9 de diciembre de 2026, repositorio `45891c6` antes de esta actualización documental. Esta lista reúne los pendientes conocidos para completar el alcance acordado; los detalles, evidencia histórica y límites se conservan en [requisitos](../Jasync_Requerimientos.md), [auditoría](auditoria-requisitos.md), [estado](estado.md) y [pruebas externas](pruebas-externas-pendientes.md). Una función implementada parcialmente o probada con simulaciones no equivale a aceptación. El servidor real y los complementos instalados pueden tener versiones distintas del repositorio. No usar bóvedas reales ni datos clínicos mientras las verificaciones críticas estén pendientes.
+
+## 1. Personas, bóvedas y acceso
+
+- Diseñar identidad y administración de personas para que varias usen un servidor, cada una con su bóveda privada, su recuperación y sus dispositivos. Decidir cómo se autentica cada persona, quién autoriza altas y bajas y cómo se identifica una bóveda sin revelar sus notas.
+- Implementar alta y configuración inicial de una bóveda por persona; vincular varios dispositivos a la bóveda correcta sin compartir invitaciones ni claves con otras personas. Facilitar selección del destino y administración por un operador autorizado.
+- Implementar y documentar recuperación de acceso, pérdida de dispositivos, revocación y baja por persona; distinguir desactivar acceso, conservar datos y eliminar datos con una acción explícita. No afectar otras bóvedas ni revocar la identidad administrativa inadvertidamente.
+- Validar aislamiento con al menos dos personas, varias credenciales y dispositivos por persona en una misma instancia: lecturas, escrituras, historial, instantáneas, invitaciones, notificaciones, revocación y recuperación; probar credenciales cruzadas, caducadas y revocadas y cargas concurrentes. Evaluar alcance y privilegios del operador del servidor y de la base de datos sin prometer protección contra un administrador privilegiado fuera del modelo criptográfico.
+- Mantener contrato API, migraciones, compatibilidad, pruebas y documentación alineados. El esquema actual distingue `vault_id` y dispositivos, y hay pruebas parciales de acceso cruzado; no existe aún un flujo completo de personas. `invite-lan.py` usa la bóveda del propietario del despliegue y no crea una persona independiente.
+
+## 2. Motor, archivos y conflictos
+
+- Completar creación y edición de notas, primera descarga, historial y restauración, colas durables y recuperación de acuses perdidos en todas las plataformas, con pruebas de interrupción reales.
+- Completar creación, edición, movimiento, borrado y restauración de archivos y adjuntos; los adjuntos nuevos son experimentales y las sustituciones binarias remotas todavía requieren revisión. Preservar cambios simultáneos sin asumir una comparación y escritura binaria indivisibles de Obsidian.
+- Completar carpetas vacías y anidadas, incluidas creación, movimiento, borrado y restauración; integrar protocolo, diarios, revisión, compatibilidad y UI antes de activar la funcionalidad experimental o su barrera.
+- Resolver conflictos de edición, edición/borrado, movimientos, identidades y rutas duplicadas; mantener versiones recuperables y mostrar cómo revisarlas. El cambio de `45891c6` conserva copias ante conflictos Markdown admitidos y reintenta, pero no fusiona textos y falta probarlo en los dispositivos reales.
+- Completar reconciliación de creaciones offline con rutas ya existentes, identidades duplicadas, cancelaciones, operaciones antiguas y migración segura de colas; cubrir estados interrumpidos y compatibilidad con clientes anteriores.
+- Cubrir cambios durante aplicación, eventos no capturados antes del registro o con la clave bloqueada, cierres forzados, procesos o ventanas simultáneas, fallos de escritura y corrupción. La exclusión actual es dentro de un proceso y no demuestra atomicidad física ni `fsync`.
+- Completar compatibilidad de rutas, Unicode, mayúsculas, nombres reservados, enlaces simbólicos y límites por bytes en cada sistema; conservar la lectura histórica y ofrecer recuperación cuando el destino no pueda crear un nombre existente.
+
+## 3. Claves, seguridad y red
+
+- Implementar rotación real, distribución autenticada a dispositivos autorizados, claves históricas y acceso al historial; comprobar que un dispositivo revocado no recibe claves nuevas. Diseñar pérdida de dispositivos y recuperación sin prometer retirar copias o claves ya descargadas; revisar [ADR 004](adr/004-rotacion-claves.md).
+- Completar y auditar aislamiento, autorización por bóveda, revocación, privilegios de API y base, límites de tasa, cuotas, validación de entradas, control de recursos y tratamiento de secretos. Revisar privacidad de tráfico, registros y respaldos; no registrar contraseñas, códigos, claves ni notas.
+- Validar TLS y confianza desde todas las plataformas, CORS y WSS autenticado con sus orígenes reales, seguridad de red, DNS interno y firewall. Resolver el intento pendiente de Android sin descartarlo y comprobar allí el certificado público actual.
+- Completar negociación de protocolos y versiones, transición entre clientes y servidores, recuperación de operaciones antiguas y protección contra clientes o instancias incompatibles. Validar historias divergentes, corrupción, restauraciones antiguas y acciones de recuperación.
+- Revisar dependencias y licencias, volver a ejecutar los análisis de vulnerabilidades y secretos para la versión final y obtener una auditoría independiente de seguridad e integridad. No implementar criptografía propia.
+
+## 4. Experiencia e instalación
+
+- Completar alta, vinculación, gestión de personas y dispositivos, recuperación, estado real, última sincronización confirmada, cola pendiente, conflictos y errores. Evitar comandos manuales para la sincronización cotidiana y ofrecer revisión explícita cuando corresponda.
+- Resolver almacenamiento seguro de credenciales y desbloqueo por plataforma, sin depender de actividad continua en segundo plano móvil. Verificar qué ocurre al abrir, volver al primer plano, bloquear, suspender y reiniciar.
+- Definir distribución privada o canal de publicación, licencia del proyecto y procedencia verificable de artefactos. Preparar instalación, actualización, interrupción y reversión compatibles sin sobrescribir bóvedas, diarios o credenciales. Las sumas acompañantes detectan cambios accidentales, no autentican el origen.
+- Instalar y probar la versión corregida de conflictos en dispositivos reales; publicar código en GitHub no actualiza por sí solo los complementos instalados. La versión efectiva del servidor y la de cada dispositivo deben registrarse antes de ensayos o actualizaciones.
+
+## 5. Servidor, respaldo y recuperación
+
+- Validar despliegue reproducible en Ubuntu con servicios, volúmenes, redes y puertos aislados; preservar el Nginx y los servicios existentes. Registrar versión realmente desplegada, migraciones, configuración y compatibilidad de clientes sin recopilar secretos.
+- Probar actualización y reversión seguras, reinicio de servidor y servicios, arranque automático, persistencia, migraciones, roles, salud y diagnóstico. Verificar recuperación tras caídas, apagón, falta de espacio y conexiones interrumpidas.
+- Programar y comprobar respaldos protegidos, copia externa y restauración en un proyecto o servidor aislado; verificar revisiones y descifrado con claves de prueba. Documentar y ensayar recuperación ante desastres, sin sustituir ni eliminar la base activa o volúmenes ajenos.
+- Revisar renovación y recarga de TLS, DNS privado, firewall y acceso real; no inferir que los servicios ajenos siguen intactos solo porque Jasync responde.
+
+## 6. Rendimiento y capacidad
+
+- Medir en las cinco plataformas latencia inicial e incremental, CPU, memoria, batería, red, capacidad de respuesta, adjuntos grandes, colas y bóvedas con muchos archivos y carpetas. Determinar y publicar tamaños soportados basados en resultados repetibles.
+- Reducir crecimiento de escrituras y enumeraciones en descargas y colas grandes, así como el uso de memoria de adjuntos. Las mediciones actuales son sintéticas y no establecen límites móviles ni de producción.
+- Validar rendimiento con desconexiones, reconexiones, múltiples usuarios y carga concurrente sin comprometer recuperación o límites de recursos.
+
+## 7. Validaciones físicas y de aceptación
+
+- Mac y Windows: ampliar pruebas de instalación y actualización, notas y adjuntos, movimientos, borrados, conflictos, reinicios, desconexiones, cierres forzados y recuperación; registrar versiones y resultados. Ya se observaron ediciones automáticas en ambos sentidos y una reconexión de Windows.
+- iPhone: completar reapertura, cambio de red, suspensión prolongada, cierre forzado, conflictos, adjuntos y actualización; ya se observó sincronización, reanudación tras bloqueo y una reconexión. No asumir ejecución en segundo plano.
+- Android: preservar y resolver el intento pendiente, validar TLS público y origen efectivo, instalar/actualizar y ejecutar la matriz cruzada. iPadOS: instalación y matriz física completas pendientes.
+- Ejecutar pruebas cruzadas de creación, edición, adjuntos, movimientos, borrados, conflictos, recuperación e interrupciones con dispositivos reales y bóvedas ficticias independientes. Probar dos personas y sus dispositivos en el mismo servidor.
+- Ejecutar CI y pruebas automatizadas pertinentes de la versión final, registrar cobertura y resultados; volver a contrastar individualmente todos los RF y AC, documentar limitaciones y contar con auditoría independiente antes de declarar producción.
+
+## Evidencia y límites actuales
+
+Mac, Windows e iPhone intercambiaron notas ficticias; se comprobó un archivo `.base` y un movimiento requirió revisión. El usuario informó un conflicto en Mac y la conservación de una copia; después aclaró que una prueba posterior comparaba notas diferentes. Las 591 pruebas del complemento y la integración con API y PostgreSQL aislados pasaron para la corrección de conflictos, sin probar aún su instalación física. El Ubuntu del usuario tiene Jasync accesible por HTTPS privado, pero no se ha verificado directamente el estado del servidor después de la última publicación. Estas observaciones no acreditan las funciones pendientes ni producción.

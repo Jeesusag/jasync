@@ -17,6 +17,10 @@ Revisión original del 5 de diciembre de 2026; para el cierre y los pasos de con
 - API Go y PostgreSQL con autenticación, cuota, límites experimentales, WebSocket con respaldo REST, migraciones y herramientas administrativas. Compose, respaldo y restauración se han probado con proyectos temporales; no en el servidor real.
 - Paquete experimental del complemento con checksums, CI y análisis de dependencias y secretos. Go 1.26.11, pgx 5.9.2, x/text 0.41.0 y PostgreSQL 17.12 sustituyeron versiones con vulnerabilidades conocidas. El análisis no sustituye una revisión de seguridad independiente.
 
+## Requisito incorporado: varias personas
+
+Cada persona necesita una bóveda privada, dispositivos autorizados y clave de recuperación propios en el mismo servidor. El esquema ya distingue bóvedas, pero el flujo administrativo y la garantía integral de aislamiento aún no existen. El inventario actualizado y los criterios de cierre están en [pendientes integrales](pendientes-integrales.md). No entregar invitaciones de la bóveda existente para crear usuarios independientes.
+
 ## Prioridad al retomar: trabajo local
 
 0. Resolver la portabilidad de nombres largos por bytes sin bloquear la lectura de revisiones existentes. Una prueba local detectó nombres admitidos en Mac que un contenedor Linux no puede crear; véase [estado](estado.md). Separar la lectura histórica de la política para operaciones nuevas y ofrecer una recuperación explícita sin sobrescribir datos. Verificar también Android, iOS, iPadOS y Windows reales antes de declarar los límites soportados.

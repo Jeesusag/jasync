@@ -60,8 +60,11 @@ No se necesita mantener abiertos todos los dispositivos. El servidor sí debe es
 | RF-10 | Docker reproducible, copia de seguridad, restauración y actualización documentadas. |
 | RF-11 | Git/GitHub desde el inicio, CI y paquete instalable privado. |
 | RF-12 | Vinculación por código de un solo uso; QR como opción de comodidad si es compatible en móvil, con alternativa manual. |
+| RF-13 | Varias personas en un mismo servidor: cada persona dispone de una bóveda privada independiente, credenciales de dispositivos y clave de recuperación propias; el alta, vinculación, administración, recuperación y baja deben mantener aislados sus datos y no afectar a otras personas. |
 
-**Fuera del MVP:** edición colaborativa carácter por carácter, compartir bóvedas entre personas, panel web de notas, múltiples bóvedas en una misma cuenta desde la UI, sincronización de ajustes/complementos, modo GitHub como almacenamiento de notas, integraciones Jira/GitHub de contenido y app móvil propia. Diseñar identificadores y autorización con alcance de bóveda para permitir crecimiento, sin implementar multitenancy comercial ni complicar el arranque. GitHub y Jira podrán integrarse después; no son parte del motor actual. No usar datos clínicos ni contraseñas en el piloto.
+**Alcance ampliado por el usuario:** varias personas deben poder usar el mismo servidor con una bóveda privada independiente para cada una. El modelo concreto de identidad y el método de alta deben diseñarse e implementarse sin asumir que una invitación de dispositivo equivale a una cuenta de persona.
+
+**Fuera del alcance por ahora:** edición colaborativa carácter por carácter, compartir una misma bóveda entre personas, panel web de notas, múltiples bóvedas en una misma cuenta desde la UI, sincronización de ajustes/complementos, modo GitHub como almacenamiento de notas, integraciones Jira/GitHub de contenido y app móvil propia. No se requiere multitenancy comercial. GitHub y Jira podrán integrarse después; no son parte del motor actual. No usar datos clínicos ni contraseñas en el piloto.
 
 ## 5. Arquitectura
 
@@ -292,6 +295,8 @@ Diseñar pruebas que cubran riesgos y procesos, no detalles cosméticos ni compo
 | AC-22 | Mac y Windows | Instalación y actualización manual, archivos válidos, reconexión, funcionamiento con configuración portable. |
 | AC-23 | Coexistencia Docker | Nombre de proyecto exclusivo; verificar que stop/down sin volúmenes no afecta otros servicios; prueba en entorno desechable. |
 | AC-24 | Estado visible | Offline, bloqueo de clave, conflicto, error y confirmación se distinguen; nunca mostrar sincronizado antes de aplicar y confirmar. |
+| AC-25 | Aislamiento entre personas | Con al menos dos personas y bóvedas ficticias en el mismo servidor, cada una vincula varios dispositivos con su propia clave. Sus credenciales, invitaciones, historial, snapshots, operaciones, notificaciones y recuperación no permiten consultar ni modificar la bóveda ajena; probar accesos cruzados, revocación y errores. |
+| AC-26 | Administración de personas | Crear, identificar, vincular, recuperar y dar de baja una persona o sus dispositivos mediante un flujo documentado y comprobado; conservar o eliminar sus datos solo según una decisión explícita y verificable, sin interrumpir ni alterar otras bóvedas. |
 
 **Matriz manual mínima en iPhone y Mac:** alta inicial; edición cruzada en línea; cierre de la app durante debounce; suspensión larga; cambio de red; ambos offline editando misma nota; adjunto; renombrado y borrado; restaurar; clave errónea; revocar dispositivo; actualizar complemento. Usar bóveda vacía de prueba y guardar resultados, incluyendo fallos. Windows es objetivo de lanzamiento y debe validarse o declararse pendiente.
 

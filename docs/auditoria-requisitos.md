@@ -38,6 +38,7 @@ Ante un fallo después de actualizar el índice de una operación ya confirmada,
 
 | Requisito | Estado y trabajo pendiente |
 | --- | --- |
+| RF-13 | Pendiente: el esquema separa bóvedas y dispositivos, y existen comprobaciones parciales de acceso cruzado. Faltan identidad y administración por persona, alta y recuperación independientes, baja segura, aislamiento integral y pruebas con varias personas en el mismo servidor. |
 | RF-01, RF-12 | Parcial: inicialización, invitaciones y credenciales por dispositivo existen. El flujo experimental conserva los datos antes del canje o de su cancelación, y pruebas sintéticas recuperaron respuestas perdidas; los registros pendientes anteriores siguen siendo recuperables si se recibió la respuesta. Faltan la revisión independiente de seguridad, la durabilidad real, la compatibilidad entre versiones y la experiencia entre dispositivos físicos; un servidor inaccesible o antiguo puede impedir confirmar una cancelación. QR es opcional. Véase [ADR 006](adr/006-vinculacion-reintentable.md). |
 | RF-02 | Parcial: ciclo automático de Markdown optativo, reanudación y polling; probar apertura, primer plano, bloqueo y reconexión en cada plataforma. |
 | RF-03 | Parcial: señales WebSocket con tickets efímeros y respaldo REST probadas localmente; faltan WSS real, dispositivos y medición de latencia. |
@@ -76,6 +77,8 @@ Ante un fallo después de actualizar el índice de una operación ya confirmada,
 | AC-22 | Parcial: el usuario activó el complemento en Mac y Windows y confirmó edición cruzada automática, reinicio y reconexión en escenarios de prueba; un movimiento requirió revisión. Faltan actualización entre versiones y cobertura integral de conflictos e interrupciones en ambos. |
 | AC-23 | Parcial: el servidor tenía Nginx y otro proyecto Compose antes del despliegue; Jasync responde en una ruta privada separada. Falta verificar de forma integral que los demás servicios siguen funcionando y ensayar recuperación. |
 | AC-24 | Parcial: estados y errores; faltan distinciones completas y demostrar que no hay confirmaciones engañosas. |
+| AC-25 | Pendiente: la autorización tiene alcance de bóveda y hay pruebas parciales, pero falta la matriz integral con varias personas, claves y dispositivos independientes. |
+| AC-26 | Pendiente: no existe un flujo completo y validado para alta, recuperación y baja de personas sin afectar otras bóvedas. |
 
 También quedan límites de tasa y red completos, resistencia a pérdida o corrupción del estado, negociación y compatibilidad de formatos entre versiones, revisión de dependencias, claves históricas, recuperación ante pérdida del servidor y procedimientos comprobados de reversión. La API dispone de inventario de declaraciones y una barrera experimental; las declaraciones no atestan ejecutables y la transición completa aún no está integrada ni autorizada. Ya hay límites experimentales de concurrencia y cuota de ciphertext, que no equivalen a un límite de disco. Las verificaciones dependientes de hardware, infraestructura o auditoría se detallan en [pruebas externas pendientes](pruebas-externas-pendientes.md).
 
