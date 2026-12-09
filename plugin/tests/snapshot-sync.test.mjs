@@ -93,6 +93,24 @@ test("a missing attachment stops new note operations across retries",async()=>{
   assert.equal(revisions.length,2);
 });
 
+test("attachment aliases stop a sync with actionable review and resume after reconciliation",async()=>{
+  const {clients,revisions}=await setup(),client=clients[0],suffix=devices[0].replaceAll("-","");
+  await syncMarkdown(client.options);
+  client.vault.files.set("a.bin",Uint8Array.of(1));client.vault.files.set("A.bin",Uint8Array.of(2));
+  client.vault.files.set("new.md","synthetic note");
+  await assert.rejects(syncMarkdown(client.options),error=>{
+    assert.equal(error.name,"LocalScanReviewError");
+    assert.deepEqual(error.issues,[{path:"a.bin",reason:"path-collision"},{path:"A.bin",reason:"path-collision"}]);
+    return true;
+  });
+  assert.equal(revisions.length,0);
+  assert.equal((await (await OperationJournal.load(client.options.storage(`out-${suffix}`))).pending()).length,0);
+  assert.deepEqual(client.vault.files.get("a.bin"),Uint8Array.of(1));assert.deepEqual(client.vault.files.get("A.bin"),Uint8Array.of(2));
+  client.vault.files.delete("A.bin");
+  await syncMarkdown(client.options);
+  assert.equal(revisions.length,2);assert.equal(client.vault.files.get("new.md"),"synthetic note");
+});
+
 test("initial sync recognizes only an unchanged, authenticated completed synthetic probe",async()=>{
   for(const mode of ["valid","edited","missing-proof","different-anchor"]){
     const {clients,revisions}=await setup(),client=clients[0],device=devices[0],suffix=device.replaceAll("-","");

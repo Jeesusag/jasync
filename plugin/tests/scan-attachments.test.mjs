@@ -1,11 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { scanAttachments } from "../src/scan-attachments.ts";
+import { LocalScanReviewError,localScanReviewMessage } from "../src/local-scan-review.ts";
+
+const review=(reason,paths)=>error=>{
+  assert.ok(error instanceof LocalScanReviewError);
+  assert.deepEqual(error.issues,paths.map(path=>({path,reason})));
+  for(const path of paths){assert.ok(!error.message.includes(path));assert.ok(!localScanReviewMessage(error).includes(path));}
+  return true;
+};
 
 test("tracked folders are not attachments and a same-path file is rejected even when pending",async()=>{
   const catalog={list:async()=>[{fileId:"40000000-0000-4000-8000-000000000001",path:"Assets",kind:"folder"}]},index=async()=>{throw new Error("must not open folder index");};
   assert.deepEqual(await scanAttachments({list:async()=>[],readBinary:async()=>new Uint8Array()},catalog,index),{newPaths:[],modified:[],missing:[]});
-  await assert.rejects(scanAttachments({list:async()=>["assets"],readBinary:async()=>{throw new Error("must not read");}},catalog,index,".obsidian",new Set(["assets"])),/collision/);
+  await assert.rejects(scanAttachments({list:async()=>["assets"],readBinary:async()=>{throw new Error("must not read");}},catalog,index,".obsidian",new Set(["assets"])),review("path-collision",["assets"]));
 });
 test("an attachment inside a tracked folder uses its file index",async()=>{
   const folder="40000000-0000-4000-8000-000000000001",file="40000000-0000-4000-8000-000000000002";
@@ -25,5 +33,19 @@ test("a base for a different identity cannot classify an attachment as unchanged
 
 test("a pending move destination does not hide a case collision",async()=>{
   const source={list:async()=>["a.pdf","A.pdf"],readBinary:async()=>new Uint8Array()};
-  await assert.rejects(scanAttachments(source,{list:async()=>[]},async()=>({get:async()=>null}),".obsidian",new Set(["a.pdf"])),/collision/);
+  await assert.rejects(scanAttachments(source,{list:async()=>[]},async()=>({get:async()=>null}),".obsidian",new Set(["a.pdf"])),review("path-collision",["a.pdf","A.pdf"]));
+});
+
+test("attachment scan reports invalid names and aliases for explicit review without reading bytes",async()=>{
+  let reads=0,indexReads=0;
+  const index=async()=>{indexReads++;throw new Error("unexpected index");};
+  const check=async(paths,entries,expected,pending=new Set())=>{
+    const source={list:async()=>paths,readBinary:async()=>{reads++;throw new Error("unexpected read");}};
+    await assert.rejects(scanAttachments(source,{list:async()=>entries},index,".obsidian",pending),review(expected.reason,expected.paths));
+  };
+  await check(["invalid?.bin"],[],{reason:"invalid-path",paths:["invalid?.bin"]});
+  await check(["a.bin","A.bin"],[],{reason:"path-collision",paths:["a.bin","A.bin"]});
+  await check(["A.bin"],[{fileId:"40000000-0000-4000-8000-000000000001",path:"a.bin"}],{reason:"path-collision",paths:["a.bin","A.bin"]});
+  await check([],[],{reason:"path-collision",paths:["a.bin","A.bin"]},new Set(["a.bin","A.bin"]));
+  assert.equal(reads,0);assert.equal(indexReads,0);
 });
