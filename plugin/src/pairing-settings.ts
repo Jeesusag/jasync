@@ -1,5 +1,6 @@
 import { App,Modal,Notice,PluginSettingTab,Setting } from "obsidian";
 import type JasyncPlugin from "./main";
+import { SyntheticProbeReview } from "./synthetic-probe-readiness";
 
 /** Device linking, recovery and experimental synchronization settings. */
 export class PairingSettings extends PluginSettingTab {
@@ -75,7 +76,7 @@ export class PairingSettings extends PluginSettingTab {
       new Setting(container).setName("Prueba de intercambio sintético").setDesc("Crea una nota de prueba; nunca modifica otras rutas.").addButton(button=>button.setButtonText("Ejecutar prueba").onClick(()=>{
         button.setDisabled(true);
         void this.plugin.syntheticProbe().then(path=>{new Notice(`Jasync: nota sintética recuperada: ${path}`,10000);button.setDisabled(false);})
-          .catch(()=>{new Notice("Jasync: no se pudo completar la prueba sintética; los datos pendientes se conservan para revisión.",10000);button.setDisabled(false);});
+          .catch((error:unknown)=>{const message=error instanceof SyntheticProbeReview?(error.reason==="history"?"La bóveda ya tiene revisiones previas. Usa la sincronización normal de prueba; no se creó una nueva nota sintética.":"Hay una prueba sintética anterior pendiente. Se conserva su estado para revisión; usa la sincronización normal de prueba."):"No se pudo completar la prueba sintética; los datos pendientes se conservan para revisión.";new Notice(`Jasync: ${message}`,12000);button.setDisabled(false);});
       }));
       new Setting(container).addButton(button=>button.setButtonText("Bloquear clave").onClick(()=>{try{this.plugin.lockKeySession();this.display();}catch{new Notice("Jasync: espera a que terminen los cambios de ruta o revisa el almacenamiento.",10000);}}));
       return;
