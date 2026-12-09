@@ -134,6 +134,20 @@ test("automatic sync does not start while hidden and resumes when visible",async
   }finally{s.restore();}
 });
 
+test("recent edits defer the automatic cycle without reviving an old timer",async()=>{
+  const s=await setup();try{
+    const scheduled=[];let cleared=0,cycles=0;
+    window.setTimeout=(fn,delay)=>{scheduled.push({fn,delay});return 42;};window.clearTimeout=()=>{cleared++;};
+    s.plugin.loadObservedPaths=async()=>{};s.plugin.ensureNotifications=()=>{};
+    s.plugin.syncTestVault=async()=>{cycles++;};s.plugin.autoSync=true;
+    s.handlers.get("create")();assert.equal(scheduled.length,1);
+    s.handlers.get("modify")();assert.equal(scheduled.length,2);assert.equal(cleared,1);
+    scheduled[0].fn();await new Promise(resolve=>setImmediate(resolve));assert.equal(cycles,0);
+    s.plugin.scheduleAutoSync();assert.equal(scheduled.length,2);
+    scheduled[1].fn();await new Promise(resolve=>setImmediate(resolve));assert.equal(cycles,1);
+  }finally{s.restore();}
+});
+
 test("automatic sync setting survives a clean restart and waits for key unlock",async()=>{
   const s=await setup();try{
     s.session.isUnlocked=false;let disk=null,callback=null,cycles=0;

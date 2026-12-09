@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- La programación automática reinicia su espera de 1,5 segundos ante eventos de creación, edición, movimiento o borrado. Una prueba con temporizadores simulados confirmó que un evento posterior aplaza el ciclo y un temporizador obsoleto no lo ejecuta; pasaron 588 pruebas, tipos y compilación. Esto puede reducir capturas de una nota aún en edición, pero no garantiza que un nombre o contenido estén terminados tras ese intervalo y no elimina la revisión manual de movimientos. No se ha instalado en los equipos del usuario ni se ha ensayado en Obsidian real.
+
 - La validación de cada grupo construye una sola vez los índices de identidades y rutas en memoria, y comprueba sus ancestros y descendientes. Una prueba compara decisiones con la adopción individual para colisiones, carpetas, rutas anidadas y reintentos; pasaron 587 pruebas, tipos y compilación. En una muestra aislada de 800 notas en memoria el medidor informó 400 ms, frente a 692 ms en una ejecución anterior no controlada: no es una comparación concluyente ni mide disco, red o móviles. Las escrituras completas por grupo y la coordinación entre procesos siguen pendientes.
 
 - Una prueba con interfaz simulada confirma que una activación automática guardada sin error se conserva al reabrir el complemento y no programa el ciclo hasta desbloquear la clave; pasaron 30 pruebas de ese entorno. No prueba Obsidian ni el sistema operativo. La comprobación física de Windows sigue pendiente y en la revisión del usuario el ajuste mostraba «Activar».

@@ -209,19 +209,19 @@ export default class JasyncPlugin extends Plugin {
         })).addButton(button=>button.setButtonText("Cerrar").onClick(()=>modal.close()));modal.open();
       })().catch((error:unknown)=>new Notice(`Jasync: no se abrió la revisión. ${error instanceof Error?error.message:"Error desconocido"}`,12000));
     }});
-    this.registerEvent(this.app.vault.on("create",()=>this.scheduleAutoSync()));
-    this.registerEvent(this.app.vault.on("modify",()=>this.scheduleAutoSync()));
+    this.registerEvent(this.app.vault.on("create",()=>this.scheduleAutoSync(1500,true)));
+    this.registerEvent(this.app.vault.on("modify",()=>this.scheduleAutoSync(1500,true)));
     this.registerEvent(this.app.vault.on("delete",file=>{
       if((file instanceof TFile || file instanceof TFolder) && this.alive && this.deviceLink){
         if(this.layoutReady && this.keySession.isUnlocked)this.captureObservedPath({type:file instanceof TFolder?"folder-delete":"delete",path:file.path});else this.captureLockedPath();
       }
-      this.scheduleAutoSync();
+      this.scheduleAutoSync(1500,true);
     }));
     this.registerEvent(this.app.vault.on("rename",(file,oldPath)=>{
       if((file instanceof TFile || file instanceof TFolder) && this.alive && this.deviceLink){
         if(this.layoutReady && this.keySession.isUnlocked)this.captureObservedPath({type:file instanceof TFolder?"folder-move":"move",from:oldPath,to:file.path});else this.captureLockedPath();
       }
-      this.scheduleAutoSync();
+      this.scheduleAutoSync(1500,true);
     }));
     this.registerDomEvent(window,"online",()=>this.scheduleAutoSync());
     this.registerDomEvent(window,"offline",()=>this.stopNotifications());
@@ -793,7 +793,7 @@ export default class JasyncPlugin extends Plugin {
     },delay);
   }
 
-  scheduleAutoSync(delay=1500):void{
+  scheduleAutoSync(delay=1500,resetPending=false):void{
     if(this.alive && this.layoutReady && this.keySession.isUnlocked && !this.observedFault)void this.loadObservedPaths().then(()=>this.scheduleObservedMoves(),()=>undefined);
     if(!this.alive || !this.settingsReady || !this.layoutReady || !this.autoSync || this.autoPaused || this.settingsFault || this.observedBlocked || this.lockedReviewRequired || !this.keySession.isUnlocked){this.stopNotifications();return;}
     if(document.visibilityState!=="visible"){
@@ -801,7 +801,10 @@ export default class JasyncPlugin extends Plugin {
     }
     if(navigator.onLine!==false)this.ensureNotifications();else this.stopNotifications();
     // Keep an existing timer, including the longer retry delay after outages.
-    if(this.autoTimer!==null)return;
+    if(this.autoTimer!==null){
+      if(!resetPending)return;
+      window.clearTimeout(this.autoTimer);this.autoTimer=null;this.autoTimerGeneration++;
+    }
     const generation=++this.autoTimerGeneration,timer=window.setTimeout(()=>{
       if(this.autoTimer!==timer || this.autoTimerGeneration!==generation)return;
       this.autoTimer=null;
