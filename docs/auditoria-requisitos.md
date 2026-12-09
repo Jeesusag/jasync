@@ -4,6 +4,8 @@ Revisión iniciada el 5 de diciembre y actualizada parcialmente el 8 de diciembr
 
 Actualización parcial del 9 de diciembre: la resolución manual de notas, adjuntos y rutas verifica la revisión preparada antes de retirar trabajo o reemplazar contenido. No es una transacción conjunta con el servidor y no verifica el historial ya confirmado. La revisión experimental de carpetas sigue pendiente de integración y validación.
 
+La revisión experimental de carpetas también comprueba la revisión preparada antes de aplicar metadatos; una prueba cubre un cambio de respuesta entre verificaciones. Esto no completa su integración ni elimina las carreras posteriores.
+
 | Requisito | Estado y trabajo pendiente |
 | --- | --- |
 | RF-01, RF-12 | Parcial: inicialización, invitaciones y credenciales por dispositivo existen. El flujo experimental conserva los datos antes del canje o de su cancelación, y pruebas sintéticas recuperaron respuestas perdidas; los registros pendientes anteriores siguen siendo recuperables si se recibió la respuesta. Faltan la revisión independiente de seguridad, la durabilidad real, la compatibilidad entre versiones y la experiencia entre dispositivos físicos; un servidor inaccesible o antiguo puede impedir confirmar una cancelación. QR es opcional. Véase [ADR 006](adr/006-vinculacion-reintentable.md). |

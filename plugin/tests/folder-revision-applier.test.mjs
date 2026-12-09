@@ -7,7 +7,8 @@ import { sealFolderOperation,sealFolderOperationV2 } from "../src/folder-operati
 import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { DownloadJournal } from "../src/download.ts";
 import { OperationJournal } from "../src/queue.ts";
-import { applyPendingFolderReview } from "../src/review-pending-folder.ts";
+import { applyPendingFolderReview as applyReviewed } from "../src/review-pending-folder.ts";
+const applyPendingFolderReview=(download,outgoing,applier,proof,active,pathState,guard)=>applyReviewed(download,outgoing,applier,proof,active,pathState,{revision:async()=>download.snapshot().inflight},guard);
 import { sealPathOperation } from "../src/path-operation.ts";
 import { assertPendingPathsDisjoint } from "../src/folder-pending-paths.ts";
 import { seal,sealV2 } from "../src/crypto.ts";
@@ -28,6 +29,16 @@ async function setup(){
   const apply=async(target,rev)=>target.applyReviewed(rev,(await previewFolderRevision(key,vault,rev)).proof);
   return {key,view,index,catalog,applier,revision,apply,catStorage,idxStorage,pathState,close:()=>{active=false;}};
 }
+test("folder review stops if the staged server revision changes before application",async()=>{
+  const s=await setup(),revision=await s.revision({version:4,type:"folder",action:"create",path:"remote"},"0","1");
+  const download=await DownloadJournal.loadV2(new Storage()),outgoing=await OperationJournal.load(new Storage());
+  await download.stage(revision);s.view.entries=[{path:"remote",kind:"folder"}];
+  const proof=(await previewFolderRevision(s.key,vault,revision)).proof;let reads=0;
+  const source={revision:async()=>++reads===1?revision:{...revision,operation_id:crypto.randomUUID()}};
+  await assert.rejects(applyReviewed(download,outgoing,s.applier(),proof,()=>true,s.pathState,source),/differs from staged/);
+  assert.equal(reads,2);assert.deepEqual(download.snapshot().inflight,revision);assert.equal(download.snapshot().cursor,"0");
+  assert.equal(await s.index().get(),null);assert.deepEqual(await outgoing.pending(),[]);
+});
 test("reviewed empty folder revisions update only metadata and replay safely",async()=>{
   const s=await setup(),applier=s.applier();
   const actions=[{version:4,type:"folder",action:"create",path:"a"},{version:4,type:"folder",action:"move",from:"a",path:"b"},{version:4,type:"folder",action:"delete",path:"b"},{version:4,type:"folder",action:"restore",path:"b"}];

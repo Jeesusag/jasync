@@ -180,7 +180,7 @@ test("v2 cycle stages a remote folder until its path is explicitly reviewed",asy
   const catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true),indexFor=async fileId=>new EncryptedFolderIndex(f.storage(`fidx-${suffix}-${fileId.replaceAll("-","")}`),indexKey,vault,fileId);
   const applier=new FolderRevisionApplier(vault,f.folderSource,catalog,indexFor,async writer=>f.key(writer,"content"),()=>true),proof=(await previewFolderRevision(content,vault,revision)).proof;
   const pathState={observed:new ObservedPathJournal(f.storage(`observed-${suffix}`),intentKey,vault,device),locked:new LockedPathGuard(f.storage(`locked-${suffix}`))};
-  await applyPendingFolderReview(downloads,await OperationJournal.load(f.storage(`out-${suffix}`)),applier,proof,()=>true,pathState);
+  await applyPendingFolderReview(downloads,await OperationJournal.load(f.storage(`out-${suffix}`)),applier,proof,()=>true,pathState,f.transport);
   await syncV2(f.options);assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot().cursor,"1");assert.equal((await catalog.list())[0].path,"empty");
 });
 

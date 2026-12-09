@@ -1,3 +1,4 @@
+import { verifyStagedRevision } from "./download.ts";
 import type { DownloadJournal } from "./download";
 import type { OperationJournal } from "./queue";
 import type { FolderRevisionApplier } from "./folder-revision-applier";
@@ -10,10 +11,11 @@ import type { CompatibleFolderRevision } from "./folder-operation";
 /** Complete an explicitly reviewed, already staged empty-folder revision.
  * The caller must serialize all vault activity, including other journal
  * instances. This is experimental and does not negotiate compatibility. */
-export async function applyPendingFolderReview(download:DownloadJournal<CompatibleRevision>,outgoing:OperationJournal,applier:FolderRevisionApplier,approvedProof:string,isActive:()=>boolean,pathState:{observed:ObservedPathJournal;locked:LockedPathGuard},pendingPathOptions?:Parameters<typeof assertPendingPathsDisjoint>[0]):Promise<void>{
+export async function applyPendingFolderReview(download:DownloadJournal<CompatibleRevision>,outgoing:OperationJournal,applier:FolderRevisionApplier,approvedProof:string,isActive:()=>boolean,pathState:{observed:ObservedPathJournal;locked:LockedPathGuard},source:{revision(cursor:string):Promise<CompatibleRevision>;verifyRevision?(revision:CompatibleRevision):Promise<void>},pendingPathOptions?:Parameters<typeof assertPendingPathsDisjoint>[0]):Promise<void>{
   const check=()=>{if(!isActive())throw new Error("Sync session closed");};check();download.claim();
   try{
     const staged=download.snapshot().inflight;if(!staged || (staged.protocol_version===2 && staged.payload_format!==4))throw new Error("Pending folder revision unavailable");
+    await verifyStagedRevision(download,source);check();
     const revision=staged as CompatibleFolderRevision;
     const checkPaths=async()=>{
       const locked=await pathState.locked.snapshot(),observed=await pathState.observed.snapshot();check();
@@ -33,7 +35,7 @@ export async function applyPendingFolderReview(download:DownloadJournal<Compatib
     }
     const base=await outgoing.confirmedBase(revision.file_id);check();
     if(base!==revision.base_revision && base!==revision.cursor)throw new Error("Folder journal base differs");
-    await applier.applyReviewed(revision,approvedProof);check();await checkPaths();
+    await verifyStagedRevision(download,source);check();await applier.applyReviewed(revision,approvedProof);check();await checkPaths();
     // The outgoing base is replayable; the download cursor advances last.
     await outgoing.advanceBase(revision.file_id,revision.cursor);check();
     await download.commit(revision.cursor);check();
