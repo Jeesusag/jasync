@@ -1,5 +1,5 @@
 import { requireLegacyOperation } from "./queue.ts";
-import { DownloadJournal } from "./download.ts";
+import { DownloadJournal,verifyStagedRevision } from "./download.ts";
 import { OperationJournal } from "./queue.ts";
 import { EncryptedApplyIntent } from "./apply-intent.ts";
 import { EncryptedCatalog } from "./catalog.ts";
@@ -13,7 +13,7 @@ import type { SyncEngineOptions } from "./sync-engine";
 import type { PendingOperation } from "./queue";
 import type { RemoteRevision } from "./transport";
 
-async function preserveQueuedConflict(options:SyncEngineOptions,revision:RemoteRevision,pending:PendingOperation,journal:OperationJournal):Promise<string>{
+async function preserveQueuedConflict(options:SyncEngineOptions,revision:RemoteRevision,pending:PendingOperation,journal:OperationJournal,verify:()=>Promise<void>):Promise<string>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   if(pending.baseRevision==="0" || BigInt(revision.cursor)<=BigInt(pending.baseRevision) || revision.operation_id===pending.operationId)throw new Error("Queued conflict cannot be resolved safely");
   const ownKey=await options.deviceKey(options.deviceId,"content"),remoteKey=await options.deviceKey(revision.device_id,"content");
@@ -33,7 +33,7 @@ async function preserveQueuedConflict(options:SyncEngineOptions,revision:RemoteR
   // any possible successful application of this stale-base operation.
   check();await preserveOperation(options,pending);check();
   if(await options.source.readText(copy)!==queued.content)throw new Error("Conflict copy verification failed");
-  check();await journal.discardPreservedConflict(pending.operationId,pending.fileId,pending.baseRevision);check();
+  await verify();check();await journal.discardPreservedConflict(pending.operationId,pending.fileId,pending.baseRevision);check();
   const catalog=new EncryptedCatalog(options.storage(`cat-${suffix}`),catalogKey,options.vaultId,options.deviceId,options.configDir);
   const guarded={allPaths:()=>{check();return options.vault.allPaths();},createText:async(path:string,text:string)=>{check();await options.vault.createText(path,text);},processText:async(path:string,fn:(current:string)=>string)=>{check();await options.vault.processText(path,current=>{check();return fn(current);});}};
   const applier=new IndexedMarkdownApplier(guarded,options.vaultId,id=>options.deviceKey(id,"content"),indexFor,
@@ -51,9 +51,11 @@ export async function preserveLocalConflict(options:SyncEngineOptions):Promise<s
   check();const suffix=options.deviceId.replace(/-/g,"");
   const incoming=await DownloadJournal.load(options.storage(`in-${suffix}`)),revision=incoming.snapshot().inflight;
   if(!revision)throw new Error("No pending remote revision");
+  const verify=async()=>{await verifyStagedRevision(incoming,options.transport);check();};
+  await verify();
   const outgoing=await OperationJournal.load(options.storage(`out-${suffix}`));
   const pending=(await outgoing.pending()).find(op=>op.fileId===revision.file_id);
-  if(pending)return preserveQueuedConflict(options,revision,pending,outgoing);
+  if(pending)return preserveQueuedConflict(options,revision,pending,outgoing,verify);
   const key=await options.deviceKey(revision.device_id,"content"),payload=await decryptMarkdownRevision(key,options.vaultId,revision);
   const intentKey=await options.deviceKey(options.deviceId,"intent");
   const intent=await new EncryptedApplyIntent(options.storage(`int-${suffix}-${revision.file_id.replace(/-/g,"")}`),intentKey,options.vaultId,revision.file_id,options.configDir).get();
@@ -66,7 +68,7 @@ export async function preserveLocalConflict(options:SyncEngineOptions):Promise<s
   if(await options.source.readText(copy)!==local)throw new Error("Conflict copy verification failed");
   await preserveLocalSnapshot(options,revision.file_id,revision.base_revision,operationId,intent.path,local);check();
   if(await options.source.readText(copy)!==local)throw new Error("Conflict copy verification failed");
-  check();await options.vault.processText(intent.path,current=>{
+  await verify();check();await options.vault.processText(intent.path,current=>{
     check();if(current!==local)throw new Error("Local file changed during conflict preservation");return intent.desired;
   });
   return copy;

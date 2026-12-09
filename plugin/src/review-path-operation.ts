@@ -1,5 +1,5 @@
 import { requireLegacyOperation } from "./queue.ts";
-import { DownloadJournal } from "./download.ts";
+import { DownloadJournal,verifyStagedRevision } from "./download.ts";
 import { OperationJournal } from "./queue.ts";
 import { openPathOperation } from "./path-operation.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
@@ -17,7 +17,7 @@ import { preserveOperation } from "./preserved-operation.ts";
 type QueuedReview={queued:boolean;queuedCopy?:string;queuedKind?:string};
 export type PathReview=({type:"delete";path:string}|{type:"move";from:string;path:string;copy:string}|{type:"restore";path:string;copy:string})&QueuedReview;
 
-async function preserveQueued(options:SyncEngineOptions,revision:RemoteRevision,pending:PendingOperation,journal:OperationJournal,remote:PathOperation):Promise<{queuedCopy:string;queuedKind:string}>{
+async function preserveQueued(options:SyncEngineOptions,revision:RemoteRevision,pending:PendingOperation,journal:OperationJournal,remote:PathOperation,verify:()=>Promise<void>):Promise<{queuedCopy:string;queuedKind:string}>{
   const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
   if(revision.base_revision!==pending.baseRevision || revision.operation_id===pending.operationId || BigInt(revision.cursor)<=BigInt(pending.baseRevision))throw new Error("Queued conflict cannot be resolved safely");
   const suffix=options.deviceId.replace(/-/g,""),indexKey=await options.deviceKey(options.deviceId,"index");
@@ -63,7 +63,7 @@ async function preserveQueued(options:SyncEngineOptions,revision:RemoteRevision,
   }else{
     if(!options.binary || b64(await options.binary.source.readBinary(copy))!==saved.content)throw new Error("Queued copy verification failed");
   }
-  check();await journal.discardPreservedConflict(pending.operationId,pending.fileId,pending.baseRevision);check();
+  await verify();check();await journal.discardPreservedConflict(pending.operationId,pending.fileId,pending.baseRevision);check();
   return {queuedCopy:copy,queuedKind:saved.kind};
 }
 
@@ -73,11 +73,13 @@ export async function preparePathReview(options:SyncEngineOptions):Promise<PathR
   check();const suffix=options.deviceId.replace(/-/g,"");
   const incoming=await DownloadJournal.load(options.storage(`in-${suffix}`)),revision=incoming.snapshot().inflight;
   if(!revision)throw new Error("No pending remote revision");
+  const verify=async()=>{await verifyStagedRevision(incoming,options.transport);check();};
+  await verify();
   const outgoing=await OperationJournal.load(options.storage(`out-${suffix}`));
   const operation=await openPathOperation(await options.deviceKey(revision.device_id,"content"),options.vaultId,revision,options.configDir);
   const pending=(await outgoing.pending()).find(op=>op.fileId===revision.file_id);
   if(operation.type==="delete"){
-    const queuedReview=pending?await preserveQueued(options,revision,pending,outgoing,operation):null;
+    const queuedReview=pending?await preserveQueued(options,revision,pending,outgoing,operation,verify):null;
     return {type:"delete",path:operation.path,queued:queuedReview!==null,...queuedReview};
   }
   const extension=operation.format==="markdown"?"md":operation.path.match(/\.([a-zA-Z0-9]{1,12})$/)?.[1]??"bin";
@@ -97,6 +99,6 @@ export async function preparePathReview(options:SyncEngineOptions):Promise<PathR
     const actual=await binary.source.readBinary(copy);
     if(actual.length!==bytes.length || actual.some((byte,index)=>byte!==bytes[index]))throw new Error("Review copy verification failed");
   }
-  const queuedReview=pending?await preserveQueued(options,revision,pending,outgoing,operation):null,queued=queuedReview!==null;
+  const queuedReview=pending?await preserveQueued(options,revision,pending,outgoing,operation,verify):null,queued=queuedReview!==null;
   return operation.type==="move"?{type:"move",from:operation.from,path:operation.path,copy,queued,...queuedReview}:{type:"restore",path:operation.path,copy,queued,...queuedReview};
 }
