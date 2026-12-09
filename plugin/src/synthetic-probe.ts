@@ -13,6 +13,7 @@ import type { DeviceLink } from "./link";
 import type { KeySession } from "./key-session";
 import type { Transport } from "./transport";
 import type { MarkdownVault } from "./apply-markdown";
+import { recordSyntheticProbeProof } from "./synthetic-probe-recognition";
 
 function b64(bytes:Uint8Array):string {let raw="";for(let i=0;i<bytes.length;i+=0x8000)raw+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(raw);}
 
@@ -47,5 +48,9 @@ export async function runSyntheticProbe(vault:Vault,link:DeviceLink,keys:KeySess
     async id=>new EncryptedApplyIntent(storage(`syn-int-${device}-${id.replace(/-/g,"")}`),intentKey,link.vaultId,id,vault.configDir),vault.configDir,catalog);
   await new Downloader(incoming,transport,applier).drain();
   if(!underlying.allPaths().includes(path))throw new Error("Synthetic file was not recovered");
+  const cursor=await outgoing.confirmedBase(fileId);
+  await recordSyntheticProbeProof({vaultId:link.vaultId,deviceId:link.deviceId,configDir:vault.configDir,indexKey,catalogKey,storage,check:()=>{if(!keys.isUnlocked)throw new Error("Recovery key is locked");}},
+    {cursor,file_id:fileId,operation_id:operationId,device_id:link.deviceId,base_revision:"0",kind:"put",protocol_version:1,nonce,ciphertext},
+    {path,content:"Nota sintética de prueba de Jasync.\n",deleted:false,format:"markdown"});
   return path;
 }

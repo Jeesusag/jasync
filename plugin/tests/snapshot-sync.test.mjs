@@ -16,6 +16,7 @@ import { LockedPathGuard } from "../src/locked-path-guard.ts";
 import { EncryptedCatalog } from "../src/catalog.ts";
 import { EncryptedIndex } from "../src/encrypted-index.ts";
 import { sealPendingEnvelope } from "../src/pending-envelope.ts";
+import { recordSyntheticProbeProof } from "../src/synthetic-probe-recognition.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000002"];
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -79,6 +80,31 @@ test("initial sync recognizes only an unchanged, authenticated completed synthet
       await assert.rejects(syncMarkdown(client.options),/ruta inicial|Synthetic probe changed/);
       assert.equal(client.vault.files.get(path),mode==="edited"?"human edit":content);assert.equal(revisions.length,1);
     }
+  }
+});
+
+test("repeated completed synthetic probes retain independent authenticated evidence",async()=>{
+  for(const mode of ["valid","edited","tampered-proof"]){
+    const {clients,revisions}=await setup(),client=clients[0],device=devices[0],suffix=device.replaceAll("-","");
+    const indexKey=await client.options.deviceKey(device,"index"),catalogKey=await client.options.deviceKey(device,"catalog"),storage=client.options.storage;
+    const context={vaultId,deviceId:device,configDir:".obsidian",indexKey,catalogKey,storage,check:()=>{}};
+    const catalog=new EncryptedCatalog(storage(`syn-cat-${suffix}`),catalogKey,vaultId,device),incoming=await DownloadJournal.load(storage(`syn-in-${suffix}`)),paths=[];
+    for(let n=0;n<2;n++){
+      const id=crypto.randomUUID(),path=`jasync-test-${id}.md`,content="Nota sintética de prueba de Jasync.\n",operationId=crypto.randomUUID();
+      const key=await client.options.deviceKey(device,"content"),op=await sealPendingEnvelope(key,{vaultId,fileId:id,operationId,baseRevision:"0",kind:"put"},new TextEncoder().encode(JSON.stringify({version:1,path,content})));
+      await client.transport.submit(op);const revision=revisions[n];client.vault.files.set(path,content);paths.push(path);
+      const index=new EncryptedIndex(storage(`syn-idx-${suffix}-${id.replaceAll("-","")}`),indexKey,vaultId,id);
+      await index.put({fileId:id,revision:revision.cursor,path,content},null);await catalog.adopt(id,path);
+      await incoming.stage(revision);await incoming.commit(revision.cursor);
+      await recordSyntheticProbeProof(context,revision,{path,content,format:"markdown",deleted:false});
+    }
+    if(mode==="edited")client.vault.files.set(paths[0],"human edit");
+    if(mode==="tampered-proof")storage(`syn-proof-${suffix}-${revisions[0].file_id.replaceAll("-","")}`).data="{}";
+    if(mode==="valid"){
+      await syncMarkdown(client.options);assert.equal((await DownloadJournal.load(storage(`in-${suffix}`))).snapshot().cursor,"2");
+    }else await assert.rejects(syncMarkdown(client.options));
+    assert.equal(client.vault.files.get(paths[0]),mode==="edited"?"human edit":"Nota sintética de prueba de Jasync.\n");
+    assert.equal(client.vault.files.get(paths[1]),"Nota sintética de prueba de Jasync.\n");assert.equal(revisions.length,2);
   }
 });
 
