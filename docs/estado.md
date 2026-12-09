@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- `backup-lan.py` crea respaldos manuales privados de la instancia LAN bajo el bloqueo del despliegue. Una prueba Docker sintética verificó que la API no se recreara, rechazó permisos inseguros y restauró el respaldo manual con descifrado de una revisión; pasaron 26 pruebas Python. No se ensayó en el servidor Ubuntu ni equivale a una copia externa o una recuperación ante desastres.
+
 - `restore-lan.py` conecta la configuración privada del despliegue al restaurador de bases nuevas. Una prueba Docker sintética restauró un respaldo del despliegue, verificó un registro en ambas bases y rechazó reemplazar el destino existente; después recuperó la clave y descifró una revisión restaurada con el cliente TypeScript, y rechazó un código incorrecto y ciphertext alterado. Pasaron 26 pruebas Python. La base nueva comparte PostgreSQL y volumen con la activa, no se activa automáticamente y el procedimiento aún no se ha probado en Ubuntu ni con datos o dispositivos reales.
 
 - La restauración Python ahora compara SHA-256 antes y después de inspeccionar y restaurar el archivo abierto; anteriormente la documentación afirmaba esa comprobación, pero el código solo contrastaba metadatos. Una prueba detectó un cambio aunque la comprobación de metadatos se simulara constante. Pasaron 26 pruebas Python y la restauración sintética con PostgreSQL aislado y descifrado. El hash no autentica el respaldo ni evita cambios concurrentes entre comprobaciones; faltan pruebas en el servidor Ubuntu y recuperación operativa real.

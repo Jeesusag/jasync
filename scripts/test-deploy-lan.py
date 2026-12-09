@@ -25,6 +25,9 @@ invite_spec.loader.exec_module(invite)
 restore_spec = importlib.util.spec_from_file_location("restore_lan_smoke", ROOT / "scripts/restore-lan.py")
 restore = importlib.util.module_from_spec(restore_spec)
 restore_spec.loader.exec_module(restore)
+backup_spec = importlib.util.spec_from_file_location("backup_lan_smoke", ROOT / "scripts/backup-lan.py")
+backup = importlib.util.module_from_spec(backup_spec)
+backup_spec.loader.exec_module(backup)
 real_command = deploy.command
 
 
@@ -87,7 +90,31 @@ def main():
                 count = command(compose + ["exec", "-T", "db", "psql", "-U", "jasync", "-d", "jasync", "-Atc", "SELECT count(*) FROM vaults WHERE id='10000000-0000-4000-8000-000000000099'"], env=env, capture_output=True, text=True).stdout.strip()
                 if count != "1" or len(list((private / "backups").glob("*.dump"))) != 2:
                     raise RuntimeError("data or backups were not retained")
-            archive = max((private / "backups").glob("*.dump"), key=lambda path: path.stat().st_mtime_ns)
+            existing_backups = set((private / "backups").glob("*.dump"))
+            backup_argv = ["backup-lan.py", "--private-dir", str(private)]
+            api_before = command(compose + ["ps", "-q", "api"], env=env, capture_output=True, text=True).stdout.strip()
+            with mock.patch.object(backup.deploy, "PROJECT", project), mock.patch.object(backup.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(backup.sys, "platform", "linux"), mock.patch.object(backup.sys, "argv", backup_argv):
+                backup.main()
+                (private / "backups").chmod(0o755)
+                try:
+                    try:
+                        backup.main()
+                    except RuntimeError as error:
+                        if "permissions" not in str(error):
+                            raise
+                    else:
+                        raise RuntimeError("unsafe backup directory was accepted")
+                finally:
+                    (private / "backups").chmod(0o700)
+            api_after = command(compose + ["ps", "-q", "api"], env=env, capture_output=True, text=True).stdout.strip()
+            if not api_before or api_before != api_after:
+                raise RuntimeError("manual backup changed the API container")
+            new_backups = set((private / "backups").glob("*.dump")) - existing_backups
+            if len(new_backups) != 1:
+                raise RuntimeError("manual backup was not created")
+            archive = new_backups.pop()
+            if archive.stat().st_mode & 0o077:
+                raise RuntimeError("manual backup is not private")
             restore_argv = ["restore-lan.py", "--private-dir", str(private), "--backup", str(archive), "--target-database", "jasync_restore_test"]
             with mock.patch.object(restore.deploy, "PROJECT", project), mock.patch.object(restore.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(restore.sys, "platform", "linux"), mock.patch.object(restore.sys, "argv", restore_argv):
                 restore.main()
