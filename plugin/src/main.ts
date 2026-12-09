@@ -563,20 +563,22 @@ export default class JasyncPlugin extends Plugin {
   }
 
   private async showSyncStatus():Promise<void>{
-    if(!this.deviceLink){new Notice("Jasync: dispositivo sin vincular.");return;}
+    const link=this.deviceLink;
+    if(!link){new Notice("Jasync: dispositivo sin vincular.");return;}
     if(this.syncRunning){new Notice("Jasync: sincronización en curso.");return;}
-    const directory=`${this.app.vault.configDir}/plugins/jasync`,prefix=`out-${this.deviceLink.deviceId.replace(/-/g,"")}`;
-    const pending=await (await OperationJournal.load(new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix))).pending();
+    const check=()=>{if(!this.alive || this.deviceLink!==link)throw new Error("Device changed during status check");};
+    const directory=`${this.app.vault.configDir}/plugins/jasync`,prefix=`out-${link.deviceId.replace(/-/g,"")}`;
+    const pending=await (await OperationJournal.load(new ObsidianJournalStorage(this.app.vault.adapter,directory,prefix))).pendingCount();check();
     const unsupported=this.app.vault.getFiles().filter(file=>!excludedPath(file.path,this.app.vault.configDir) && !file.path.toLowerCase().endsWith(".md")).length;
     const emptyFolders=this.unsynchronizedEmptyFolders();
     let when=this.lastSyncAt?.toLocaleString()??"sin registro";
     if(!this.lastSyncAt){
-      try{const recorded=await readSyncTime(new ObsidianJournalStorage(this.app.vault.adapter,directory,`last-sync-${this.deviceLink.deviceId.replace(/-/g,"")}`),this.deviceLink.vaultId,this.deviceLink.deviceId);if(recorded!==null)when=`${new Date(recorded).toLocaleString()} (último registro)`;}
-      catch{when="registro de hora no disponible";this.syncTimeFault=true;}
+      try{const recorded=await readSyncTime(new ObsidianJournalStorage(this.app.vault.adapter,directory,`last-sync-${link.deviceId.replace(/-/g,"")}`),link.vaultId,link.deviceId);check();if(recorded!==null)when=`${new Date(recorded).toLocaleString()} (último registro)`;}
+      catch{check();when="registro de hora no disponible";this.syncTimeFault=true;}
     }
     if(this.syncTimeFault)when+="; revisar almacenamiento de hora";
     const attachmentStatus=this.attachmentsEnabled?`${unsupported} adjunto(s) detectado(s); los reemplazos remotos requieren revisión.`:`${unsupported} archivo(s) no Markdown no se sincronizan.`;
-    new Notice(`Jasync: ${pending.length} operación(es) en cola; puede haber cambios aún no explorados. ${attachmentStatus} ${emptyFolders} carpeta(s) vacía(s) no se sincronizan. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."}`,12000);
+    check();new Notice(`Jasync: ${pending} operación(es) en cola; puede haber cambios aún no explorados. ${attachmentStatus} ${emptyFolders} carpeta(s) vacía(s) no se sincronizan. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."}`,12000);
   }
 
   private async showDeviceCapabilities():Promise<void>{

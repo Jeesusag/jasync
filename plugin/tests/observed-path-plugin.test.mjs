@@ -70,6 +70,19 @@ test("status displays the previous recorded cycle after reopening",async()=>{
   }finally{s.restore();}
 });
 
+test("status does not show a previous device after the link changes during a read",async()=>{
+  for(const marker of ["/out-","/last-sync-"]){
+    const s=await setup();try{
+      let release,started;const entered=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+      const original=s.plugin.app.vault.adapter.exists;let paused=false;
+      s.plugin.app.vault.adapter.exists=async path=>{if(!paused && path.includes(marker)){paused=true;started();await gate;}return original(path);};
+      globalThis.__jasyncLastNotice=null;const pending=s.plugin.showSyncStatus();await entered;
+      s.plugin.deviceLink={...s.plugin.deviceLink,deviceId:"30000000-0000-4000-8000-000000000001"};release();
+      await assert.rejects(pending,/Device changed/);assert.equal(globalThis.__jasyncLastNotice,null);
+    }finally{s.restore();}
+  }
+});
+
 test("automatic sync does not start while hidden and resumes when visible",async()=>{
   const s=await setup();try{
     let callback=null,cycles=0,cleared=0;

@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- La consulta de estado conserva la identidad del vínculo durante sus lecturas y no muestra resultados si cambia el dispositivo; una prueba interrumpe tanto la lectura de la cola como la de la hora. También consulta solo el número de operaciones. Pasaron 490 pruebas, tipos y compilación; falta verificar la interfaz en Obsidian real.
+
 - La codificación de adjuntos escribe cada fragmento directamente en el búfer cuando existe `TextEncoder.encodeInto`, conserva una ruta alternativa y limpia el búfer parcial si falla. Pruebas sintéticas comparan el formato anterior, desactivan la API y simulan un fallo; pasaron 489 pruebas, tipos y compilación. La limpieza no garantiza borrar todas las copias internas del motor JavaScript y falta medir en móviles.
 
 - La integración sintética con API y PostgreSQL pasó con `Uint8Array.toBase64` y `Uint8Array.fromBase64` desactivados en los clientes Node; incluyó notas, adjuntos y los flujos experimentales de carpeta. Esto verifica la ruta alternativa en ese entorno, no en los WebView móviles ni con datos reales.
