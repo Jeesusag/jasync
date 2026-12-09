@@ -15,7 +15,7 @@ import { syncMarkdown } from "./sync-engine";
 import type { SyncEngineOptions } from "./sync-engine";
 import { preserveLocalConflict } from "./resolve-conflict";
 import { retryableSyncError } from "./retry";
-import { LocalScanReviewError,localScanReviewMessage } from "./local-scan-review";
+import { LocalScanReviewError,localScanIssueLabel,localScanReviewMessage } from "./local-scan-review";
 import { listNoteHistory,restoreLocalMarkdown } from "./restore-local";
 import { excludedPath } from "./scan";
 import { GuardedBinaryVault } from "./guarded-binary-vault";
@@ -151,8 +151,8 @@ export default class JasyncPlugin extends Plugin {
       const review=saved.error;
       const modal=new Modal(this.app);modal.titleEl.setText("Archivos que requieren revisión");
       modal.contentEl.createEl("p",{text:"Estas rutas corresponden al último intento y pueden haber cambiado. Revísalas sin borrar versiones ni operaciones pendientes. La lista solo se conserva en memoria mientras la clave esté desbloqueada."});
-      for(const path of review.paths)modal.contentEl.createEl("p",{text:path});
-      if(review.total>review.paths.length)modal.contentEl.createEl("p",{text:`Se muestran ${review.paths.length} de ${review.total} rutas. Repite la revisión después de resolverlas.`});
+      for(const issue of review.issues)modal.contentEl.createEl("p",{text:`${localScanIssueLabel(issue.reason)}: ${issue.path}`});
+      if(review.total>review.issues.length)modal.contentEl.createEl("p",{text:`Se muestran ${review.issues.length} de ${review.total} rutas. Repite la revisión después de resolverlas.`});
       modal.open();
     }});
     this.addCommand({id:"show-device-capabilities-experimental",name:"Consultar dispositivos y compatibilidad de carpetas",callback:()=>{

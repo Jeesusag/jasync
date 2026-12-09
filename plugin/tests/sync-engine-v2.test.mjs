@@ -54,7 +54,7 @@ test("v2 holds new notes while a tracked attachment is missing",async()=>{
   assert.equal(f.revisions.length,1);
   f.files.delete("attachment.pdf");f.files.set("new.md","synthetic note");
   for(let attempt=0;attempt<2;attempt++){
-    await assert.rejects(syncV2(f.options),error=>error.message==="Missing attachments require review" && error.paths.join(",")==="attachment.pdf");
+    await assert.rejects(syncV2(f.options),error=>error.message==="Missing attachments require review" && error.issues[0].path==="attachment.pdf" && error.issues[0].reason==="missing");
     assert.equal(f.revisions.length,1);
     assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[]);
     assert.equal(f.files.get("new.md"),"synthetic note");

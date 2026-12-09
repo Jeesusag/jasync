@@ -189,10 +189,10 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
       const blocked=plan.blocked.filter(item=>!(item.reason==="base-unavailable" && stagedPaths.has(item.path)) &&
         !(item.reason==="path-collision" && pendingDestinations.has(item.path)));
       const missing=plan.missing.filter(item=>!pendingIds.has(item.fileId) && !deferredSources.has(item.path)),newPaths=plan.newPaths.filter(path=>!pendingDestinations.has(path));
-      if(blocked.length || missing.length || plan.excluded.length)throw new LocalScanReviewError("files",[...blocked,...missing,...plan.excluded].map(item=>item.path));
+      if(blocked.length || missing.length || plan.excluded.length)throw new LocalScanReviewError("files",[...blocked,...missing.map(item=>({path:item.path,reason:"missing"})),...plan.excluded.map(item=>({path:item.path,reason:"excluded"}))]);
       if(newPaths.length && !options.approveNew)throw new Error("New notes require approval");
       const binaryPlan=binary?await scanAttachments(binary.source,catalog,indexFor,configDir,pendingPaths):null;check();
-      if(binaryPlan?.missing.length)throw new LocalScanReviewError("attachments",binaryPlan.missing);
+      if(binaryPlan?.missing.length)throw new LocalScanReviewError("attachments",binaryPlan.missing.map(path=>({path,reason:"missing"})));
       if(binaryPlan?.newPaths.length && !options.approveNew)throw new Error("New attachments require approval");
       for(const path of [...newPaths,...plan.modified.filter(item=>!pendingIds.has(item.fileId)).map(item=>item.path)]){
         check();await enqueueLocalMarkdown(source,catalog,indexFor,journal,contentKey,vaultId,path,options.approveNew,configDir);

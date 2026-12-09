@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LocalScanReviewError,localScanReviewMessage } from "../src/local-scan-review.ts";
+import { LocalScanReviewError,localScanIssueLabel,localScanReviewMessage } from "../src/local-scan-review.ts";
 import { retryableSyncError } from "../src/retry.ts";
 
 test("scan review notices are actionable and do not expose local paths",()=>{
@@ -15,8 +15,15 @@ test("scan review notices are actionable and do not expose local paths",()=>{
 });
 
 test("review paths are bounded and never included in error or notice text",()=>{
-  const paths=Array.from({length:120},(_,i)=>`synthetic-${i}.md`),error=new LocalScanReviewError("files",paths);
-  paths[0]="changed.md";
-  assert.equal(error.total,120);assert.equal(error.paths.length,100);assert.equal(error.paths[0],"synthetic-0.md");
+  const issues=Array.from({length:120},(_,i)=>({path:`synthetic-${i}.md`,reason:"missing"})),error=new LocalScanReviewError("files",issues);
+  issues[0].path="changed.md";
+  assert.equal(error.total,120);assert.equal(error.issues.length,100);assert.equal(error.issues[0].path,"synthetic-0.md");
   assert.doesNotMatch(error.message,/synthetic/);assert.doesNotMatch(localScanReviewMessage(error),/synthetic/);
+});
+
+test("review labels distinguish missing files, collisions and unreadable bases",()=>{
+  assert.match(localScanIssueLabel("missing"),/no encontrado/);
+  assert.match(localScanIssueLabel("path-collision"),/colisión/);
+  assert.match(localScanIssueLabel("read-or-index-failure"),/leer/);
+  assert.equal(localScanIssueLabel("constructor"),"Revisión necesaria");
 });

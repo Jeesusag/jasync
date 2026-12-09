@@ -1,11 +1,29 @@
 /** Recoverable scan failures; never carry paths or file contents into notices. */
+export type LocalScanIssue={path:string;reason:string};
+
+/** Explanations describe observations only; none authorize deleting a file. */
+export function localScanIssueLabel(reason:string):string{
+  const labels:Record<string,string>={
+    missing:"Archivo rastreado no encontrado",
+    excluded:"Ruta excluida de la sincronización",
+    "invalid-path":"Ruta incompatible con los sistemas admitidos",
+    "path-collision":"Posible colisión de rutas",
+    "base-unavailable":"Base local ausente o incompatible",
+    "deleted-local-file":"El archivo reapareció después de registrarse como borrado",
+    "too-large":"Archivo superior al límite permitido",
+    "read-or-index-failure":"No se pudo leer el archivo o su estado local",
+    "unsupported-type":"Tipo de archivo no admitido en este ciclo"
+  };
+  return Object.prototype.hasOwnProperty.call(labels,reason)?labels[reason]:"Revisión necesaria";
+}
+
 export class LocalScanReviewError extends Error {
   readonly reason:"files"|"attachments";
-  readonly paths:readonly string[];
+  readonly issues:readonly Readonly<LocalScanIssue>[];
   readonly total:number;
-  constructor(reason:"files"|"attachments",paths:readonly string[]=[]){
+  constructor(reason:"files"|"attachments",issues:readonly LocalScanIssue[]=[]){
     super(reason==="attachments"?"Missing attachments require review":"Local files require review before synchronization");
-    this.name="LocalScanReviewError";this.reason=reason;this.total=paths.length;this.paths=paths.slice(0,100);
+    this.name="LocalScanReviewError";this.reason=reason;this.total=issues.length;this.issues=issues.slice(0,100).map(item=>({...item}));
   }
 }
 
