@@ -1,5 +1,9 @@
 # Estado de verificación
 
+- El usuario activó HTTPS en Ubuntu con un certificado público de Let's Encrypt para `obsidiansync.hospitalmoscati.com`, dirección privada `172.16.17.206` y puerto `19443`. El instalador comprobó Nginx y HTTPS en el servidor; desde una Mac de la red, `curl --resolve` verificó TLS y recibió HTTP 204 de `/readyz`. El usuario informó que `certbot renew --dry-run --run-deploy-hooks` funcionó. El nombre aún resolvía a Cloudflare en el servidor; falta confirmar DNS interno, acceso sin `--resolve`, CORS, WSS y sincronización desde los dispositivos. La renovación real futura no está comprobada por el ensayo simulado.
+
+- La interfaz simulada de la recuperación de colisiones comprobó que el botón registra la ruta original y la copia confirmada, rechaza una sesión cerrada y advierte que la operación podría estar en cola tras un error. Esta prueba usa dependencias simuladas; la interacción y el ciclo de vida reales de Obsidian siguen pendientes de verificación.
+
 - La consulta de estado conserva la identidad del vínculo durante sus lecturas y no muestra resultados si cambia el dispositivo; una prueba interrumpe tanto la lectura de la cola como la de la hora. También consulta solo el número de operaciones. Pasaron 490 pruebas, tipos y compilación; falta verificar la interfaz en Obsidian real.
 
 - La codificación de adjuntos escribe cada fragmento directamente en el búfer cuando existe `TextEncoder.encodeInto`, conserva una ruta alternativa y limpia el búfer parcial si falla. Pruebas sintéticas comparan el formato anterior, desactivan la API y simulan un fallo; pasaron 489 pruebas, tipos y compilación. La limpieza no garantiza borrar todas las copias internas del motor JavaScript y falta medir en móviles.
@@ -24,7 +28,7 @@
 
 - El instalador HTTPS informa por separado fallos de lectura o vencimiento, cadena, nombre y clave sin mostrar la salida privada de OpenSSL; la primera causa detectada puede ocultar otras. Pruebas sintéticas cubren cadena incompleta, nombre incorrecto, clave distinta y prioridad del fallo de vencimiento; pasaron 31 pruebas Python. Esta mejora aún no está desplegada en Ubuntu.
 
-- La activación HTTPS en Ubuntu se detuvo antes de modificar Nginx. Los datos públicos compartidos identifican un certificado Cloudflare Origin CA con el nombre esperado; la verificación contra el almacén local falló porque no se encontró un emisor confiable. No se ha verificado la correspondencia de la clave. Se necesita un certificado públicamente confiable para clientes directos y comprobar su cadena antes de reintentar. La API y la ruta local se habían comprobado previamente; HTTPS y acceso de dispositivos siguen sin verificar.
+- El primer intento HTTPS en Ubuntu se detuvo antes de modificar Nginx: el certificado era Cloudflare Origin CA y su emisor no se encontró en el almacén local. Posteriormente se emitió un certificado público y se comprobó HTTPS desde una Mac como se describe arriba; el primer fallo se conserva aquí como antecedente.
 - Una prueba sintética del validador aceptó una cadena con certificado intermedio y rechazó el certificado final sin ese intermedio. Pasaron 30 pruebas Python; esto no determina la causa del certificado real.
 
 - El complemento conserva de forma independiente la hora local de un ciclo completado y la muestra después de reabrir; limita escrituras a una por minuto salvo cambios del reloj y avisa si no puede guardar o leer el registro. No usa esa hora para avanzar el protocolo. Pasaron 484 pruebas, tipos y compilación; el reloj puede ser incorrecto y la durabilidad y presentación real aún no se han validado en dispositivos.
