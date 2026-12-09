@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""List or explicitly revoke devices in the existing private LAN deployment."""
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("jasync_deploy_devices", ROOT / "scripts/deploy-lan.py")
+deploy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(deploy)
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--private-dir", type=Path, default=Path.home() / ".jasync-lan")
+    parser.add_argument("--host", default=deploy.HOST)
+    parser.add_argument("--revoke", metavar="DEVICE_UUID")
+    parser.add_argument("--confirm-device", metavar="DEVICE_UUID")
+    args = parser.parse_args()
+    if (args.revoke is None) != (args.confirm_device is None) or (args.revoke is not None and (not UUID.fullmatch(args.revoke) or args.revoke != args.confirm_device)):
+        raise ValueError("para revocar, indica el mismo UUID en --revoke y --confirm-device")
+    if sys.platform != "linux" or os.getuid() == 0:
+        raise ValueError("ejecuta como el propietario no root en Linux")
+    requested = args.private_dir.absolute()
+    private = requested.parent.resolve(strict=True) / requested.name
+    if not (private / "deployment.json").is_file():
+        raise RuntimeError("el despliegue no está inicializado")
+    os.environ.pop("JASYNC_DEPLOY_LOCK_FD", None)
+    with deploy.deployment_lock():
+        env = {k: v for k, v in os.environ.items() if not k.startswith("JASYNC_")}
+        deploy.verify_local_docker(env)
+        state = deploy.prepare(private, env, args.host)
+        deploy.verify_project_owner(private, env)
+        deploy.verify_existing_volume(env)
+        owner = deploy.read_owner(private)
+        if owner is None:
+            raise RuntimeError("falta la credencial administrativa privada")
+        deploy.verify_owner(owner, state)
+        compose = ["docker", "compose", "--env-file", str(private / "compose.env"), "-p", deploy.PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(private / "compose.override.yaml")]
+        admin = compose + ["run", "--rm", "--no-deps", "--entrypoint", "/jasync-admin", "migrate"]
+        if args.revoke is not None:
+            if args.revoke == owner["device_id"]:
+                raise RuntimeError("la identidad administrativa inicial requiere un procedimiento de recuperación separado")
+            deploy.command(admin + ["revoke", "-vault", owner["vault_id"], "-device", args.revoke], env=env)
+            print("Revocación confirmada. El dispositivo puede conservar claves y copias anteriores; esto no rota la clave.")
+            return
+        result = deploy.command(admin + ["devices", "-vault", owner["vault_id"]], env=env, capture_output=True, text=True)
+        records = json.loads(result.stdout, object_pairs_hook=deploy.origin_config.strict_object)
+        if not isinstance(records, list) or len(records) > 10000:
+            raise RuntimeError("inventario de dispositivos inválido")
+        for record in records:
+            if not isinstance(record, dict) or set(record) != {"device_id", "revoked_at"} or not isinstance(record["device_id"], str) or not UUID.fullmatch(record["device_id"]) or not (record["revoked_at"] is None or isinstance(record["revoked_at"], str)):
+                raise RuntimeError("inventario de dispositivos inválido")
+        print(json.dumps(records, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, KeyError, subprocess.CalledProcessError) as error:
+        print(f"jasync dispositivos: {type(error).__name__}; revisa la configuración y el resultado antes de reintentar", file=sys.stderr)
+        sys.exit(1)

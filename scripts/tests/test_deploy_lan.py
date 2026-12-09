@@ -29,9 +29,41 @@ tls = load("install_lan_tls", "install-lan-tls.py")
 enable_tls = load("enable_lan_tls", "enable-lan-tls.py")
 invite = load("invite_lan", "invite-lan.py")
 status = load("status_lan", "status-lan.py")
+devices = load("devices_lan", "devices-lan.py")
 
 
 class DeployLanTests(unittest.TestCase):
+    def test_devices_lan_lists_and_explicitly_revokes_only_a_confirmed_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            private = Path(tmp) / "private"
+            private.mkdir()
+            (private / "deployment.json").write_text("{}")
+            owner = {"vault_id": "10000000-0000-4000-8000-000000000001", "device_id": "20000000-0000-4000-8000-000000000001"}
+            target = "20000000-0000-4000-8000-000000000002"
+            base = ["devices-lan.py", "--private-dir", str(private)]
+            result = subprocess.CompletedProcess([], 0, stdout=json.dumps([{"device_id": target, "revoked_at": None}]))
+            with mock.patch.object(devices.sys, "platform", "linux"), mock.patch.object(devices.os, "getuid", return_value=1000), mock.patch.object(devices.deploy, "deployment_lock", return_value=nullcontext()), mock.patch.object(devices.deploy, "verify_local_docker"), mock.patch.object(devices.deploy, "prepare", return_value={}), mock.patch.object(devices.deploy, "verify_project_owner"), mock.patch.object(devices.deploy, "verify_existing_volume"), mock.patch.object(devices.deploy, "read_owner", return_value=owner), mock.patch.object(devices.deploy, "verify_owner"), mock.patch.object(devices.deploy, "command", return_value=result) as command, mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                with mock.patch.object(devices.sys, "argv", base):
+                    devices.main()
+                self.assertEqual(json.loads(output.getvalue())[0]["device_id"], target)
+                self.assertIn("devices", command.call_args.args[0])
+                command.reset_mock()
+                with mock.patch.object(devices.sys, "argv", base + ["--revoke", target, "--confirm-device", target]):
+                    devices.main()
+                self.assertEqual(command.call_args.args[0][-5:], ["revoke", "-vault", owner["vault_id"], "-device", target])
+                command.reset_mock()
+                with mock.patch.object(devices.sys, "argv", base + ["--revoke", owner["device_id"], "--confirm-device", owner["device_id"]]):
+                    with self.assertRaisesRegex(RuntimeError, "identidad administrativa"):
+                        devices.main()
+                command.assert_not_called()
+
+    def test_devices_lan_rejects_mismatched_confirmation_before_deployment(self):
+        args = ["devices-lan.py", "--revoke", "20000000-0000-4000-8000-000000000002", "--confirm-device", "20000000-0000-4000-8000-000000000003"]
+        with mock.patch.object(devices.sys, "argv", args), mock.patch.object(devices.deploy, "command") as command:
+            with self.assertRaisesRegex(ValueError, "mismo UUID"):
+                devices.main()
+            command.assert_not_called()
+
     def test_https_readiness_checks_real_certificate_and_hostname(self):
         with tempfile.TemporaryDirectory() as tmp:
             cert, key = Path(tmp) / "cert.pem", Path(tmp) / "key.pem"

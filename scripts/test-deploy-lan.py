@@ -2,6 +2,8 @@
 """Exercise deploy twice with synthetic Docker data; never modifies host Nginx."""
 import importlib.util
 import base64
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -31,6 +33,9 @@ backup_spec.loader.exec_module(backup)
 status_spec = importlib.util.spec_from_file_location("status_lan_smoke", ROOT / "scripts/status-lan.py")
 status = importlib.util.module_from_spec(status_spec)
 status_spec.loader.exec_module(status)
+devices_spec = importlib.util.spec_from_file_location("devices_lan_smoke", ROOT / "scripts/devices-lan.py")
+devices = importlib.util.module_from_spec(devices_spec)
+devices_spec.loader.exec_module(devices)
 real_command = deploy.command
 
 
@@ -188,12 +193,39 @@ def main():
                     raise RuntimeError("explicit new invitation did not preserve the previous file")
                 for path in files:
                     code = json.loads(path.read_text())["code"]
-                    body = json.dumps({"code": code, "device_id": str(uuid.uuid4()), "token": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii").rstrip("=")}).encode("utf-8")
+                    target = str(uuid.uuid4())
+                    target_token = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii").rstrip("=")
+                    body = json.dumps({"code": code, "device_id": target, "token": target_token}).encode("utf-8")
                     for _ in range(2):
                         request = Request(f"http://127.0.0.1:{port}/v1/pair/redeem-retryable", data=body, headers={"Content-Type": "application/json"}, method="POST")
                         with build_opener(ProxyHandler({})).open(request, timeout=5) as response:
                             if response.status != 200:
                                 raise RuntimeError("synthetic invitation could not be retried")
+            device_args = ["devices-lan.py", "--private-dir", str(private)]
+            with mock.patch.object(devices.deploy, "PROJECT", project), mock.patch.object(devices.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(devices.sys, "platform", "linux"):
+                output = io.StringIO()
+                with mock.patch.object(devices.sys, "argv", device_args), contextlib.redirect_stdout(output):
+                    devices.main()
+                if not any(item["device_id"] == target and item["revoked_at"] is None for item in json.loads(output.getvalue())):
+                    raise RuntimeError("synthetic device was not listed")
+                access = Request(f"http://127.0.0.1:{port}/v1/vaults/{owner['vault_id']}/capabilities", headers={"Authorization": f"Bearer {target_token}"})
+                with build_opener(ProxyHandler({})).open(access, timeout=5) as response:
+                    if response.status != 200:
+                        raise RuntimeError("synthetic device was not authorized")
+                with mock.patch.object(devices.sys, "argv", device_args + ["--revoke", target, "--confirm-device", target]), contextlib.redirect_stdout(io.StringIO()):
+                    devices.main()
+                output = io.StringIO()
+                with mock.patch.object(devices.sys, "argv", device_args), contextlib.redirect_stdout(output):
+                    devices.main()
+                if not any(item["device_id"] == target and item["revoked_at"] is not None for item in json.loads(output.getvalue())):
+                    raise RuntimeError("synthetic device revocation was not persisted")
+                try:
+                    build_opener(ProxyHandler({})).open(access, timeout=5).close()
+                except HTTPError as error:
+                    if error.code != 401:
+                        raise
+                else:
+                    raise RuntimeError("revoked synthetic device retained access")
             print("Synthetic deployment and update preserved the database and backups; host Nginx was not modified.")
         finally:
             if (private / "compose.env").is_file():
