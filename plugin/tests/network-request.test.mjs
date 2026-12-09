@@ -53,3 +53,13 @@ test("many tiny response fragments reconstruct the exact text",async()=>{
     assert.equal((await strictRequester(request)).text,text);
   }finally{globalThis.fetch=original;}
 });
+test("an oversized response fails promptly when stream cancellation never settles",async()=>{
+  const original=globalThis.fetch;let aborted=false,released=false;
+  try{
+    globalThis.fetch=async(_url,options)=>{options.signal.addEventListener("abort",()=>{aborted=true;});return {status:200,body:{getReader:()=>({read:async()=>({done:false,value:new Uint8Array(35_010_001)}),cancel:()=>new Promise(()=>{}),releaseLock:()=>{released=true;}})}};};
+    let timer;try{
+      await assert.rejects(Promise.race([strictRequester(request),new Promise((_resolve,reject)=>{timer=setTimeout(()=>reject(new Error("stalled")),1000);})]),/Response too large/);
+    }finally{clearTimeout(timer);}
+    assert.equal(aborted,true);assert.equal(released,true);
+  }finally{globalThis.fetch=original;}
+});

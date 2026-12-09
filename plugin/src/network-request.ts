@@ -27,7 +27,12 @@ export const strictRequester:Requester=async request=>{
         let chunk:ReadableStreamReadResult<Uint8Array>;
         try{chunk=await reader.read();}catch(error){networkFailure(error);}
         if(chunk.done)break;size+=chunk.value.byteLength;
-        if(size>35_010_000){await reader.cancel();throw new Error("Response too large");}append(decoder.decode(chunk.value,{stream:true}));
+        if(size>35_010_000){
+          // Some stream implementations do not settle cancellation promptly.
+          // Reject immediately; abort also asks fetch to release its transport.
+          controller.abort();try{void reader.cancel().catch(()=>undefined);}catch{/* The size error remains authoritative. */}
+          throw new Error("Response too large");
+        }append(decoder.decode(chunk.value,{stream:true}));
       }
     }finally{reader.releaseLock();}
     append(decoder.decode());if(parts.length)segments.push(parts.join(""));
