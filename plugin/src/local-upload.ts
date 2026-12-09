@@ -14,6 +14,34 @@ export interface LocalSource { list():Promise<string[]>; readText(path:string):P
  * can reconstruct the mapping by decrypting the still-pending operation.
  */
 export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian",v2?:{deviceId:string}):Promise<PendingOperation|null>{
+  const prepared=await prepareLocalMarkdown(source,catalog,indexFor,journal,key,vaultId,path,approveNew,configDir,v2);
+  if(!prepared)return null;
+  await journal.enqueue(prepared.operation);await catalog.adopt(prepared.operation.fileId,path);return prepared.operation;
+}
+
+/** The caller must serialize vault work. Each bounded group is persisted before
+ * catalog adoption; a partially completed call remains recoverable. */
+export async function enqueueNewMarkdownBatch(source:LocalSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,input:readonly string[],approveNew:boolean,configDir=".obsidian",v2?:{deviceId:string},isActive:()=>boolean=()=>true):Promise<void>{
+  const paths=[...input];if(!paths.length || paths.length>16 || new Set(paths).size!==paths.length)throw new Error("Invalid note batch");
+  let prepared:Array<{operation:PendingOperation;path:string}>=[],ciphertextChars=0;
+  const flush=async()=>{
+    if(!prepared.length)return;if(!isActive())throw new Error("Sync session closed");
+    await journal.enqueueBatch(prepared.map(item=>item.operation));
+    for(const item of prepared){if(!isActive())throw new Error("Sync session closed");await catalog.adopt(item.operation.fileId,item.path);}
+    prepared=[];ciphertextChars=0;
+  };
+  for(const path of paths){
+    if(!isActive())throw new Error("Sync session closed");
+    const item=await prepareLocalMarkdown(source,catalog,indexFor,journal,key,vaultId,path,approveNew,configDir,v2);
+    if(!item || item.operation.baseRevision!=="0")throw new Error("New note changed during batch preparation");
+    if(ciphertextChars && ciphertextChars+item.operation.ciphertext.length>2_000_000)await flush();
+    prepared.push(item);ciphertextChars+=item.operation.ciphertext.length;
+    if(ciphertextChars>=2_000_000)await flush();
+  }
+  await flush();
+}
+
+async function prepareLocalMarkdown(source:LocalSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian",v2?:{deviceId:string}):Promise<{operation:PendingOperation;path:string}|null>{
   const v2Options=v2===undefined?undefined:{deviceId:v2.deviceId};
   validatePath(path,configDir);
   if(excludedPath(path,configDir)||!path.toLowerCase().endsWith(".md"))throw new Error("Path is excluded or unsupported");
@@ -41,7 +69,5 @@ export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedC
   try{
     op=await sealPendingEnvelope(key,{vaultId,fileId,operationId,baseRevision:base,kind:"put"},plain,v2Options?{deviceId:v2Options.deviceId,payloadFormat:1}:undefined);
   }finally{plain.fill(0);}
-  await journal.enqueue(op);
-  await catalog.adopt(fileId,path);
-  return op;
+  return {operation:op,path};
 }

@@ -4,7 +4,7 @@ import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { EncryptedIndex } from "../src/encrypted-index.ts";
 import { EncryptedCatalog } from "../src/catalog.ts";
 import { OperationJournal } from "../src/queue.ts";
-import { enqueueLocalMarkdown } from "../src/local-upload.ts";
+import { enqueueLocalMarkdown,enqueueNewMarkdownBatch } from "../src/local-upload.ts";
 import { OutgoingIndexer } from "../src/outgoing-indexer.ts";
 import { CoordinatedApplier } from "../src/coordinated-applier.ts";
 import { Uploader } from "../src/upload.ts";
@@ -25,6 +25,23 @@ async function setup(){
   const add=approve=>enqueueLocalMarkdown(source,catalog,indexFor,journal,content,vault,"private.md",approve);
   return {content,indexKey,indexFor,indexes,catalog,catalogKey,catalogStorage,queueStorage,journal,source,add,committer:new OutgoingIndexer(vault,device,content,indexFor,catalog)};
 }
+test("a note batch persists together and recovers catalog failure from encrypted operations",async()=>{
+  const s=await setup(),paths=["a.md","b.md","c.md"];s.source.list=async()=>paths;s.source.readText=async path=>`synthetic ${path}`;
+  s.catalogStorage.fail=true;
+  await assert.rejects(enqueueNewMarkdownBatch(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,paths,true),/disk full/);
+  const reopened=await OperationJournal.load(s.queueStorage),pending=await reopened.pending();assert.equal(pending.length,3);
+  s.catalogStorage.fail=false;const catalog=new EncryptedCatalog(s.catalogStorage,s.catalogKey,vault,device);
+  const committer=new OutgoingIndexer(vault,device,s.content,s.indexFor,catalog);
+  let cursor=0;await new Uploader(reopened,{submit:async()=>String(++cursor)},committer).flush();
+  assert.deepEqual((await catalog.list()).map(entry=>entry.path).sort(),paths);assert.deepEqual(await reopened.pending(),[]);
+  for(const operation of pending)assert.ok((await (await s.indexFor(operation.fileId)).get()).content.startsWith("synthetic "));
+});
+test("failure during batch preparation leaves every note out of the queue",async()=>{
+  const s=await setup(),paths=["a.md","b.md"];s.source.list=async()=>paths;
+  s.source.readText=async path=>{if(path==="b.md")throw new Error("synthetic read failure");return "synthetic";};
+  await assert.rejects(enqueueNewMarkdownBatch(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,paths,true),/read failure/);
+  assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
+});
 test("new oversized notes and move destinations do not enter the journal",async()=>{
   const s=await setup(),path="界".repeat(85)+".md";s.source.list=async()=>[path];
   await assert.rejects(enqueueLocalMarkdown(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,path,true),/UTF-8 byte limit/);

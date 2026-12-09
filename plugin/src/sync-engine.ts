@@ -7,7 +7,7 @@ import { EncryptedApplyIntent } from "./apply-intent.ts";
 import { IndexedMarkdownApplier } from "./indexed-applier.ts";
 import { CoordinatedApplier } from "./coordinated-applier.ts";
 import { OutgoingIndexer } from "./outgoing-indexer.ts";
-import { enqueueLocalMarkdown } from "./local-upload.ts";
+import { enqueueLocalMarkdown,enqueueNewMarkdownBatch } from "./local-upload.ts";
 import { scanMarkdown } from "./scan.ts";
 import { LocalScanReviewError } from "./local-scan-review.ts";
 import { Uploader } from "./upload.ts";
@@ -194,7 +194,8 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
       const binaryPlan=binary?await scanAttachments(binary.source,catalog,indexFor,configDir,pendingPaths):null;check();
       if(binaryPlan?.missing.length)throw new LocalScanReviewError("attachments",binaryPlan.missing.map(path=>({path,reason:"missing"})));
       if(binaryPlan?.newPaths.length && !options.approveNew)throw new Error("New attachments require approval");
-      for(const path of [...newPaths,...plan.modified.filter(item=>!pendingIds.has(item.fileId)).map(item=>item.path)]){
+      for(let i=0;i<newPaths.length;i+=16){check();await enqueueNewMarkdownBatch(source,catalog,indexFor,journal,contentKey,vaultId,newPaths.slice(i,i+16),options.approveNew,configDir,undefined,options.isActive);}
+      for(const path of plan.modified.filter(item=>!pendingIds.has(item.fileId)).map(item=>item.path)){
         check();await enqueueLocalMarkdown(source,catalog,indexFor,journal,contentKey,vaultId,path,options.approveNew,configDir);
       }
       if(binary && binaryPlan){
