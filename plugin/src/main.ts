@@ -15,7 +15,7 @@ import { syncMarkdown } from "./sync-engine";
 import type { SyncEngineOptions } from "./sync-engine";
 import { preserveLocalConflict } from "./resolve-conflict";
 import { retryableSyncError } from "./retry";
-import { localScanReviewMessage } from "./local-scan-review";
+import { LocalScanReviewError,localScanReviewMessage } from "./local-scan-review";
 import { listNoteHistory,restoreLocalMarkdown } from "./restore-local";
 import { excludedPath } from "./scan";
 import { GuardedBinaryVault } from "./guarded-binary-vault";
@@ -78,6 +78,7 @@ export default class JasyncPlugin extends Plugin {
   private statusItem:HTMLElement|null=null;
   private lastSyncAt:Date|null=null;
   private statusMessage="Sin sincronizar";
+  private localScanReview:{error:LocalScanReviewError;active:()=>boolean}|null=null;
   private observedMoves:ObservedPathEvent[]=[];
   private observedBlocked=false;
   private observedFault=false;
@@ -143,6 +144,16 @@ export default class JasyncPlugin extends Plugin {
     this.renderStatus();
     this.addCommand({id:"show-sync-status",name:"Mostrar estado de sincronización",callback:()=>{
       void this.showSyncStatus().catch(()=>new Notice("Jasync: no se pudo leer el estado local; no se han descartado cambios.",10000));
+    }});
+    this.addCommand({id:"show-local-scan-review",name:"Mostrar archivos que requieren revisión",callback:()=>{
+      const saved=this.localScanReview;
+      if(!saved || !saved.active()){this.localScanReview=null;new Notice("Jasync: no hay una revisión local disponible en esta sesión.");return;}
+      const review=saved.error;
+      const modal=new Modal(this.app);modal.titleEl.setText("Archivos que requieren revisión");
+      modal.contentEl.createEl("p",{text:"Estas rutas corresponden al último intento y pueden haber cambiado. Revísalas sin borrar versiones ni operaciones pendientes. La lista solo se conserva en memoria mientras la clave esté desbloqueada."});
+      for(const path of review.paths)modal.contentEl.createEl("p",{text:path});
+      if(review.total>review.paths.length)modal.contentEl.createEl("p",{text:`Se muestran ${review.paths.length} de ${review.total} rutas. Repite la revisión después de resolverlas.`});
+      modal.open();
     }});
     this.addCommand({id:"show-device-capabilities-experimental",name:"Consultar dispositivos y compatibilidad de carpetas",callback:()=>{
       void this.showDeviceCapabilities().catch(()=>new Notice("Jasync: no se pudo consultar el inventario. Revisa la conexión y la versión del servidor.",12000));
@@ -471,7 +482,8 @@ export default class JasyncPlugin extends Plugin {
     if(this.isSyncRunning || this.probeRunning)throw new Error("Ya hay una prueba en curso");
     if(!this.layoutReady || !this.alive)throw new Error("La bóveda aún no está lista");
     if(!this.keySession.isUnlocked || !this.deviceLink)throw new Error("Vincula el dispositivo y desbloquea la clave primero");
-    this.syncRunning=true;this.statusMessage="Sincronizando";this.renderStatus();
+    const link=this.deviceLink,sessionActive=this.keySession.activeFor(link.vaultId);
+    this.localScanReview=null;this.syncRunning=true;this.statusMessage="Sincronizando";this.renderStatus();
     try{
       await this.lockedWrites;await this.loadObservedPaths();await this.observedWrites;
       if(this.observedFault)throw new Error("El diario de rutas requiere recuperación");
@@ -480,7 +492,7 @@ export default class JasyncPlugin extends Plugin {
       this.autoPaused=this.observedBlocked;this.lastSyncAt=new Date();
       const emptyFolders=this.unsynchronizedEmptyFolders();
       this.statusMessage=this.observedMoves.length?"Cambios de ruta pendientes":emptyFolders?`${emptyFolders} carpeta(s) vacía(s) sin sincronizar`:"Ciclo de prueba completado";
-    }catch(error){this.statusMessage="Requiere atención";throw error;}
+    }catch(error){this.localScanReview=error instanceof LocalScanReviewError && sessionActive() && this.deviceLink===link?{error,active:()=>this.alive && this.deviceLink===link && sessionActive()}:null;this.statusMessage="Requiere atención";throw error;}
     finally{this.syncRunning=false;this.renderStatus();}
   }
 
@@ -517,7 +529,7 @@ export default class JasyncPlugin extends Plugin {
 
   lockKeySession():void{
     if(this.isSyncRunning || this.probeRunning)throw new Error("Hay una operación o cambios de ruta pendientes de revisión");
-    this.stopNotifications();this.observedWorker=null;this.observedMoves=[];this.keySession.lock();this.renderStatus();
+    this.stopNotifications();this.observedWorker=null;this.observedMoves=[];this.localScanReview=null;this.keySession.lock();this.renderStatus();
   }
 
   renderStatus():void{
@@ -725,5 +737,5 @@ export default class JasyncPlugin extends Plugin {
     this.autoTimer=timer;
   }
 
-  onunload():void { this.alive=false;this.stopNotifications();if(this.autoTimer!==null)window.clearTimeout(this.autoTimer);if(this.moveTimer!==null)window.clearTimeout(this.moveTimer);this.observedWorker=null;this.observedMoves=[];this.keySession.lock(); }
+  onunload():void { this.alive=false;this.stopNotifications();if(this.autoTimer!==null)window.clearTimeout(this.autoTimer);if(this.moveTimer!==null)window.clearTimeout(this.moveTimer);this.observedWorker=null;this.observedMoves=[];this.localScanReview=null;this.keySession.lock(); }
 }

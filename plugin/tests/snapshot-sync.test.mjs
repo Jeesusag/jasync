@@ -69,7 +69,7 @@ test("a missing attachment stops new note operations across retries",async()=>{
   client.vault.files.delete("attachment.pdf");
   client.vault.files.set("new.md","synthetic note");
   for(let attempt=0;attempt<2;attempt++){
-    await assert.rejects(syncMarkdown(client.options),/Missing attachments require review/);
+    await assert.rejects(syncMarkdown(client.options),error=>error.message==="Missing attachments require review" && error.paths.join(",")==="attachment.pdf");
     assert.equal(revisions.length,1);
     assert.equal((await (await OperationJournal.load(client.options.storage(`out-${suffix}`))).pending()).length,0);
     assert.equal(client.vault.files.get("new.md"),"synthetic note");

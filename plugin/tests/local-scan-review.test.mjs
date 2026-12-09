@@ -13,3 +13,10 @@ test("scan review notices are actionable and do not expose local paths",()=>{
   assert.match(localScanReviewMessage(new LocalScanReviewError("attachments")),/adjunto/);
   assert.equal(localScanReviewMessage(new Error("private/path.md")),null);
 });
+
+test("review paths are bounded and never included in error or notice text",()=>{
+  const paths=Array.from({length:120},(_,i)=>`synthetic-${i}.md`),error=new LocalScanReviewError("files",paths);
+  paths[0]="changed.md";
+  assert.equal(error.total,120);assert.equal(error.paths.length,100);assert.equal(error.paths[0],"synthetic-0.md");
+  assert.doesNotMatch(error.message,/synthetic/);assert.doesNotMatch(localScanReviewMessage(error),/synthetic/);
+});

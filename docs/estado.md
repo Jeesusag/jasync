@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- El comando «Mostrar archivos que requieren revisión» muestra hasta 100 rutas detectadas en el último escaneo fallido, en una ventana local y sin añadirlas a las notificaciones. La lista es una instantánea, no una resolución ni una prueba de que las rutas sigan iguales; se descarta al iniciar otro ciclo, bloquear la clave o cerrar el complemento. Las pruebas sintéticas cubren rutas de adjuntos ausentes en ambos motores y el límite de la lista. Pasaron 475 pruebas, tipos y compilación; la ventana y el ciclo de vida móvil aún no se han validado en Obsidian.
+
 - Los errores detectados al revisar archivos locales y adjuntos ausentes muestran instrucciones en español en los avisos manuales y automáticos, sin incluir rutas ni contenido en esos mensajes concretos. Pasaron 474 pruebas, tipos y compilación; la presentación aún no se ha verificado en Obsidian real. Otros errores conservan sus mensajes anteriores.
 
 - Ambos ciclos revisan las notas y los adjuntos antes de encolar cambios nuevos: si falta un adjunto rastreado, una nota nueva no se encola ni se envía en los reintentos probados. Al restaurar el adjunto, la prueba reanuda el envío. Pasaron 473 pruebas del complemento, tipos y compilación. Las operaciones ya encoladas se pueden enviar antes de esa revisión; el escaneo no es atómico con cambios externos y falta validación física.
