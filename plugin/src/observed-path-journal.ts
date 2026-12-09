@@ -63,13 +63,13 @@ export class ObservedPathJournal{
     }finally{plain.fill(0);}
   }
   snapshot():Promise<State>{return this.run(async()=>{const state=await this.read();return {version:1,overflowed:state.overflowed,events:state.events.map(item=>({id:item.id,event:{...item.event}}))};});}
-  append(event:ObservedPathEvent):Promise<boolean>{return this.run(async()=>{
-    if(!validEvent(event))throw new Error("Invalid observed path event");
+  append(event:ObservedPathEvent):Promise<boolean>{const captured={...event};return this.run(async()=>{
+    if(!validEvent(captured))throw new Error("Invalid observed path event");
     const state=await this.read();
     if(state.overflowed)return false;
     if(state.events.length>=maxEvents){await this.write({...state,overflowed:true});return false;}
     const id=crypto.randomUUID();if(state.events.some(item=>item.id===id))throw new Error("Observed path event ID collision");
-    await this.write({...state,events:[...state.events,{id,event:{...event}}]});return true;
+    await this.write({...state,events:[...state.events,{id,event:captured}]});return true;
   });}
   /** Remove only the exact head after its operation is durably registered or
    * the caller has verified that it is untracked. */

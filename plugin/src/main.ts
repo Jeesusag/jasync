@@ -740,10 +740,11 @@ export default class JasyncPlugin extends Plugin {
     // A change racing acknowledgement must also re-dirty the marker, even if
     // the encrypted event is recorded, so the review cannot be silently lost.
     if(this.lockedReviewInProgress)this.captureLockedPath();
-    this.observedGeneration++;this.observedMoves.push(event);this.observedSaving++;
+    const captured={...event},journalEvent={...captured};
+    this.observedGeneration++;this.observedMoves.push(captured);this.observedSaving++;
     const task=this.observedWrites.then(async()=>{
       await this.loadObservedPaths();
-      if(!this.observedWorker || !await this.observedWorker.record(event))throw new Error("Observed path journal overflow");
+      if(!this.observedWorker || !await this.observedWorker.record(journalEvent))throw new Error("Observed path journal overflow");
     });
     this.observedWrites=task.catch(error=>{this.observedStorageFailure();throw error;}).finally(()=>{this.observedSaving--;});
     void this.observedWrites.then(()=>this.scheduleObservedMoves(),()=>undefined);

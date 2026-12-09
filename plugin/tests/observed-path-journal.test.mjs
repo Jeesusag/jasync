@@ -25,6 +25,19 @@ test("failed journal writes retain prior durable state and require reopening",as
   s.storage.fail=true;await assert.rejects(reopened.removeHead(state.events[0].id),/disk full/);s.storage.fail=false;
   assert.deepEqual((await s.open().snapshot()).events.map(item=>item.event),[{type:"delete",path:"one.md"}]);
 });
+test("observed events retain their original paths across asynchronous storage reads",async()=>{
+  for(const moment of ["before-validation","during-read"]){
+    const s=await setup(),journal=s.open(),originalRead=s.storage.read.bind(s.storage);let release,started;
+    const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{started=resolve;});
+    s.storage.read=async()=>{started();await gate;return originalRead();};
+    const event={type:"move",from:"old.md",to:"new.md"},pending=journal.append(event);
+    if(moment==="during-read")await entered;
+    event.from="other.md";event.to="different.md";
+    if(moment==="before-validation")await entered;
+    release();assert.equal(await pending,true);s.storage.read=originalRead;
+    assert.deepEqual((await s.open().snapshot()).events.map(item=>item.event),[{type:"move",from:"old.md",to:"new.md"}]);
+  }
+});
 
 test("journal rejects altered ciphertext, a different device and malformed events",async()=>{
   const s=await setup(),journal=s.open();await journal.append({type:"move",from:"one.md",to:"two.md"});
