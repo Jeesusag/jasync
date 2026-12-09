@@ -39,6 +39,9 @@ devices_spec.loader.exec_module(devices)
 vault_access_spec = importlib.util.spec_from_file_location("vault_access_lan_smoke", ROOT / "scripts/vault-access-lan.py")
 vault_access = importlib.util.module_from_spec(vault_access_spec)
 vault_access_spec.loader.exec_module(vault_access)
+create_vault_spec = importlib.util.spec_from_file_location("create_vault_lan_smoke", ROOT / "scripts/create-vault-lan.py")
+create_vault = importlib.util.module_from_spec(create_vault_spec)
+create_vault_spec.loader.exec_module(create_vault)
 real_command = deploy.command
 
 
@@ -275,6 +278,54 @@ def main():
             count = command(compose + ["exec", "-T", "db", "psql", "-U", "jasync", "-d", "jasync", "-Atc", "SELECT count(*) FROM vaults WHERE id='10000000-0000-4000-8000-000000000099'"], env=env, capture_output=True, text=True).stdout.strip()
             if count != "1":
                 raise RuntimeError("initial vault recovery changed another synthetic vault")
+            # Create and recover a second encrypted vault while the initial
+            # owner's selected credential is itself a recovered credential.
+            vault_label = "synthetic-second"
+            create_argv = ["create-vault-lan.py", "--private-dir", str(private), "--name", vault_label, *recovery_flag]
+            with mock.patch.object(create_vault.deploy, "PROJECT", project), mock.patch.object(create_vault.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(create_vault.sys, "platform", "linux"), mock.patch.object(create_vault.sys, "argv", create_argv), contextlib.redirect_stdout(io.StringIO()):
+                create_vault.main()
+            second_path = create_vault.deploy.additional_owner_path(private, vault_label)
+            second_bytes = second_path.read_bytes(); second = json.loads(second_bytes)
+            if second["vault_id"] == owner["vault_id"]:
+                raise RuntimeError("additional vault reused the initial vault identity")
+            second_file, second_operation = str(uuid.uuid4()), str(uuid.uuid4())
+            second_fixture = {"mode": "seed", "vault": second["vault_id"], "device": second["device_id"], "token": second["token"], "url": f"http://127.0.0.1:{port}", "fileId": second_file, "operationId": second_operation}
+            second_code = json.loads(command(["node", str(crypto_test)], input=json.dumps(second_fixture), capture_output=True, text=True).stdout)["code"]
+            second_disable, second_recovery = str(uuid.uuid4()), str(uuid.uuid4())
+            second_base = ["vault-access-lan.py", "--private-dir", str(private), "--vault-name", vault_label, "--vault", second["vault_id"], "--confirm-vault", second["vault_id"], *recovery_flag]
+            with mock.patch.object(vault_access.deploy, "PROJECT", project), mock.patch.object(vault_access.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(vault_access.sys, "platform", "linux"):
+                with mock.patch.object(vault_access.sys, "argv", second_base + ["disable", "--operation", second_disable]), contextlib.redirect_stdout(io.StringIO()):
+                    vault_access.main(); vault_access.main()
+                deployment_state = json.loads((private / "deployment.json").read_text())
+                deploy.verify_owner(recovered, deployment_state)
+                for invalid in (second, {**recovered, "vault_id": second["vault_id"]}):
+                    try:
+                        deploy.verify_owner(invalid, deployment_state)
+                    except HTTPError as error:
+                        if error.code != 401:
+                            raise
+                    else:
+                        raise RuntimeError("revoked or cross-vault credential was accepted")
+                with mock.patch.object(vault_access.sys, "argv", second_base + ["recover", "--recovery-id", second_recovery]), contextlib.redirect_stdout(io.StringIO()):
+                    vault_access.main()
+                second_recovered_path = vault_access.deploy.additional_recovery_path(private, vault_label, second_recovery)
+                second_recovered_bytes = second_recovered_path.read_bytes()
+                with mock.patch.object(vault_access.sys, "argv", second_base + ["recover", "--recovery-id", second_recovery, "--resume"]), contextlib.redirect_stdout(io.StringIO()):
+                    vault_access.main()
+            if second_path.read_bytes() != second_bytes or second_recovered_path.read_bytes() != second_recovered_bytes:
+                raise RuntimeError("additional vault recovery changed a preserved credential")
+            second_recovered = json.loads(second_recovered_bytes)
+            second_flag = ["--vault-name", vault_label, "--recovery-id", second_recovery, *recovery_flag]
+            with mock.patch.object(devices.deploy, "PROJECT", project), mock.patch.object(devices.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(devices.sys, "platform", "linux"), mock.patch.object(devices.sys, "argv", device_args + second_flag), contextlib.redirect_stdout(io.StringIO()) as output:
+                devices.main()
+                if not any(item["device_id"] == second_recovered["device_id"] and item["revoked_at"] is None for item in json.loads(output.getvalue())):
+                    raise RuntimeError("recovered additional device was not listed")
+            with mock.patch.object(invite.deploy, "PROJECT", project), mock.patch.object(invite.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(invite.sys, "platform", "linux"), mock.patch.object(invite.sys, "argv", invite_argv + second_flag), contextlib.redirect_stdout(io.StringIO()):
+                invite.main()
+            second_live = {"mode": "live-verify", "vault": second["vault_id"], "device": second_recovered["device_id"], "writer": second["device_id"], "token": second_recovered["token"], "code": second_code, "wrongCode": synthetic_code, "url": f"http://127.0.0.1:{port}", "fileId": second_file, "operationId": second_operation}
+            command(["node", str(crypto_test)], input=json.dumps(second_live), capture_output=True, text=True)
+            live_verification["wrongCode"] = second_code
+            command(["node", str(crypto_test)], input=json.dumps(live_verification), capture_output=True, text=True)
             print("Synthetic deployment and update preserved the database and backups; host Nginx was not modified.")
         finally:
             if (private / "compose.env").is_file():
