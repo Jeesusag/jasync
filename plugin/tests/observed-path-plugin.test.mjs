@@ -60,6 +60,15 @@ test("paused status retains the reason without revealing private error details",
   }finally{s.restore();}
 });
 
+test("detailed status reports whether automatic sync is paused",async()=>{
+  const s=await setup();try{
+    s.plugin.autoSync=true;s.plugin.autoPaused=true;s.plugin.statusMessage="Cambio de ruta remoto requiere revisión";
+    await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/Automática pausada: Cambio de ruta remoto requiere revisión/);
+    s.plugin.autoPaused=false;await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/Automática activada/);
+    s.plugin.autoSync=false;await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastNotice,/Automática desactivada/);
+  }finally{s.restore();}
+});
+
 test("origin diagnostic displays a local hint without contacting the server",async()=>{
   const s=await setup();try{
     window.location={origin:"null",protocol:"capacitor:",host:"localhost"};
