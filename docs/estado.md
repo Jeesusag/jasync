@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- La restauración Python ahora compara SHA-256 antes y después de inspeccionar y restaurar el archivo abierto; anteriormente la documentación afirmaba esa comprobación, pero el código solo contrastaba metadatos. Una prueba detectó un cambio aunque la comprobación de metadatos se simulara constante. Pasaron 26 pruebas Python y la restauración sintética con PostgreSQL aislado y descifrado. El hash no autentica el respaldo ni evita cambios concurrentes entre comprobaciones; faltan pruebas en el servidor Ubuntu y recuperación operativa real.
+
 - La recuperación rechaza campos base64url de longitud incorrecta antes de decodificarlos o ejecutar Argon2; una prueba sintética usa entradas de un millón de caracteres. Pasaron 477 pruebas, tipos y compilación. Esto no implementa rotación de claves ni sustituye la revisión criptográfica y las mediciones en móviles.
 
 - La revisión local distingue el motivo observado para cada ruta, como ausencia, colisión, base incompatible o fallo de lectura. La causa se muestra solo en la ventana local y no autoriza borrar ni resolver automáticamente. Pasaron 476 pruebas del complemento, tipos y compilación; la interfaz sigue pendiente de prueba en dispositivos físicos.

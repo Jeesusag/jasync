@@ -155,6 +155,20 @@ class BackupRestoreTests(unittest.TestCase):
                             restore.main()
                 run.assert_not_called()
 
+    def test_restore_hash_detects_changed_bytes_when_metadata_check_does_not(self):
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / "backup.dump"
+            archive.write_bytes(b"PGDMPsynthetic")
+            arguments = ["restore", "--backup", str(archive), "--target-database", "jasync_restore_test"]
+            def mutate(command, **kwargs):
+                self.assertIn("--list", command)
+                archive.write_bytes(b"PGDMPsynthetiC")
+                return mock.Mock(returncode=0)
+            with mock.patch.object(sys, "argv", arguments), mock.patch.object(restore, "archive_identity", return_value=(1, 2, 3, 4, 5)), mock.patch.object(restore.subprocess, "run", side_effect=mutate) as run:
+                with self.assertRaisesRegex(RuntimeError, "no database was created"):
+                    restore.main()
+                self.assertEqual(run.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
