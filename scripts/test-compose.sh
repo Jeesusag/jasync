@@ -14,6 +14,10 @@ printf 'postgres://jasync:%s@db:5432/jasync?sslmode=disable' "$password" > "$fol
 printf 'postgres://jasync_api:%s@db:5432/jasync?sslmode=disable' "$api_password" > "$folder/api-db-url"
 # Synthetic credentials only: the non-root API must read these bind mounts.
 chmod 644 "$folder/pg-password" "$folder/db-url" "$folder/api-db-url"
+# This writable directory contains synthetic credentials only. A real operator
+# must restrict access rather than use these test permissions.
+mkdir "$folder/admin-output"
+chmod 777 "$folder/admin-output"
 cat > "$folder/override.yaml" <<'EOF'
 services:
   api:
@@ -29,7 +33,7 @@ cleanup() {
     printf 'Could not remove temporary project %s; inspect it manually.\n' "$project" >&2
     status=1
   fi
-  if ! rm -f "$folder/pg-password" "$folder/db-url" "$folder/api-db-url" "$folder/override.yaml" || ! rmdir "$folder"; then
+  if ! rm -f "$folder/pg-password" "$folder/db-url" "$folder/api-db-url" "$folder/override.yaml" "$folder/admin-output/device.jasync-secret.json" "$folder/admin-output/invite.jasync-secret.json" || ! rmdir "$folder/admin-output" "$folder"; then
     printf 'Could not remove temporary directory %s.\n' "$folder" >&2
     status=1
   fi
@@ -43,6 +47,15 @@ compose up -d --build --wait
 api=$(compose ps -q api)
 db=$(compose ps -q db)
 test -n "$api" && test -n "$db"
+# Exercise administration through the packaged image and private DB network.
+# Read only IDs from the synthetic credential; never print its token or code.
+compose run --rm --no-deps --entrypoint /jasync-admin --volume "$folder/admin-output:/output" migrate init -out /output/device.jasync-secret.json
+vault=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["vault_id"])' "$folder/admin-output/device.jasync-secret.json")
+device=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["device_id"])' "$folder/admin-output/device.jasync-secret.json")
+compose run --rm --no-deps --entrypoint /jasync-admin --volume "$folder/admin-output:/output" migrate invite -out /output/invite.jasync-secret.json -vault "$vault" -issuer "$device"
+if compose run --rm --no-deps --entrypoint /jasync-admin --volume "$folder/admin-output:/output" migrate init -out /output/device.jasync-secret.json >/dev/null 2>&1; then
+  printf 'Initialization unexpectedly replaced an existing credential.\n' >&2; exit 1
+fi
 test -z "$(docker port "$db")"
 test "$(docker inspect --format '{{.Config.User}}' "$api")" = '65532:65532'
 mounts=$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$api")

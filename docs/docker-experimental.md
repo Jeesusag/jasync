@@ -22,6 +22,8 @@ La verificación automatizada en Windows usa `./scripts/test-compose.ps1`: proye
 
 En Linux o macOS, `sh ./scripts/test-compose.sh` crea un proyecto aleatorio y un volumen dedicados a la prueba, verifica la migración, reinicia la base y la API y comprueba que un identificador sintético persiste. También verifica el usuario de la API y que la base no publique un puerto. Al finalizar elimina exclusivamente los contenedores, red y volumen de ese proyecto temporal; deja la imagen de compilación local. El script usa credenciales sintéticas desechables, no verifica una actualización ni sustituye un ensayo con respaldos. No utilizar sus archivos temporales como secretos de una instalación.
 
+La prueba también ejecuta `jasync-admin init` e `invite` desde la imagen empaquetada, conectada a la base privada, y comprueba que no se reemplace una credencial existente. Solo usa datos y permisos temporales sintéticos. Para una instalación real de prueba, el directorio de salida montado debe ser privado y escribible por el usuario no root del contenedor (`65532:65532`); no copiar los permisos amplios de la prueba. La propiedad y legibilidad de los archivos montados dependen de la configuración de Docker y deben verificarse en el servidor antes de crear credenciales. Una credencial generada se conserva incluso si el resultado de la inicialización es incierto; no repetir ni borrarla sin investigar.
+
 ## Respaldo y restauración aislada
 
 Los scripts requieren PowerShell 7, Docker Compose y las mismas variables de rutas de secretos usadas para iniciar el proyecto. Aún son experimentales. Elegir una carpeta existente con permisos privados y una ruta que no exista; el script se niega a sobrescribir un archivo. Por ejemplo:
