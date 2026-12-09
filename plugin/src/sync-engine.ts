@@ -9,6 +9,7 @@ import { CoordinatedApplier } from "./coordinated-applier.ts";
 import { OutgoingIndexer } from "./outgoing-indexer.ts";
 import { enqueueLocalMarkdown } from "./local-upload.ts";
 import { scanMarkdown } from "./scan.ts";
+import { LocalScanReviewError } from "./local-scan-review.ts";
 import { Uploader } from "./upload.ts";
 import { SyncCycle } from "./sync-cycle.ts";
 import { IndexedAttachmentApplier } from "./indexed-attachment-applier.ts";
@@ -188,10 +189,10 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
       const blocked=plan.blocked.filter(item=>!(item.reason==="base-unavailable" && stagedPaths.has(item.path)) &&
         !(item.reason==="path-collision" && pendingDestinations.has(item.path)));
       const missing=plan.missing.filter(item=>!pendingIds.has(item.fileId) && !deferredSources.has(item.path)),newPaths=plan.newPaths.filter(path=>!pendingDestinations.has(path));
-      if(blocked.length || missing.length || plan.excluded.length)throw new Error("Local files require review before synchronization");
+      if(blocked.length || missing.length || plan.excluded.length)throw new LocalScanReviewError("files");
       if(newPaths.length && !options.approveNew)throw new Error("New notes require approval");
       const binaryPlan=binary?await scanAttachments(binary.source,catalog,indexFor,configDir,pendingPaths):null;check();
-      if(binaryPlan?.missing.length)throw new Error("Missing attachments require review");
+      if(binaryPlan?.missing.length)throw new LocalScanReviewError("attachments");
       if(binaryPlan?.newPaths.length && !options.approveNew)throw new Error("New attachments require approval");
       for(const path of [...newPaths,...plan.modified.filter(item=>!pendingIds.has(item.fileId)).map(item=>item.path)]){
         check();await enqueueLocalMarkdown(source,catalog,indexFor,journal,contentKey,vaultId,path,options.approveNew,configDir);

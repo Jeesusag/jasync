@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- Los errores detectados al revisar archivos locales y adjuntos ausentes muestran instrucciones en español en los avisos manuales y automáticos, sin incluir rutas ni contenido en esos mensajes concretos. Pasaron 474 pruebas, tipos y compilación; la presentación aún no se ha verificado en Obsidian real. Otros errores conservan sus mensajes anteriores.
+
 - Ambos ciclos revisan las notas y los adjuntos antes de encolar cambios nuevos: si falta un adjunto rastreado, una nota nueva no se encola ni se envía en los reintentos probados. Al restaurar el adjunto, la prueba reanuda el envío. Pasaron 473 pruebas del complemento, tipos y compilación. Las operaciones ya encoladas se pueden enviar antes de esa revisión; el escaneo no es atómico con cambios externos y falta validación física.
 
 - El flujo experimental de invitaciones para un servidor sin pantalla pasó 25 pruebas unitarias y una prueba sintética con Docker. Esta comprobó que una segunda invitación requiere `--new`, conserva el archivo de la primera pendiente y permite canjear y reintentar ambas por separado. Aún no se ha validado en el servidor Ubuntu ni con dispositivos reales; no altera invitaciones pendientes de otro servidor.

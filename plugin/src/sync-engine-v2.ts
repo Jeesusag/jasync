@@ -21,6 +21,7 @@ import { checkInitialQueuedPathsV2,checkQueuedTargetV2 } from "./preflight-initi
 import { enqueueLocalMarkdown } from "./local-upload.ts";
 import { enqueueAttachment } from "./local-attachment.ts";
 import { scanMarkdown } from "./scan.ts";
+import { LocalScanReviewError } from "./local-scan-review.ts";
 import { scanAttachments } from "./scan-attachments.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
 import { openPathOperation } from "./path-operation.ts";
@@ -197,10 +198,10 @@ async function runSyncV2(options:SyncV2Options):Promise<void>{
       const plan=await scanMarkdown(source,noteCatalog,indexFor,true,configDir);check();
       const blocked=plan.blocked.filter(item=>!(item.reason==="base-unavailable" && stagedPaths.has(item.path)) && !(item.reason==="path-collision" && destinations.has(item.path)));
       const missing=plan.missing.filter(item=>!pendingIds.has(item.fileId) && !deferredSources.has(item.path)),newPaths=plan.newPaths.filter(path=>!destinations.has(path));
-      if(blocked.length || missing.length || plan.excluded.length)throw new Error("Local files require review before synchronization");
+      if(blocked.length || missing.length || plan.excluded.length)throw new LocalScanReviewError("files");
       if(newPaths.length && !options.approveNew)throw new Error("New notes require approval");
       const binaryPlan=binary?await scanAttachments(binary.source,catalog,indexFor,configDir,pendingPaths):null;check();
-      if(binaryPlan?.missing.length)throw new Error("Missing attachments require review");
+      if(binaryPlan?.missing.length)throw new LocalScanReviewError("attachments");
       if(binaryPlan?.newPaths.length && !options.approveNew)throw new Error("New attachments require approval");
       for(const path of [...newPaths,...plan.modified.filter(item=>!pendingIds.has(item.fileId)).map(item=>item.path)]){check();await enqueueLocalMarkdown(source,catalog,indexFor,journal,contentKey,vaultId,path,options.approveNew,configDir,{deviceId});}
       if(binary && binaryPlan){for(const path of [...binaryPlan.newPaths,...binaryPlan.modified]){check();await enqueueAttachment(binary.source,catalog,indexFor,journal,contentKey,vaultId,path,options.approveNew,configDir,{deviceId});}}
