@@ -270,7 +270,8 @@ assert.equal(crashVault.files.get("offline-synthetic.md"),"newer unsent local ve
 assert.ok([...crashVault.files.values()].includes("queued conflict version"));
 crashVault.processText=originalProcess;await preserveLocalConflict(crashOptions);
 assert.equal(crashVault.files.get("offline-synthetic.md"),"remote offline conflict");
-const preserved=[];await syncWithConflictCopies(syncOptions,copies=>preserved.push(...copies.split(", ")));
+const markdownWithAttachments={...syncOptions,binary:{reviewOnly:true,source:{list:async()=>[],readBinary:async()=>{throw new Error("unexpected binary read");}},vault:{allPaths:()=>syncVault.allPaths(),createBinary:async()=>{throw new Error("unexpected binary creation");},processBinary:async()=>{throw new Error("unexpected binary write");}}}};
+const preserved=[];await syncWithConflictCopies(markdownWithAttachments,copies=>preserved.push(...copies.split(", ")));
 assert.equal(preserved.length,2);assert.equal(syncVault.files.get(preserved[0]),"queued conflict version");assert.equal(syncVault.files.get(preserved[1]),"newer unsent local version");
 assert.equal(syncVault.files.get("offline-synthetic.md"),"remote offline conflict");await syncMarkdown(syncOptions);
 // Exercise path-operation encoding, server transactions, and recovery through
@@ -321,12 +322,27 @@ assert.equal((await deletedIndex.get()).deleted,true);assert.equal((await delete
 // Exercise the portable review path against real revision and digest endpoints.
 const updateContext={vaultId:vault,fileId:liveAttachment.fileId,operationId:crypto.randomUUID(),baseRevision:liveAttachment.cursor,kind:"put"};
 const updateEnvelope=await seal(key,updateContext,encodeAttachment("snapshot-live.bin",Uint8Array.of(7,8,9)));
-await transport.submit({operationId:updateContext.operationId,fileId:updateContext.fileId,baseRevision:updateContext.baseRevision,kind:"put",protocolVersion:1,nonce:b64(updateEnvelope.nonce),ciphertext:b64(updateEnvelope.ciphertext)});
+const updateCursor=await transport.submit({operationId:updateContext.operationId,fileId:updateContext.fileId,baseRevision:updateContext.baseRevision,kind:"put",protocolVersion:1,nonce:b64(updateEnvelope.nonce),ciphertext:b64(updateEnvelope.ciphertext)});
 binaryOptions.binary.vault=new GuardedBinaryVault(binaryOptions.binary.source,binaryAdapter);binaryOptions.binary.reviewOnly=true;
 let preparedBinary;
 await assert.rejects(syncWithConflictCopies(binaryOptions,()=>assert.fail("unexpected Markdown conflict")),error=>{preparedBinary=error;return error instanceof AttachmentReviewPrepared;});
 assert.deepEqual(binaryVault.files.get("snapshot-live.bin"),Uint8Array.of(0,128,255));
 assert.deepEqual(binaryVault.files.get(preparedBinary.copy),Uint8Array.of(7,8,9));
+binaryVault.files.set("snapshot-live.bin",Uint8Array.of(7,8,9));await syncMarkdown(binaryOptions);
+binaryVault.files.set("snapshot-live.bin",Uint8Array.of(10));
+await assert.rejects(syncMarkdown({...binaryOptions,transport:offlineTransport}),/Network request failed/);
+binaryVault.files.set("snapshot-live.bin",Uint8Array.of(11));
+const queuedBinaryStorage=binaryOptions.storage(`out-${writerId.replaceAll("-","")}`);
+const beforeQueued=await queuedBinaryStorage.read();
+const concurrentContext={vaultId:vault,fileId:liveAttachment.fileId,operationId:crypto.randomUUID(),baseRevision:updateCursor,kind:"put"};
+const concurrentEnvelope=await seal(key,concurrentContext,encodeAttachment("snapshot-live.bin",Uint8Array.of(12)));
+await transport.submit({operationId:concurrentContext.operationId,fileId:concurrentContext.fileId,baseRevision:concurrentContext.baseRevision,kind:"put",protocolVersion:1,nonce:b64(concurrentEnvelope.nonce),ciphertext:b64(concurrentEnvelope.ciphertext)});
+let queuedBinaryReview;
+await assert.rejects(syncWithConflictCopies(binaryOptions,()=>assert.fail("unexpected Markdown conflict")),error=>{queuedBinaryReview=error;return error instanceof AttachmentReviewPrepared && !!error.queuedCopy;});
+assert.deepEqual(binaryVault.files.get(queuedBinaryReview.queuedCopy),Uint8Array.of(10));
+assert.deepEqual(binaryVault.files.get(queuedBinaryReview.copy),Uint8Array.of(12));
+assert.deepEqual(binaryVault.files.get("snapshot-live.bin"),Uint8Array.of(11));
+assert.equal(await queuedBinaryStorage.read(),beforeQueued);
 let snapshot=await second.snapshot(),snapshotCut=snapshot.cut;const seen=new Set();
 while(snapshot.items.length){
   assert.equal(snapshot.cut,snapshotCut);assert.ok(!seen.has(snapshot.items[0].file_id));seen.add(snapshot.items[0].file_id);

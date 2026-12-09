@@ -15,6 +15,7 @@ import type { RemoteRevision } from "./transport";
 import { encodeBase64 as b64,equalsBase64 } from "./base64.ts";
 import { preserveLocalSnapshot,preserveOperation } from "./preserved-operation.ts";
 import { claimVaultOperation } from "./vault-operation-lease.ts";
+import { pendingOperationVersion } from "./pending-operation-version.ts";
 
 function equal(a:Uint8Array,b:Uint8Array):boolean{return a.length===b.length && a.every((value,index)=>value===b[index]);}
 async function ensureCopy(options:SyncEngineOptions,path:string,bytes:Uint8Array<ArrayBuffer>):Promise<void>{
@@ -54,6 +55,44 @@ async function runCopyRemoteAttachmentForReview(options:SyncEngineOptions):Promi
   const copy=`jasync-remote-${revision.operation_id}.${extension}`;
   await ensureCopy(options,copy,payload.bytes);check();await verifyManualHistory(options,download);check();
   return {copy,path:payload.path};
+}
+
+/** Prepare both authenticated versions without changing the pending queue,
+ * local original, application intent, index or download cursor. */
+export async function previewQueuedAttachmentForReview(options:SyncEngineOptions):Promise<{copy:string;path:string;queuedCopy:string}|null>{
+  const release=claimVaultOperation(options.vaultId,options.deviceId);
+  try{return await runPreviewQueuedAttachmentForReview(options);}finally{release();}
+}
+async function runPreviewQueuedAttachmentForReview(options:SyncEngineOptions):Promise<{copy:string;path:string;queuedCopy:string}|null>{
+  const check=()=>{if(!options.isActive())throw new Error("Sync session closed");};
+  check();const binary=options.binary;if(!binary?.reviewOnly)throw new Error("Review-only binary adapter required");
+  const suffix=options.deviceId.replace(/-/g,""),download=await DownloadJournal.load(options.storage(`in-${suffix}`));
+  const revision=download.snapshot().inflight;if(!revision)throw new Error("No pending remote revision");
+  const outgoing=await OperationJournal.load(options.storage(`out-${suffix}`));
+  const pending=(await outgoing.pending()).find(op=>op.fileId===revision.file_id);
+  if(!pending)throw new Error("No pending local operation");
+  const ownKey=await options.deviceKey(options.deviceId,"content");check();
+  if(await pendingOperationVersion(ownKey,options.vaultId,pending,options.deviceId)!==2)return null;
+  if(pending.baseRevision==="0" || revision.base_revision!==pending.baseRevision || BigInt(revision.cursor)<=BigInt(pending.baseRevision) || revision.operation_id===pending.operationId)throw new Error("Queued conflict requires separate review");
+  requireLegacyOperation(pending);
+  await verifyManualHistory(options,download);check();
+  const queued=await decryptAttachment(ownKey,options.vaultId,{cursor:(BigInt(pending.baseRevision)+1n).toString(),file_id:pending.fileId,operation_id:pending.operationId,device_id:options.deviceId,base_revision:pending.baseRevision,kind:pending.kind,protocol_version:pending.protocolVersion,nonce:pending.nonce,ciphertext:pending.ciphertext},options.configDir);
+  const remote=await decryptAttachment(await options.deviceKey(revision.device_id,"content"),options.vaultId,revision,options.configDir);check();
+  if(queued.path!==remote.path)throw new Error("Move conflicts require manual review");
+  const indexKey=await options.deviceKey(options.deviceId,"index");
+  const index=new EncryptedIndex(options.storage(`idx-${suffix}-${pending.fileId.replace(/-/g,"")}`),indexKey,options.vaultId,pending.fileId,options.configDir);
+  const base=await index.get();if(!base || base.revision!==pending.baseRevision || base.path!==queued.path)throw new Error("Authenticated local base unavailable");
+  const extension=remote.path.match(/\.([a-zA-Z0-9]{1,12})$/)?.[1]??"bin";
+  const queuedCopy=`jasync-queued-${pending.operationId}.${extension}`,copy=`jasync-remote-${revision.operation_id}.${extension}`;
+  await ensureCopy(options,queuedCopy,queued.bytes);await ensureCopy(options,copy,remote.bytes);check();
+  await verifyManualHistory(options,download);check();
+  const currentDownload=await DownloadJournal.load(options.storage(`in-${suffix}`));
+  if(JSON.stringify(currentDownload.snapshot())!==JSON.stringify(download.snapshot()) || JSON.stringify(currentDownload.confirmedAnchor())!==JSON.stringify(download.confirmedAnchor()))throw new Error("Pending revision changed during review");
+  const current=await OperationJournal.load(options.storage(`out-${suffix}`));
+  const remaining=(await current.pending()).find(op=>op.operationId===pending.operationId);
+  if(!remaining || JSON.stringify(remaining)!==JSON.stringify(pending))throw new Error("Queued operation changed during review");
+  if(!equal(await binary.source.readBinary(queuedCopy),queued.bytes) || !equal(await binary.source.readBinary(copy),remote.bytes))throw new Error("Review copy verification failed");
+  check();return {copy,path:remote.path,queuedCopy};
 }
 
 /** Preserve a queued edit and stage its competing remote version for review. */

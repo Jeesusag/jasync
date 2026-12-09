@@ -257,6 +257,31 @@ test("portable binary adapter exchanges new files and blocks remote replacement"
   clients[0].vault.files.set("a.pdf",Uint8Array.of(4));await syncMarkdown(clients[0].options);
   clients[1].transport.offline=false;await assert.rejects(syncMarkdown(clients[1].options));
   const outgoing=clients[1].options.storage(`out-${devices[1].replaceAll("-","")}`);
+  const incomingBefore=clients[1].options.storage(`in-${devices[1].replaceAll("-","")}`);
+  const originalOut=await outgoing.read(),originalIn=await incomingBefore.read();let queuedReview;
+  const createForPreview=clients[1].vault.createBinary.bind(clients[1].vault);
+  clients[1].vault.createBinary=async(path,bytes)=>{if(path.startsWith("jasync-remote-"))throw new Error("disk full");await createForPreview(path,bytes);};
+  await assert.rejects(syncWithConflictCopies(clients[1].options,()=>assert.fail("not a Markdown conflict")),/disk full/);
+  assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(5));
+  assert.equal(await outgoing.read(),originalOut);assert.equal(await incomingBefore.read(),originalIn);
+  clients[1].vault.createBinary=createForPreview;
+  const readRevisionForPreview=clients[1].transport.revision;let changedDuringPreview=false;
+  clients[1].transport.revision=async cursor=>{const revision=await readRevisionForPreview(cursor);return changedDuringPreview?{...revision,operation_id:crypto.randomUUID()}:revision;};
+  clients[1].vault.createBinary=async(path,bytes)=>{await createForPreview(path,bytes);if(path.startsWith("jasync-remote-"))changedDuringPreview=true;};
+  await assert.rejects(syncWithConflictCopies(clients[1].options,()=>assert.fail("not a Markdown conflict")),/revision differs/);
+  assert.equal(await outgoing.read(),originalOut);assert.equal(await incomingBefore.read(),originalIn);
+  assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(5));
+  clients[1].vault.createBinary=createForPreview;clients[1].transport.revision=readRevisionForPreview;
+  await assert.rejects(syncWithConflictCopies(clients[1].options,()=>assert.fail("not a Markdown conflict")),error=>{queuedReview=error;return error instanceof AttachmentReviewPrepared && !!error.queuedCopy;});
+  assert.deepEqual(clients[1].vault.files.get(queuedReview.queuedCopy),Uint8Array.of(3));
+  assert.deepEqual(clients[1].vault.files.get(queuedReview.copy),Uint8Array.of(4));
+  assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(5));
+  assert.equal(await outgoing.read(),originalOut);assert.equal(await incomingBefore.read(),originalIn);
+  await assert.rejects(syncWithConflictCopies(clients[1].options,()=>assert.fail("not a Markdown conflict")),error=>error instanceof AttachmentReviewPrepared && error.copy===queuedReview.copy && error.queuedCopy===queuedReview.queuedCopy);
+  assert.equal(await outgoing.read(),originalOut);assert.equal(await incomingBefore.read(),originalIn);
+  // Reset only the synthetic review copies to exercise the separate manual
+  // recovery and failure cases below; the journals remain untouched.
+  clients[1].vault.files.delete(queuedReview.queuedCopy);clients[1].vault.files.delete(queuedReview.copy);
   const originalCopyCreate=clients[1].vault.createBinary.bind(clients[1].vault);
   clients[1].vault.createBinary=async(path,bytes)=>{
     await originalCopyCreate(path,bytes);

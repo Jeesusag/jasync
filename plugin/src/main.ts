@@ -555,7 +555,7 @@ export default class JasyncPlugin extends Plugin {
       this.lastSyncAt=finishedAt;
       const emptyFolders=this.unsynchronizedEmptyFolders();
       this.statusMessage=this.observedMoves.length?"Cambios de ruta pendientes":emptyFolders?`${emptyFolders} carpeta(s) vacía(s) sin sincronizar`:"Ciclo de prueba completado";
-    }catch(error){this.localScanReview=error instanceof LocalScanReviewError && sessionActive() && this.deviceLink===link?{error,active:()=>this.alive && this.deviceLink===link && sessionActive()}:null;this.statusMessage=syncFailureStatus(error);if(error instanceof AttachmentReviewPrepared && sessionActive() && this.deviceLink===link)new Notice(`Jasync: copia remota ${error.copy} preparada. Compara con ${error.path}; la sincronización permanece detenida.`,20000);throw error;}
+    }catch(error){this.localScanReview=error instanceof LocalScanReviewError && sessionActive() && this.deviceLink===link?{error,active:()=>this.alive && this.deviceLink===link && sessionActive()}:null;this.statusMessage=syncFailureStatus(error);if(error instanceof AttachmentReviewPrepared && sessionActive() && this.deviceLink===link)new Notice(`Jasync: copia remota ${error.copy} preparada.${error.queuedCopy?` Copia en cola: ${error.queuedCopy}. La edición sigue en cola; usa «Preparar adjunto remoto para revisión».`:""} Compara con ${error.path}; la sincronización permanece detenida.`,20000);throw error;}
     finally{this.syncRunning=false;this.renderStatus();}
   }
 

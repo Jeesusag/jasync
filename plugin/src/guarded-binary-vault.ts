@@ -7,8 +7,8 @@ export class BinaryReviewRequired extends LocalConflict {
   constructor(message:string){super(message);this.name="BinaryReviewRequired";}
 }
 export class AttachmentReviewPrepared extends LocalConflict {
-  readonly copy:string;readonly path:string;
-  constructor(copy:string,path:string){super("Adjunto remoto preparado para revisión; la sincronización sigue detenida.");this.name="AttachmentReviewPrepared";this.copy=copy;this.path=path;}
+  readonly copy:string;readonly path:string;readonly queuedCopy:string|undefined;
+  constructor(copy:string,path:string,queuedCopy?:string){super("Adjunto remoto preparado para revisión; la sincronización sigue detenida.");this.name="AttachmentReviewPrepared";this.copy=copy;this.path=path;this.queuedCopy=queuedCopy;}
 }
 
 /**
