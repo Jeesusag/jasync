@@ -102,11 +102,14 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
   },vaultId,async id=>{check();return options.deviceKey(id,"content");},indexFor,catalog,configDir);
   const routing={apply:async(revision:import("./transport").RemoteRevision)=>{
     if(revision.kind==="delete"){await pathApplier.apply(revision);return;}
+    check();let writerKey:CryptoKey;
+    try{writerKey=await options.deviceKey(revision.device_id,"content");}catch(error){check();throw error;}
+    check();
     let markdown=true;
-    try{await decryptMarkdownRevision(await options.deviceKey(revision.device_id,"content"),vaultId,revision);check();}catch{check();markdown=false;}
+    try{await decryptMarkdownRevision(writerKey,vaultId,revision);check();}catch{check();markdown=false;}
     if(markdown){await inner.apply(revision);return;}
     let pathOperation=true;
-    try{await openPathOperation(await options.deviceKey(revision.device_id,"content"),vaultId,revision,configDir);check();}catch{check();pathOperation=false;}
+    try{await openPathOperation(writerKey,vaultId,revision,configDir);check();}catch{check();pathOperation=false;}
     if(pathOperation){await pathApplier.apply(revision);return;}
     if(!attachment)throw new Error("Unsupported encrypted revision");
     await attachment.apply(revision);
