@@ -18,6 +18,11 @@ export class KeySession {
   private generation=0;
 
   get isUnlocked():boolean{return this.unlocked!==null;}
+  /** Bind long-running work to this exact unlocked session, including its vault. */
+  activeFor(vaultId:string):()=>boolean{
+    const root=this.unlocked,generation=this.generation;
+    return ()=>root!==null && this.unlocked===root && this.vaultId===vaultId && this.generation===generation;
+  }
   get pendingCode():string|null{return this.pending?.code??null;}
   get isBusy():boolean{return this.busy;}
   get pendingMayBePublished():boolean{return this.pending!==null && this.mayBePublished;}

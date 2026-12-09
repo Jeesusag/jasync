@@ -24,6 +24,7 @@ export async function runSyntheticProbe(vault:Vault,link:DeviceLink,keys:KeySess
 }
 async function runProbe(vault:Vault,link:DeviceLink,keys:KeySession,transport:Transport):Promise<string> {
   if(!keys.isUnlocked)throw new Error("Recovery key is locked");
+  const sessionActive=keys.activeFor(link.vaultId),check=()=>{if(!sessionActive())throw new Error("Recovery key session closed");};check();
   const directory=`${vault.configDir}/plugins/jasync`,device=link.deviceId.replace(/-/g,"");
   const storage=(prefix:string)=>new ObsidianJournalStorage(vault.adapter,directory,prefix);
   const outgoing=await OperationJournal.load(storage(`syn-out-${device}`));
@@ -32,14 +33,16 @@ async function runProbe(vault:Vault,link:DeviceLink,keys:KeySession,transport:Tr
   if(incoming.snapshot().inflight)throw new Error("Previous synthetic download requires review");
   const indexKey=await keys.deviceKey(link.deviceId,"index"),intentKey=await keys.deviceKey(link.deviceId,"intent");
   const catalogKey=await keys.deviceKey(link.deviceId,"catalog");
-  const proofContext={vaultId:link.vaultId,deviceId:link.deviceId,configDir:vault.configDir,indexKey,catalogKey,storage,check:()=>{if(!keys.isUnlocked)throw new Error("Recovery key is locked");}};
+  const proofContext={vaultId:link.vaultId,deviceId:link.deviceId,configDir:vault.configDir,indexKey,catalogKey,storage,check};
   await recoverLatestSyntheticProbeProof(proofContext,cursor=>transport.revision(cursor),id=>keys.deviceKey(id,"content"));
+  check();
   const fileId=crypto.randomUUID(),operationId=crypto.randomUUID(),path=`jasync-test-${fileId}.md`;
   const writerKey=await keys.deviceKey(link.deviceId,"content");
   const plaintext=new TextEncoder().encode(JSON.stringify({version:1,path,content:"Nota sintética de prueba de Jasync.\n"}));
   let nonce:string,ciphertext:string;
   try { const envelope=await seal(writerKey,{vaultId:link.vaultId,fileId,operationId,baseRevision:"0",kind:"put"},plaintext);nonce=b64(envelope.nonce);ciphertext=b64(envelope.ciphertext); }
   finally {plaintext.fill(0);}
+  check();
   await outgoing.enqueue({operationId,fileId,baseRevision:"0",kind:"put",protocolVersion:1,nonce,ciphertext});
   await new Uploader(outgoing,transport).flush();
   const underlying=new ObsidianMarkdownVault(vault);

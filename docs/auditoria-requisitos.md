@@ -26,6 +26,8 @@ La migración también rechaza un servidor cuyo cursor precede el diario local o
 
 Los dos ciclos y la migración explícita de archivos comparten una exclusión por bóveda y dispositivo dentro del proceso JavaScript. No cubre procesos separados, ventanas independientes ni todas las acciones manuales; no equivale a un bloqueo del sistema de archivos.
 
+Las opciones de sincronización preparadas por el complemento también se vinculan a la sesión de clave concreta: un bloqueo seguido de desbloqueo no vuelve a activar la comprobación de una operación antigua. Quedan por revisar otras operaciones, llamadas ya iniciadas y cierres físicos.
+
 La resolución de conflictos de notas y adjuntos y la preparación de revisiones de ruta también usan esa exclusión en el mismo proceso. Permanecen acciones y procesos fuera de su alcance.
 
 Ante un fallo después de actualizar el índice de una operación ya confirmada, la recuperación reutiliza la base cifrada previamente archivada; si falta, conserva la cola y se detiene. La evidencia es sintética y el flujo sigue sin estar integrado en la interfaz.

@@ -49,3 +49,10 @@ test("locking while recovery readback is pending never unlocks the old session",
   const publishing=session.publish(code,server);await entered;session.lock();release();
   await assert.rejects(publishing,/session closed/);assert.equal(session.isUnlocked,false);assert.equal(session.pendingCode,null);
 });
+test("session guard stays invalid after lock and unlock even for the same vault",async()=>{
+  const server=new Server(),session=new KeySession(),code=await session.prepare(vault);server.fail=false;await session.publish(code,server);
+  const active=session.activeFor(vault),wrongVault=session.activeFor("10000000-0000-4000-8000-000000000002");
+  assert.equal(active(),true);assert.equal(wrongVault(),false);
+  session.lock();assert.equal(active(),false);await session.unlock(code,vault,server);
+  assert.equal(active(),false);assert.equal(session.activeFor(vault)(),true);session.lock();
+});
