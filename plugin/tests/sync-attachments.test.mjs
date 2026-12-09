@@ -90,6 +90,13 @@ test("two synthetic clients exchange attachment bytes and stop on concurrent edi
   await syncMarkdown(clients[1].options);await syncMarkdown(clients[0].options);
   assert.deepEqual(clients[0].vault.files.get(queuedCopy),Uint8Array.of(7));
   assert.deepEqual(clients[0].vault.files.get(laterCopy),Uint8Array.of(9));
+  const beforeDivergence=new Set(clients[1].vault.files.keys()),revisionLookup=clients[1].transport.revision,createBackup=clients[1].vault.createBinary.bind(clients[1].vault);let diverged=false;
+  clients[1].transport.revision=async cursor=>{const item=await revisionLookup(cursor);return diverged && cursor==="1"?{...item,operation_id:crypto.randomUUID()}:item;};
+  clients[1].vault.createBinary=async(path,bytes)=>{await createBackup(path,bytes);if(path.startsWith("jasync-before-restore-"))diverged=true;};
+  await assert.rejects(restoreLocalAttachment(clients[1].options,"a.pdf","1"),/differs from snapshot cut|Historical revision changed/);
+  assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(8));
+  for(const path of clients[1].vault.files.keys())if(!beforeDivergence.has(path))clients[1].vault.files.delete(path);
+  clients[1].transport.revision=revisionLookup;clients[1].vault.createBinary=createBackup;
   const beforeRestore=new Set(clients[1].vault.files.keys());
   clients[1].vault.beforeProcess=()=>{clients[1].vault.beforeProcess=null;clients[1].vault.files.set("a.pdf",Uint8Array.of(10));};
   await assert.rejects(restoreLocalAttachment(clients[1].options,"a.pdf","1"),/changed during restore/);

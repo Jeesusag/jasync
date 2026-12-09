@@ -114,6 +114,14 @@ test("two clients reconcile explicit move and delete while preserving local edit
   assert.equal(clients[0].vault.files.get("local-copy.md"),"local edit");
   clients[0].vault.files.set("new.md","later revision");await syncMarkdown(clients[0].options);
   const movedRevision=revisions.find(r=>r.file_id===revisions[0].file_id && r.base_revision==="1").cursor;
+  // A changed selected revision after backing up must not replace the note.
+  const beforeDivergence=new Set(clients[0].vault.files.keys()),lookup=clients[0].transport.revision,create=clients[0].vault.createText.bind(clients[0].vault);let diverged=false;
+  clients[0].transport.revision=async cursor=>{const item=await lookup(cursor);return diverged && cursor==="1"?{...item,operation_id:crypto.randomUUID()}:item;};
+  clients[0].vault.createText=async(path,text)=>{await create(path,text);if(path.startsWith("jasync-before-restore-"))diverged=true;};
+  await assert.rejects(restoreLocalMarkdown(clients[0].options,"new.md","1"),/Historical revision changed/);
+  assert.equal(clients[0].vault.files.get("new.md"),"later revision");
+  for(const path of clients[0].vault.files.keys())if(!beforeDivergence.has(path))clients[0].vault.files.delete(path);
+  clients[0].transport.revision=lookup;clients[0].vault.createText=create;
   const originalStorage=clients[0].options.storage;
   clients[0].options.storage=name=>name.startsWith("keep-")?{read:async()=>null,replace:async()=>{throw new Error("archive full");}}:originalStorage(name);
   await assert.rejects(restoreLocalMarkdown(clients[0].options,"new.md","1"),/archive full/);
@@ -138,7 +146,7 @@ test("two clients reconcile explicit move and delete while preserving local edit
   assert.equal(clients[0].vault.files.get("before-delete.md"),"base");assert.equal(clients[1].vault.files.has("new.md"),false);
   const originalRevisionLookup=clients[0].transport.revision,beforeInvalidLookup=clients[0].vault.files.size;
   clients[0].transport.revision=async cursor=>({...await originalRevisionLookup(cursor),cursor:String(BigInt(cursor)+1n)});
-  await assert.rejects(prepareDeletedRestore(clients[0].options,"new.md",movedRevision),/does not belong/);
+  await assert.rejects(prepareDeletedRestore(clients[0].options,"new.md",movedRevision),/differs from confirmed/);
   assert.equal(clients[0].vault.files.size,beforeInvalidLookup);clients[0].transport.revision=originalRevisionLookup;
   const copy=await prepareDeletedRestore(clients[0].options,"new.md",movedRevision);
   assert.equal(clients[0].vault.files.get(copy),"base");
