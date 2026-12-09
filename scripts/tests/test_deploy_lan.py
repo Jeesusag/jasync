@@ -5,8 +5,11 @@ import base64
 import json
 import os
 from pathlib import Path
+import socket
+import ssl
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -29,6 +32,54 @@ status = load("status_lan", "status-lan.py")
 
 
 class DeployLanTests(unittest.TestCase):
+    def test_https_readiness_checks_real_certificate_and_hostname(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cert, key = Path(tmp) / "cert.pem", Path(tmp) / "key.pem"
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out", str(cert), "-days", "2", "-subj", "/CN=sync.example.test", "-addext", "subjectAltName=DNS:sync.example.test"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            for hostname, trusted, status_code in [("sync.example.test", True, 204), ("wrong.example.test", True, 204), ("sync.example.test", False, 204), ("sync.example.test", True, 503)]:
+                with self.subTest(hostname=hostname, trusted=trusted, status_code=status_code):
+                    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                    server_context.load_cert_chain(str(cert), str(key))
+                    sni = []
+                    server_context.set_servername_callback(lambda _socket, name, _context: sni.append(name))
+                    client_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    client, server = socket.socketpair()
+                    client.settimeout(5)
+                    server.settimeout(5)
+                    def serve():
+                        try:
+                            with server_context.wrap_socket(server, server_side=True) as connection:
+                                connection.recv(4096)
+                                connection.sendall(f"HTTP/1.1 {status_code} Test\r\nConnection: close\r\n\r\n".encode("ascii"))
+                        except (OSError, ssl.SSLError):
+                            server.close()
+                    thread = threading.Thread(target=serve, daemon=True)
+                    thread.start()
+                    class ClientContext:
+                        def load_verify_locations(self, cafile):
+                            self_cafile = "/etc/ssl/certs/ca-certificates.crt"
+                            if cafile != self_cafile:
+                                raise AssertionError("unexpected CA path")
+                            if trusted:
+                                client_context.load_verify_locations(cafile=str(cert))
+                        def wrap_socket(self, raw, server_hostname):
+                            return client_context.wrap_socket(raw, server_hostname=server_hostname)
+                    try:
+                        with mock.patch.object(status.tls.ssl, "SSLContext", return_value=ClientContext()), mock.patch.object(status.tls.socket, "create_connection", return_value=client):
+                            if trusted and hostname == "sync.example.test" and status_code == 204:
+                                status.tls.check_https("172.16.17.206", 19443, hostname)
+                            elif trusted and hostname == "sync.example.test":
+                                with self.assertRaisesRegex(RuntimeError, "readiness"):
+                                    status.tls.check_https("172.16.17.206", 19443, hostname)
+                            else:
+                                with self.assertRaises(ssl.SSLCertVerificationError):
+                                    status.tls.check_https("172.16.17.206", 19443, hostname)
+                    finally:
+                        client.close()
+                        thread.join(5)
+                        self.assertFalse(thread.is_alive())
+                    self.assertEqual(sni, [hostname])
+
     def test_status_optional_https_checks_private_route_with_configured_hostname(self):
         with tempfile.TemporaryDirectory() as tmp:
             private = Path(tmp) / "private"
