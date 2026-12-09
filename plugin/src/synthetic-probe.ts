@@ -13,7 +13,7 @@ import type { DeviceLink } from "./link";
 import type { KeySession } from "./key-session";
 import type { Transport } from "./transport";
 import type { MarkdownVault } from "./apply-markdown";
-import { recordSyntheticProbeProof } from "./synthetic-probe-recognition";
+import { recordSyntheticProbeProof,recoverLatestSyntheticProbeProof } from "./synthetic-probe-recognition";
 import { withVaultOperation } from "./vault-operation-lease";
 
 function b64(bytes:Uint8Array):string {let raw="";for(let i=0;i<bytes.length;i+=0x8000)raw+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(raw);}
@@ -30,6 +30,10 @@ async function runProbe(vault:Vault,link:DeviceLink,keys:KeySession,transport:Tr
   if((await outgoing.pending()).length)throw new Error("Previous synthetic upload remains pending");
   const incoming=await DownloadJournal.load(storage(`syn-in-${device}`));
   if(incoming.snapshot().inflight)throw new Error("Previous synthetic download requires review");
+  const indexKey=await keys.deviceKey(link.deviceId,"index"),intentKey=await keys.deviceKey(link.deviceId,"intent");
+  const catalogKey=await keys.deviceKey(link.deviceId,"catalog");
+  const proofContext={vaultId:link.vaultId,deviceId:link.deviceId,configDir:vault.configDir,indexKey,catalogKey,storage,check:()=>{if(!keys.isUnlocked)throw new Error("Recovery key is locked");}};
+  await recoverLatestSyntheticProbeProof(proofContext,cursor=>transport.revision(cursor),id=>keys.deviceKey(id,"content"));
   const fileId=crypto.randomUUID(),operationId=crypto.randomUUID(),path=`jasync-test-${fileId}.md`;
   const writerKey=await keys.deviceKey(link.deviceId,"content");
   const plaintext=new TextEncoder().encode(JSON.stringify({version:1,path,content:"Nota sintética de prueba de Jasync.\n"}));
@@ -44,8 +48,6 @@ async function runProbe(vault:Vault,link:DeviceLink,keys:KeySession,transport:Tr
     createText:async(p,text)=>{if(p!==path)throw new Error("Non-probe file refused");await underlying.createText(p,text);},
     processText:async(p,fn)=>{if(p!==path)throw new Error("Non-probe file refused");await underlying.processText(p,fn);}
   };
-  const indexKey=await keys.deviceKey(link.deviceId,"index"),intentKey=await keys.deviceKey(link.deviceId,"intent");
-  const catalogKey=await keys.deviceKey(link.deviceId,"catalog");
   const catalog=new EncryptedCatalog(storage(`syn-cat-${device}`),catalogKey,link.vaultId,link.deviceId,vault.configDir);
   const applier=new IndexedMarkdownApplier(guarded,link.vaultId,id=>keys.deviceKey(id,"content"),
     async id=>new EncryptedIndex(storage(`syn-idx-${device}-${id.replace(/-/g,"")}`),indexKey,link.vaultId,id,vault.configDir),
@@ -53,7 +55,7 @@ async function runProbe(vault:Vault,link:DeviceLink,keys:KeySession,transport:Tr
   await new Downloader(incoming,transport,applier).drain();
   if(!underlying.allPaths().includes(path))throw new Error("Synthetic file was not recovered");
   const cursor=await outgoing.confirmedBase(fileId);
-  await recordSyntheticProbeProof({vaultId:link.vaultId,deviceId:link.deviceId,configDir:vault.configDir,indexKey,catalogKey,storage,check:()=>{if(!keys.isUnlocked)throw new Error("Recovery key is locked");}},
+  await recordSyntheticProbeProof(proofContext,
     {cursor,file_id:fileId,operation_id:operationId,device_id:link.deviceId,base_revision:"0",kind:"put",protocol_version:1,nonce,ciphertext},
     {path,content:"Nota sintética de prueba de Jasync.\n",deleted:false,format:"markdown"});
   return path;

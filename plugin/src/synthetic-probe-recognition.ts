@@ -3,7 +3,7 @@ import { EncryptedCatalog } from "./catalog.ts";
 import { EncryptedIndex } from "./encrypted-index.ts";
 import type { AtomicStorage } from "./queue";
 import type { CompatibleRevision } from "./transport-v2";
-import type { SnapshotMaterial } from "./snapshot-applier";
+import { inspectSnapshotRevision, type SnapshotMaterial } from "./snapshot-applier.ts";
 
 /** Recognize only a completed local synthetic probe with matching durable,
  * authenticated metadata and the exact downloaded encrypted revision. */
@@ -45,4 +45,15 @@ export async function recordSyntheticProbeProof(args:ProbeContext,revision:Compa
     return;
   }
   await proof.put({fileId:revision.file_id,revision:revision.cursor,path:material.path,content:digest},null);args.check();
+}
+
+/** Preserve the previous probe before a new download can advance its anchor. */
+export async function recoverLatestSyntheticProbeProof(args:ProbeContext,readRevision:(cursor:string)=>Promise<CompatibleRevision>,keyFor:(deviceId:string)=>Promise<CryptoKey>):Promise<void>{
+  const journal=await DownloadJournal.load(args.storage(`syn-in-${args.deviceId.replace(/-/g,"")}`)),state=journal.snapshot();args.check();
+  if(state.inflight)throw new Error("Previous synthetic download requires review");
+  if(state.cursor==="0")return;
+  const revision=await readRevision(state.cursor);args.check();
+  if(revision.cursor!==state.cursor || revision.device_id!==args.deviceId || revision.protocol_version!==1 || revision.base_revision!=="0" || revision.kind!=="put")throw new Error("Previous synthetic revision requires review");
+  const material=await inspectSnapshotRevision(args.vaultId,args.configDir,keyFor,readRevision,false,revision);args.check();
+  await recordSyntheticProbeProof(args,revision,material);
 }

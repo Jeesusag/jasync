@@ -16,7 +16,7 @@ import { LockedPathGuard } from "../src/locked-path-guard.ts";
 import { EncryptedCatalog } from "../src/catalog.ts";
 import { EncryptedIndex } from "../src/encrypted-index.ts";
 import { sealPendingEnvelope } from "../src/pending-envelope.ts";
-import { recordSyntheticProbeProof } from "../src/synthetic-probe-recognition.ts";
+import { recordSyntheticProbeProof,recoverLatestSyntheticProbeProof } from "../src/synthetic-probe-recognition.ts";
 
 const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000002"];
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(value){if(this.fail)throw new Error("disk full");this.data=value;}}
@@ -106,6 +106,24 @@ test("repeated completed synthetic probes retain independent authenticated evide
     assert.equal(client.vault.files.get(paths[0]),mode==="edited"?"human edit":"Nota sintética de prueba de Jasync.\n");
     assert.equal(client.vault.files.get(paths[1]),"Nota sintética de prueba de Jasync.\n");assert.equal(revisions.length,2);
   }
+});
+
+test("interrupted probe evidence can be recovered before advancing its anchor",async()=>{
+  const {clients,revisions}=await setup(),client=clients[0],device=devices[0],suffix=device.replaceAll("-",""),id=crypto.randomUUID();
+  const path=`jasync-test-${id}.md`,content="Nota sintética de prueba de Jasync.\n",key=await client.options.deviceKey(device,"content"),storage=client.options.storage;
+  const op=await sealPendingEnvelope(key,{vaultId,fileId:id,operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode(JSON.stringify({version:1,path,content})));
+  await client.transport.submit(op);const revision=revisions[0],material={path,content,format:"markdown",deleted:false};
+  const indexKey=await client.options.deviceKey(device,"index"),catalogKey=await client.options.deviceKey(device,"catalog"),context={vaultId,deviceId:device,configDir:".obsidian",indexKey,catalogKey,storage,check:()=>{}};
+  await new EncryptedIndex(storage(`syn-idx-${suffix}-${id.replaceAll("-","")}`),indexKey,vaultId,id).put({fileId:id,revision:"1",path,content},null);
+  await new EncryptedCatalog(storage(`syn-cat-${suffix}`),catalogKey,vaultId,device).adopt(id,path);
+  const incoming=await DownloadJournal.load(storage(`syn-in-${suffix}`));await incoming.stage(revision);await incoming.commit("1");
+  const proof=storage(`syn-proof-${suffix}-${id.replaceAll("-","")}`);proof.fail=true;
+  await assert.rejects(recordSyntheticProbeProof(context,revision,material),/disk full/);proof.fail=false;
+  const read=cursor=>client.transport.revision(cursor),keyFor=id=>client.options.deviceKey(id,"content");
+  await assert.rejects(recoverLatestSyntheticProbeProof(context,async()=>({...revision,operation_id:crypto.randomUUID()}),keyFor));
+  assert.equal(proof.data,null);
+  await recoverLatestSyntheticProbeProof(context,read,keyFor);assert.ok(proof.data);
+  await recoverLatestSyntheticProbeProof(context,read,keyFor);
 });
 
 test("incompatible servers cannot exchange revisions; offline changes still queue",async()=>{
