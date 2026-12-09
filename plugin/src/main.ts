@@ -245,7 +245,7 @@ export default class JasyncPlugin extends Plugin {
       const modal=new Modal(this.app);modal.titleEl.setText("Conservar edición local");
       modal.contentEl.createEl("p",{text:"Se guardará una copia de la edición local y se aplicará la versión remota autenticada a la nota original. Después ejecuta de nuevo la sincronización de prueba. Este procedimiento solo admite conflictos de edición Markdown ya detectados."});
       new Setting(modal.contentEl).addButton(button=>button.setButtonText("Conservar y aplicar").setCta().onClick(()=>{
-        modal.close();void this.resolveTestConflict().then(path=>new Notice(`Jasync: edición local conservada en ${path}. Vuelve a sincronizar.`,15000)).catch((error:unknown)=>new Notice(`Jasync: no se resolvió el conflicto. ${error instanceof Error?error.message:"Error desconocido"}`,12000));
+        modal.close();void this.resolveTestConflict().then(path=>{if(!this.alive)return;const result=new Modal(this.app);result.titleEl.setText("Edición local conservada");result.contentEl.createEl("p",{text:`Copia o copias conservadas: ${path}. Revisa su contenido junto con la nota original antes de volver a sincronizar.`});result.open();}).catch((error:unknown)=>new Notice(`Jasync: no se resolvió el conflicto. ${error instanceof Error?error.message:"Error desconocido"}`,12000));
       })).addButton(button=>button.setButtonText("Cancelar").onClick(()=>modal.close()));modal.open();
     }});
     this.addCommand({id:"review-nonportable-experimental",name:"Conservar revisión remota con nombre incompatible",callback:()=>{
