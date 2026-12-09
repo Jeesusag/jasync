@@ -321,9 +321,26 @@ test("incremental legacy creations with oversized names remain staged and can be
     const journal=await DownloadJournal.load(b.options.storage(`in-${suffix}`));assert.equal(journal.snapshot().cursor,"0");assert.ok(journal.snapshot().inflight);
     const review=await preserveNonportableRemote(b.options);assert.equal(review.path,path);assert.deepEqual(b.vault.files.get(review.copy),content);
     assert.deepEqual(await preserveNonportableRemote(b.options),review);
+    const changed=binary?Uint8Array.of(8):"local edit";b.vault.files.set(review.copy,changed);
+    await assert.rejects(preserveNonportableRemote(b.options),/verification failed/);
+    assert.deepEqual(b.vault.files.get(review.copy),changed);b.vault.files.set(review.copy,content);
     assert.equal((await DownloadJournal.load(b.options.storage(`in-${suffix}`))).snapshot().cursor,"0");
     assert.equal(b.vault.files.has(path),false);
   }
+});
+
+test("incremental recovery rejects changed server history after creating a copy",async()=>{
+  const {clients}=await setup(),[a,b]=clients;await syncMarkdown(b.options);
+  const path="界".repeat(85)+".md",content="synthetic revision",key=await a.options.deviceKey(devices[0],"content");
+  const op=await sealPendingEnvelope(key,{vaultId,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode(JSON.stringify({version:1,path,content})));
+  await a.transport.submit(op);await assert.rejects(syncMarkdown(b.options),/Nombre remoto incompatible/);
+  const originalRevision=b.transport.revision,originalCreate=b.vault.createText.bind(b.vault);
+  b.vault.createText=async(name,value)=>{await originalCreate(name,value);b.transport.revision=async cursor=>({...await originalRevision(cursor),operation_id:crypto.randomUUID()});};
+  await assert.rejects(preserveNonportableRemote(b.options),/differs/);
+  const copy=`jasync-remote-${op.operationId}.md`;assert.equal(b.vault.files.get(copy),content);
+  const suffix=devices[1].replaceAll("-",""),journal=await DownloadJournal.load(b.options.storage(`in-${suffix}`));
+  assert.equal(journal.snapshot().cursor,"0");assert.ok(journal.snapshot().inflight);
+  b.transport.revision=originalRevision;assert.equal((await preserveNonportableRemote(b.options)).copy,copy);
 });
 
 test("initial snapshot review exports the authenticated deleted binary base",async()=>{
