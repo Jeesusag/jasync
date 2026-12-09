@@ -139,6 +139,29 @@ def read_owner(private: Path):
     return value
 
 
+def additional_owner_path(private: Path, name: str) -> Path:
+    # Names are operator labels, not person identities or authentication.
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?", name):
+        raise ValueError("use a lowercase vault label of 1–32 letters, digits or internal hyphens")
+    directory = private / "admin-output"
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise RuntimeError("private credential directory requires review")
+    return directory / ("vault-" + name + ".jasync-secret.json")
+
+
+def read_additional_owner(private: Path, name: str):
+    path = additional_owner_path(private, name)
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > 1024:
+        raise RuntimeError("vault credential permissions or size require review")
+    value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=origin_config.strict_object)
+    uuid = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    if not isinstance(value, dict) or set(value) != {"vault_id", "device_id", "token"} or not all(isinstance(value[k], str) and re.fullmatch(uuid, value[k]) for k in ("vault_id", "device_id")) or not isinstance(value["token"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]", value["token"]):
+        raise RuntimeError("vault credential is incomplete; preserve it for recovery")
+    return value
+
+
 def verify_owner(owner, state):
     request = Request(f"http://127.0.0.1:{state['api_port']}/v1/vaults/{owner['vault_id']}/capabilities", headers={"Authorization": "Bearer " + owner["token"]})
     with build_opener(ProxyHandler({})).open(request, timeout=5) as response:

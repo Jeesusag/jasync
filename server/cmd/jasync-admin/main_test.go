@@ -88,6 +88,66 @@ func TestBootstrapAndInvitation(t *testing.T) {
 	}
 }
 
+func TestInitializeTwoIndependentVaults(t *testing.T) {
+	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	if err = migrations.Apply(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	db := store.Store{DB: conn}
+	var records [2]struct {
+		Vault  string `json:"vault_id"`
+		Device string `json:"device_id"`
+		Token  string `json:"token"`
+	}
+	var secrets [2][]byte
+	for i, name := range []string{"first.jasync-secret.json", "second.jasync-secret.json"} {
+		path := filepath.Join(t.TempDir(), name)
+		if err = initialize(ctx, db, path); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = json.Unmarshal(raw, &records[i]); err != nil {
+			t.Fatal(err)
+		}
+		secrets[i], err = base64.RawURLEncoding.DecodeString(records[i].Token)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if records[0].Vault == records[1].Vault || records[0].Device == records[1].Device {
+		t.Fatal("new vault or device reused existing identity")
+	}
+	for i := range records {
+		if got, err := db.Authenticate(ctx, records[i].Vault, secrets[i]); err != nil || got != records[i].Device {
+			t.Fatalf("own credential: %v", err)
+		}
+		if _, err := db.Authenticate(ctx, records[i].Vault, secrets[1-i]); err == nil {
+			t.Fatal("cross-vault credential accepted")
+		}
+		code, err := db.IssuePairing(ctx, records[i].Vault, records[i].Device)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := db.RedeemPairing(ctx, code)
+		clear(code)
+		if err != nil || result.VaultID != records[i].Vault {
+			t.Fatalf("independent invitation: %v", err)
+		}
+	}
+}
+
 func TestMigrateCommand(t *testing.T) {
 	databaseURL := os.Getenv("JASYNC_TEST_DATABASE_URL")
 	if databaseURL == "" {

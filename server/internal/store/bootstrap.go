@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+
+	"jasync/server/migrations"
 )
 
 // Bootstrap creates a vault and its first device atomically. This is an
@@ -17,6 +19,9 @@ func (s Store) Bootstrap(ctx context.Context, vaultID, deviceID string, token []
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err = migrations.VerifyForWrite(ctx, tx); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(ctx, `INSERT INTO vaults(id) VALUES($1)`, vaultID); err != nil {
 		return err
 	}

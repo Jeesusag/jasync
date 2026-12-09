@@ -41,12 +41,14 @@ Para comprobar el estado local sin mostrar credenciales, ejecutar `python3 scrip
 
 El servidor no necesita pantalla ni Obsidian: el complemento se instala en cada equipo cliente. Una vez desplegado el servicio, habilitado HTTPS y comprobados DNS, certificado, puerto y acceso desde el dispositivo, se puede vincular una bóveda **ficticia**:
 
-1. En el servidor, ejecutar `python3 scripts/invite-lan.py`. El comando muestra la ruta de un archivo privado, no el código. Leer el campo `code` de ese archivo únicamente en una terminal privada; no copiarlo en comandos, registros ni mensajes. Caduca en diez minutos.
-2. En Obsidian del equipo, instalar y activar el complemento en la bóveda de prueba. En los ajustes de Jasync, indicar la URL HTTPS completa, incluido el puerto elegido, e introducir el código. Revisar el servidor y la bóveda mostrados y finalizar la vinculación pendiente.
+1. En el servidor, ejecutar `python3 scripts/invite-lan.py`. El comando muestra el UUID esperado de la bóveda y la ruta de un archivo privado, no el código. Leer el campo `code` de ese archivo únicamente en una terminal privada; no copiarlo en comandos, registros ni mensajes. Caduca en diez minutos.
+2. En Obsidian del equipo, instalar y activar el complemento en la bóveda de prueba. En los ajustes de Jasync, indicar la URL HTTPS completa, incluido el puerto elegido, el UUID esperado verificado por un canal confiable y el código. Revisar el servidor y la bóveda mostrados y finalizar la vinculación pendiente. Las rutas nuevas requieren actualizar primero el servidor; los intentos pendientes antiguos conservan su mecanismo anterior.
 3. En el primer equipo, preparar una clave de prueba y guardar el código de recuperación fuera de la bóveda antes de confirmarlo. Este código es distinto de la invitación y es necesario para recuperar la clave; el respaldo de PostgreSQL no lo sustituye.
 4. Para cada equipo adicional, revisar primero cualquier vínculo pendiente y generar una invitación nueva con `python3 scripts/invite-lan.py --new`. Vincularlo a la misma bóveda del servidor y desbloquear con el código de recuperación existente, sin crear otra clave. Comprobar la sincronización con contenido ficticio antes de cualquier otro uso.
 
 Si falla o se interrumpe la vinculación, conservar el archivo privado y el estado pendiente del cliente para revisarlos antes de crear otra invitación o cancelar. La herramienta no altera un vínculo pendiente de otro servidor. Los orígenes CORS/WSS, el flujo en Ubuntu y la vinculación entre dispositivos físicos aún requieren validación; véanse [administración experimental](docs/administracion-experimental.md) y [estado](docs/estado.md).
+
+Para ensayar otra bóveda independiente, el operador puede crearla con `python3 scripts/create-vault-lan.py --name etiqueta` y añadir `--vault-name etiqueta` a los comandos de invitación y dispositivos. La etiqueta es solo una referencia local; el primer dispositivo debe generar una clave de recuperación propia. Este flujo aún no implementa cuentas de personas ni su baja completa y solo se ha probado con datos ficticios.
 
 ## Complemento experimental
 

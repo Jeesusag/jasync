@@ -37,6 +37,7 @@ def main() -> None:
     parser.add_argument("--private-dir", type=Path, default=Path.home() / ".jasync-lan")
     parser.add_argument("--host", default=deploy.HOST)
     parser.add_argument("--new", action="store_true", help="create another invitation after reviewing previous attempts")
+    parser.add_argument("--vault-name", help="operator label of an additional vault")
     args = parser.parse_args()
     if sys.platform != "linux" or os.getuid() == 0:
         raise ValueError("run as the non-root deployment owner on Linux")
@@ -51,14 +52,21 @@ def main() -> None:
         state = deploy.prepare(private, env, args.host, allow_create=False)
         deploy.verify_project_owner(private, env)
         deploy.verify_existing_volume(env)
-        owner = deploy.read_owner(private)
-        if owner is None:
+        deployment_owner = deploy.read_owner(private)
+        if deployment_owner is None:
             raise RuntimeError("owner credential is missing; no invitation was created")
-        deploy.verify_owner(owner, state)
+        deploy.verify_owner(deployment_owner, state)
+        owner = deploy.read_additional_owner(private, args.vault_name) if args.vault_name is not None else deployment_owner
+        if args.vault_name is not None:
+            if owner["vault_id"] == deployment_owner["vault_id"]:
+                raise RuntimeError("additional vault credential points to the deployment owner's vault")
+            deploy.verify_owner(owner, state)
         output = private / "admin-output"
-        if any(output.glob("invite-*.jasync-secret.json")) and not args.new:
+        pattern = f"invite-vault-{args.vault_name}-*.jasync-secret.json" if args.vault_name is not None else "invite-*.jasync-secret.json"
+        if any(output.glob(pattern)) and not args.new:
             raise RuntimeError("previous invitation files exist; inspect pending attempts before explicitly requesting another")
-        name = "invite-" + secrets.token_hex(12) + ".jasync-secret.json"
+        prefix = f"invite-vault-{args.vault_name}-" if args.vault_name is not None else "invite-"
+        name = prefix + secrets.token_hex(12) + ".jasync-secret.json"
         compose = ["docker", "compose", "--env-file", str(private / "compose.env"), "-p", deploy.PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(private / "compose.override.yaml")]
         deploy.command(compose + ["run", "--rm", "--no-deps", "--entrypoint", "/jasync-admin", "--volume", str(output) + ":/output", "migrate", "invite", "-out", "/output/" + name, "-vault", owner["vault_id"], "-issuer", owner["device_id"]], env=env)
         path = output / name

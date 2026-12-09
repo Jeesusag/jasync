@@ -20,6 +20,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--private-dir", type=Path, default=Path.home() / ".jasync-lan")
     parser.add_argument("--host", default=deploy.HOST)
+    parser.add_argument("--vault-name", help="operator label of an additional vault")
     parser.add_argument("--revoke", metavar="DEVICE_UUID")
     parser.add_argument("--confirm-device", metavar="DEVICE_UUID")
     args = parser.parse_args()
@@ -38,10 +39,15 @@ def main() -> None:
         state = deploy.prepare(private, env, args.host, allow_create=False)
         deploy.verify_project_owner(private, env)
         deploy.verify_existing_volume(env)
-        owner = deploy.read_owner(private)
-        if owner is None:
+        deployment_owner = deploy.read_owner(private)
+        if deployment_owner is None:
             raise RuntimeError("falta la credencial administrativa privada")
-        deploy.verify_owner(owner, state)
+        deploy.verify_owner(deployment_owner, state)
+        owner = deploy.read_additional_owner(private, args.vault_name) if args.vault_name is not None else deployment_owner
+        if args.vault_name is not None:
+            if owner["vault_id"] == deployment_owner["vault_id"]:
+                raise RuntimeError("la credencial adicional apunta a la bóveda inicial")
+            deploy.verify_owner(owner, state)
         compose = ["docker", "compose", "--env-file", str(private / "compose.env"), "-p", deploy.PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(private / "compose.override.yaml")]
         admin = compose + ["run", "--rm", "--no-deps", "--entrypoint", "/jasync-admin", "migrate"]
         if args.revoke is not None:
