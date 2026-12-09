@@ -213,13 +213,24 @@ async function runSyncV2(options:SyncV2Options):Promise<void>{
         if(deferredPaths.length)throw new Error("Observed path changes require reconciliation before folder scan");
         const snapshot=await options.folderSource.listEntries();check();
         if(!Array.isArray(snapshot) || snapshot.length>10000)throw new Error("Vault scan limit exceeded");
-        const ancestors=new Set<string>();
+        const ancestors=new Set<string>(),visible=new Map<string,Array<{path:string;kind:"file"|"folder"}>>();
         for(const item of snapshot){
           if(!item || typeof item.path!=="string" || (item.kind!=="file" && item.kind!=="folder") || item.path.length>4096 || item.path.includes("\0"))throw new Error("Invalid vault path snapshot");
           if(item.path==="" || item.path==="/")continue;
           if(item.path.startsWith("/") || item.path.includes("\\") || item.path.split("/").some(part=>!part || part==="." || part===".."))throw new Error("Invalid vault path snapshot");
           const key=item.path.normalize("NFC").toLowerCase();let slash=key.indexOf("/");
+          const matches=visible.get(key)??[];matches.push(item);visible.set(key,matches);
           while(slash!==-1){ancestors.add(key.slice(0,slash));slash=key.indexOf("/",slash+1);}
+        }
+        // A missing or resurrected tracked folder cannot be interpreted as a
+        // delete or restore. Keep the existing identity for explicit review.
+        for(const entry of entries){
+          if(entry.kind!=="folder" || pendingIds.has(entry.fileId))continue;
+          const index=await (await folderIndexFor(entry.fileId)).get();check();
+          if(!index || index.path!==entry.path)throw new Error("Folder base unavailable");
+          const matches=visible.get(collisionKey(entry.path,configDir))??[];
+          if(matches.length>1 || (matches.length===1 && (matches[0].kind!=="folder" || matches[0].path!==entry.path)))throw new Error("Folder path collision requires review");
+          if(index.deleted ? matches.length!==0 : matches.length!==1)throw new Error("Tracked folder change requires review");
         }
         const candidates=snapshot.filter(item=>item.kind==="folder" && item.path!=="" && item.path!=="/" && !excludedPath(item.path,configDir));
         const tracked=new Map(entries.map(entry=>[collisionKey(entry.path,configDir),entry]));

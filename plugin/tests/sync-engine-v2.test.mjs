@@ -87,6 +87,37 @@ test("v2 retries an automatically queued folder after losing its acknowledgement
   assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[]);
 });
 
+test("v2 stops new uploads if a tracked folder disappears or is recreated after deletion",async()=>{
+  const f=await fixture();f.folders.add("empty");const options={...f.options,queueEmptyFolders:true};
+  await syncV2(options);assert.equal(f.revisions.length,1);
+  f.folders.delete("empty");f.files.set("new.md","synthetic");
+  await assert.rejects(syncV2(options),/Tracked folder change requires review/);
+  assert.equal(f.revisions.length,1);assert.equal(f.files.get("new.md"),"synthetic");
+  f.folders.add("empty");await syncV2(options);assert.equal(f.revisions.length,2);
+  const contentKey=await f.key(device,"content"),catalogKey=await f.key(device,"catalog"),indexKey=await f.key(device,"index");
+  const catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true);
+  const indexFor=async id=>new EncryptedFolderIndex(f.storage(`fidx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id);
+  const journal=await OperationJournal.load(f.storage(`out-${suffix}`));f.folders.delete("empty");
+  await enqueueReviewedFolderOperation({vaultId:vault,deviceId:device,source:f.folderSource,catalog,indexFor,journal,contentKey,isActive:()=>true},{version:4,type:"folder",action:"delete",path:"empty"},2);
+  await syncV2(options);assert.equal(f.revisions.length,3);
+  f.folders.add("empty");f.files.set("later.md","synthetic");
+  await assert.rejects(syncV2(options),/Tracked folder change requires review/);
+  assert.equal(f.revisions.length,3);assert.equal(f.files.get("later.md"),"synthetic");
+});
+
+test("v2 retains an acknowledged folder operation if its contents change during submission",async()=>{
+  const f=await fixture();f.folders.add("empty");const options={...f.options,queueEmptyFolders:true};
+  const submit=f.transport.submitConditional;let injected=false;
+  f.transport.submitConditional=async(op,cut)=>{const cursor=await submit(op,cut);if(!injected){injected=true;f.files.set("empty/new.md","synthetic");}return cursor;};
+  await assert.rejects(syncV2(options),/contents require review/);
+  const pending=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();
+  assert.equal(pending.length,1);assert.equal(f.revisions.length,1);assert.equal(f.files.get("empty/new.md"),"synthetic");
+  await assert.rejects(syncV2(options),/contents require review/);
+  assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),pending);
+  f.files.delete("empty/new.md");await syncV2(options);
+  assert.equal(f.revisions.length,1);assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[]);
+});
+
 test("v2 holds new notes while a tracked attachment is missing",async()=>{
   const f=await fixture();
   f.files.set("attachment.pdf",Uint8Array.of(1,2,3));
