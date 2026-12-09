@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- Para probar el iPhone, el usuario agregó `capacitor://localhost` a la lista permitida conservando `app://obsidian.md`; informó API saludable y Nginx válido. Desde la Mac, HTTPS `/readyz` y los preflights sin credenciales de ambos orígenes devolvieron 204. El origen observado en el iPhone sigue siendo una pista local y falta verificar su solicitud autenticada y sincronización; no se compartieron credenciales.
+
 - Con Node 24.23.0 en macOS se repitieron 588 pruebas del complemento, tipos, compilación e integración con API y PostgreSQL temporal después de los cambios recientes; el proyecto de base se retiró. Esto no demuestra comportamiento de WebView, dispositivos físicos ni restauración del servidor real.
 
 - El usuario informó que Jasync aparece y está activado en el iPhone tras transferir la bóveda ficticia. Falta confirmar su origen real de red, conectividad, vinculación y sincronización; todavía no se han creado nuevas credenciales ni alterado los intentos anteriores de Android.
