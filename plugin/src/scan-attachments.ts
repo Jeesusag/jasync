@@ -4,7 +4,7 @@ import { maxAttachmentBytes } from "./attachment-payload.ts";
 import type { AttachmentSource } from "./local-attachment";
 import type { EncryptedCatalog } from "./catalog";
 import type { EncryptedIndex } from "./encrypted-index";
-import { encodeBase64 as b64 } from "./base64.ts";
+import { equalsBase64 } from "./base64.ts";
 
 /** Missing attachments are reported, never interpreted as deletions. */
 export async function scanAttachments(source:AttachmentSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,configDir=".obsidian",pendingPaths:ReadonlySet<string>=new Set()):Promise<{newPaths:string[];modified:string[];missing:string[]}> {
@@ -28,7 +28,7 @@ export async function scanAttachments(source:AttachmentSource,catalog:EncryptedC
     const base=await (await indexFor(entry.fileId)).get();if(!base || base.fileId!==entry.fileId || base.path!==path)throw new Error("Attachment base unavailable");
     if(base.deleted)throw new Error("Deleted attachment exists locally; review required");
     const bytes=await source.readBinary(path);if(bytes.byteLength>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
-    if(b64(bytes)!==base.content)modified.push(path);
+    if(!equalsBase64(bytes,base.content))modified.push(path);
   }
   for(const entry of entries)if(!groups.has(collisionKey(entry.path,configDir))){
     const base=await (await indexFor(entry.fileId)).get();

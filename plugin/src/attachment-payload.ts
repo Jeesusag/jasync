@@ -13,7 +13,7 @@ export const maxAttachmentBytes = 16 * 1024 * 1024;
 const maxPlaintextBytes = 25 * 1024 * 1024;
 const encoder = new TextEncoder();
 
-function validateAttachmentPath(path: string, configDir: string): void {
+export function validateAttachmentPath(path: string, configDir: string): void {
   validatePath(path, configDir);
   if (excludedPath(path, configDir) || path.toLowerCase().endsWith(".md")) throw new Error("Attachment path is excluded or unsupported");
 }

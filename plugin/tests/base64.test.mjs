@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeBase64,encodeBase64,isCanonicalBase64,isCanonicalBase64Async } from "../src/base64.ts";
+import { decodeBase64,encodeBase64,equalsBase64,isCanonicalBase64,isCanonicalBase64Async } from "../src/base64.ts";
 import { OperationJournal } from "../src/queue.ts";
 
 test("validates canonical standard base64 without accepting invalid padding bits",()=>{
@@ -13,6 +13,20 @@ test("encoding matches standard base64 across chunk and padding boundaries",()=>
     assert.equal(encodeBase64(bytes),Buffer.from(bytes).toString("base64"));
     assert.deepEqual(decodeBase64(encodeBase64(bytes),length,true),bytes);
   }
+});
+test("chunked byte comparison matches canonical base64 at boundaries and rejects any difference",()=>{
+  for(const length of [0,1,2,3,24575,24576,24577,49151,49152,49153,1048576]){
+    const bytes=Uint8Array.from({length},(_,i)=>(i*73+19)%256),encoded=Buffer.from(bytes).toString("base64");
+    assert.equal(equalsBase64(bytes,encoded),true,`length ${length}`);
+    assert.equal(equalsBase64(bytes,encoded+"A"),false);
+    if(encoded.length){
+      for(const position of new Set([0,Math.floor(encoded.length/2),encoded.length-1])){
+        const changed=encoded.slice(0,position)+(encoded[position]==="A"?"B":"A")+encoded.slice(position+1);
+        assert.equal(equalsBase64(bytes,changed),false,`length ${length}, offset ${position}`);
+      }
+    }
+  }
+  assert.equal(equalsBase64(Uint8Array.of(0),"AB=="),false);
 });
 test("decoding rejects noncanonical, oversized and disallowed empty inputs",()=>{
   assert.throws(()=>decodeBase64("AB==",1));assert.throws(()=>decodeBase64("AAAA",2));

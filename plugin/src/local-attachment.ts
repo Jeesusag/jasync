@@ -1,10 +1,10 @@
-import { encodeAttachment } from "./attachment-payload.ts";
+import { encodeAttachment,maxAttachmentBytes,validateAttachmentPath } from "./attachment-payload.ts";
 import { collisionKey, validatePath } from "./paths.ts";
 import { sealPendingEnvelope } from "./pending-envelope.ts";
 import type { EncryptedCatalog } from "./catalog";
 import type { EncryptedIndex } from "./encrypted-index";
 import type { OperationJournal, PendingOperation } from "./queue";
-import { encodeBase64 as b64 } from "./base64.ts";
+import { equalsBase64 } from "./base64.ts";
 
 export interface AttachmentSource {
   list(): Promise<string[]>;
@@ -32,8 +32,10 @@ export async function enqueueAttachment(source:AttachmentSource,catalog:Encrypte
   if(base?.deleted)throw new Error("Deleted file requires explicit restoration");
   if(!entry && base)throw new Error("Unexpected existing index");
   const bytes=await source.readBinary(path);
+  validateAttachmentPath(path,configDir);
+  if(bytes.byteLength>maxAttachmentBytes)throw new Error("Attachment exceeds size limit");
+  if(base && equalsBase64(bytes,base.content))return null;
   const plain=encodeAttachment(path,bytes,configDir);
-  if(base && base.content===b64(bytes)){plain.fill(0);return null;}
   let operation:PendingOperation;
   try{
     const baseRevision=base?.revision??"0";

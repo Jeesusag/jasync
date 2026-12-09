@@ -40,6 +40,19 @@ export function encodeBase64(bytes:Uint8Array):string{
   return encoded;
 }
 
+/** Compare the exact canonical encoding without allocating a second full-size
+ * base64 string. Chunks end on three-byte boundaries except for the last. */
+export function equalsBase64(bytes:Uint8Array,value:string):boolean{
+  if(value.length!==Math.ceil(bytes.length/3)*4)return false;
+  const chunk=3*8192;
+  for(let start=0;start<bytes.length;start+=chunk){
+    const part=encodeBase64(bytes.subarray(start,Math.min(start+chunk,bytes.length)));
+    const offset=start/3*4;
+    if(value.slice(offset,offset+part.length)!==part)return false;
+  }
+  return true;
+}
+
 /** Decode canonical base64 without constructing one large binary string. */
 export function decodeBase64(value:string,maxBytes:number,allowEmpty=false):Uint8Array<ArrayBuffer>{
   if(!Number.isSafeInteger(maxBytes) || maxBytes<0 || (value==="" && !allowEmpty))throw new Error("Invalid base64");
