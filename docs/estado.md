@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- En una nueva ejecución aislada del adjunto sintético de 16 MiB en macOS ARM64 y Node 26.13.0, el encolado y la recuperación byte a byte tardaron aproximadamente 596 ms y el RSS final fue 314 MiB mayor que al inicio. Es una muestra de escritorio, no una comparación controlada ni medición del pico; el consumo sigue siendo alto y no demuestra viabilidad móvil.
+
 - Una prueba Docker detuvo y arrancó solo la API y PostgreSQL de un proyecto LAN desechable; verificó la misma credencial, un registro persistente y después recuperó y descifró una revisión desde su respaldo. No recreó la base durante el ensayo. No equivale a reiniciar Ubuntu ni a una prueba de apagón físico o recuperación del servidor real.
 
 - El comando local «Mostrar diagnóstico de origen de conexión» presenta una pista del entorno sin consultar el servidor ni incluir rutas o credenciales. La cabecera `Origin` real puede diferir, especialmente con esquemas móviles u orígenes opacos: no se configura CORS automáticamente. Pasaron 486 pruebas, tipos y compilación con interfaz simulada; falta comprobar el diagnóstico y la cabecera en dispositivos físicos.
