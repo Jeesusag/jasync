@@ -26,6 +26,9 @@ func TestCORSRequiresExplicitOrigin(t *testing.T) {
 	if w := request("app://obsidian.md", "app://obsidian.md", "POST", "authorization, content-type"); w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != "app://obsidian.md" {
 		t.Fatal("allowed origin rejected")
 	}
+	if w := request("app://obsidian.md", "app://obsidian.md", "POST", "authorization, content-type, jasync-if-vault-cursor"); w.Code != 204 {
+		t.Fatal("conditional write header rejected")
+	}
 	if w := request("app://obsidian.md", "https://other.test", "GET", ""); w.Code != 403 {
 		t.Fatal("unexpected origin accepted")
 	}

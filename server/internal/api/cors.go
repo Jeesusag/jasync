@@ -28,13 +28,13 @@ func CORS(next http.Handler, allowedOrigin string) http.Handler {
 			}
 			for _, header := range strings.Split(r.Header.Get("Access-Control-Request-Headers"), ",") {
 				header = strings.ToLower(strings.TrimSpace(header))
-				if header != "" && header != "authorization" && header != "content-type" {
+				if header != "" && header != "authorization" && header != "content-type" && header != "jasync-if-vault-cursor" {
 					http.Error(w, "header not allowed", http.StatusForbidden)
 					return
 				}
 			}
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Jasync-If-Vault-Cursor")
 			w.Header().Add("Vary", "Access-Control-Request-Method")
 			w.Header().Add("Vary", "Access-Control-Request-Headers")
 			w.WriteHeader(http.StatusNoContent)

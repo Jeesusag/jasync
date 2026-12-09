@@ -123,6 +123,35 @@ func TestFolderPairingHTTPWithEnabledFence(t *testing.T) {
 		return w
 	}
 	base := "/v2/vaults/" + vault
+	conditional := func(payload []byte, values ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, base+"/operations", bytes.NewReader(payload))
+		r.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(credential))
+		for _, value := range values {
+			r.Header.Add("Jasync-If-Vault-Cursor", value)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := conditional(operation, "0"); w.Code != http.StatusOK {
+		t.Fatalf("conditional v2 write: %d", w.Code)
+	}
+	if w := conditional(operation, "0"); w.Code != http.StatusOK {
+		t.Fatalf("conditional committed retry: %d", w.Code)
+	}
+	stale, err := json.Marshal(map[string]any{"operation_id": "e9000000-0000-4000-8000-000000000046", "file_id": "e9000000-0000-4000-8000-000000000047", "base_revision": "0", "kind": "put", "protocol_version": 2, "payload_format": 4, "nonce": make([]byte, 12), "ciphertext": make([]byte, 16)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := conditional(stale, "0"); w.Code != http.StatusConflict {
+		t.Fatalf("stale vault cut accepted: %d", w.Code)
+	}
+	if w := conditional(stale, "01"); w.Code != http.StatusBadRequest {
+		t.Fatalf("noncanonical cut accepted: %d", w.Code)
+	}
+	if w := conditional(stale, "1", "1"); w.Code != http.StatusBadRequest {
+		t.Fatalf("duplicate precondition accepted: %d", w.Code)
+	}
 	for i := 0; i < 2; i++ {
 		w := call(http.MethodPost, base+"/operations", operation)
 		if w.Code != http.StatusOK {

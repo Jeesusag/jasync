@@ -758,11 +758,26 @@ func (a API) write(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
+	var expected int64
+	checkVaultCursor := false
+	if values := r.Header.Values("Jasync-If-Vault-Cursor"); len(values) != 0 {
+		if len(values) != 1 || !a.folderProtocol || req.ProtocolVersion != 2 {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		value, err := parseCursor(values[0], true)
+		if err != nil {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		expected = value
+		checkVaultCursor = true
+	}
 	format := 0
 	if req.PayloadFormat != nil {
 		format = *req.PayloadFormat
 	}
-	op := store.Operation{VaultID: r.PathValue("vault"), DeviceID: device, ID: req.ID, FileID: req.FileID, Base: req.Base, Kind: req.Kind, ProtocolVersion: req.ProtocolVersion, PayloadFormat: format, Nonce: req.Nonce, Ciphertext: req.Ciphertext}
+	op := store.Operation{VaultID: r.PathValue("vault"), DeviceID: device, ID: req.ID, FileID: req.FileID, Base: req.Base, Kind: req.Kind, ProtocolVersion: req.ProtocolVersion, PayloadFormat: format, ExpectedVaultCursor: expected, CheckVaultCursor: checkVaultCursor, Nonce: req.Nonce, Ciphertext: req.Ciphertext}
 	cursor, err := a.Backend.Apply(r.Context(), op)
 	if err != nil {
 		switch {

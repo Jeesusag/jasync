@@ -41,7 +41,9 @@ type Operation struct {
 	VaultID, DeviceID, ID, FileID string
 	Kind                          string
 	ProtocolVersion               int
-	PayloadFormat                 int // zero means absent on historical version 1
+	PayloadFormat                 int   // zero means absent on historical version 1
+	ExpectedVaultCursor           int64 // transactional precondition, not part of operation identity
+	CheckVaultCursor              bool
 	Base                          int64
 	Nonce, Ciphertext             []byte
 }
@@ -192,7 +194,8 @@ func (s Store) ApplyFolderV4(ctx context.Context, op Operation) (int64, error) {
 
 func (s Store) apply(ctx context.Context, op Operation, folderV4 bool) (int64, error) {
 	validFormat := (op.ProtocolVersion == 1 && op.PayloadFormat == 0) || (folderV4 && op.ProtocolVersion == 2 && op.PayloadFormat >= 1 && op.PayloadFormat <= 4)
-	if op.Base < 0 || (op.Kind != "put" && op.Kind != "delete") || !validFormat || len(op.Nonce) != 12 || len(op.Ciphertext) < 16 || len(op.Ciphertext) > 25*1024*1024+16 {
+	validPrecondition := (!op.CheckVaultCursor && op.ExpectedVaultCursor == 0) || (op.CheckVaultCursor && folderV4 && op.ProtocolVersion == 2 && op.ExpectedVaultCursor >= 0)
+	if op.Base < 0 || (op.Kind != "put" && op.Kind != "delete") || !validFormat || !validPrecondition || len(op.Nonce) != 12 || len(op.Ciphertext) < 16 || len(op.Ciphertext) > 25*1024*1024+16 {
 		return 0, ErrInvalid
 	}
 	tx, err := s.DB.Begin(ctx)
@@ -245,6 +248,11 @@ func (s Store) apply(ctx context.Context, op Operation, folderV4 bool) (int64, e
 	}
 	if cancelled {
 		return 0, ErrCancelled
+	}
+	// A committed retry above remains valid even if the vault advanced after
+	// its acknowledgement was lost. Only a new operation is conditional.
+	if op.CheckVaultCursor && op.ExpectedVaultCursor != cursor {
+		return 0, ErrConflict
 	}
 	var current int64
 	err = tx.QueryRow(ctx, `SELECT current_cursor FROM files WHERE vault_id=$1 AND id=$2`, op.VaultID, op.FileID).Scan(&current)
