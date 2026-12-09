@@ -147,7 +147,14 @@ test("folder move detects later edits and changed bases before enqueueing",async
   contents.set("renamed/a.md","base");mutate=true;
   const first=(await s.catalog.list()).find(entry=>entry.path==="folder/a.md"),firstIndex=indices.get(first.fileId);
   s.source.readContent=async path=>{if(path==="renamed/b.bin" && mutate){mutate=false;await firstIndex.put({fileId:first.fileId,revision:"2",path:first.path,content:"base"},"1");}return contents.get(path);};
-  await assert.rejects(run(),/Folder move base changed/);assert.deepEqual(await (await OperationJournal.load(s.store)).pending(),[]);
+  await assert.rejects(run(),/Folder operation base changed/);assert.deepEqual(await (await OperationJournal.load(s.store)).pending(),[]);
+});
+test("folder deletion refuses a base changed during the final path checks",async()=>{
+  const s=await setup(),path="folder/a.md",entry=await s.catalog.reserve(path),index=new EncryptedIndex(new Storage(),s.indexKey,vault,entry.fileId);
+  await index.put({fileId:entry.fileId,revision:"1",path,content:"base"},null);await s.journal.advanceBase(entry.fileId,"1");
+  let scans=0;s.source.listPaths=async()=>{if(++scans===3)await index.put({fileId:entry.fileId,revision:"2",path,content:"new base"},"1");return [];};
+  await assert.rejects(enqueueFolderDelete(s.source,s.catalog,async()=>index,s.journal,s.content,vault,"folder"),/Folder operation base changed/);
+  assert.deepEqual(await (await OperationJournal.load(s.store)).pending(),[]);assert.equal((await index.get()).content,"new base");
 });
 test("folder deletion refuses a descendant that reappears during preparation",async()=>{
   const s=await setup(),path="folder/a.md",entry=await s.catalog.reserve(path);
