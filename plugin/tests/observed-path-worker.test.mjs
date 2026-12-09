@@ -61,3 +61,16 @@ test("a change during journal reread prevents committing a stale processing resu
     if(result==="deferred")assert.equal(remaining[0].event.deferred,true);else assert.equal(remaining.length,0);
   }
 });
+test("a change during journal replacement restores the original event for replay",async()=>{
+  for(const result of ["untracked","recorded","deferred"]){
+    const s=await setup();let generation=0,interrupt=true;
+    const worker=s.open(async()=>result,()=>{const captured=generation;return ()=>{if(generation!==captured)throw new Error("session changed");};});
+    const event={type:"delete",path:"synthetic.md"};await worker.record(event);
+    const replace=s.storage.replace.bind(s.storage);s.storage.replace=async value=>{await replace(value);if(interrupt){interrupt=false;generation++;}};
+    await assert.rejects(worker.process(),/session changed/);
+    assert.deepEqual((await s.open(async()=>result).snapshot()).events.map(item=>item.event),[event]);
+    assert.equal(await worker.process(),result);
+    const remaining=(await worker.snapshot()).events;
+    if(result==="deferred")assert.equal(remaining[0].event.deferred,true);else assert.equal(remaining.length,0);
+  }
+});

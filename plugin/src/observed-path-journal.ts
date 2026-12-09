@@ -62,6 +62,12 @@ export class ObservedPathJournal{
       try{await this.storage.replace(JSON.stringify({version:1,nonce:encodeBase64(nonce),ciphertext:encodeBase64(new Uint8Array(cipher))}));}catch(error){this.poisoned=true;throw error;}
     }finally{plain.fill(0);}
   }
+  private async writeReviewed(previous:State,next:State,check:()=>void):Promise<void>{
+    await this.write(next,check);
+    // A path event or session change may arrive while replacement is pending.
+    // Retain the old head for replay before releasing this instance's queue.
+    try{check();}catch(error){await this.write(previous);throw error;}
+  }
   snapshot():Promise<State>{return this.run(async()=>{const state=await this.read();return {version:1,overflowed:state.overflowed,events:state.events.map(item=>({id:item.id,event:{...item.event}}))};});}
   append(event:ObservedPathEvent):Promise<boolean>{const captured={...event};return this.run(async()=>{
     if(!validEvent(captured))throw new Error("Invalid observed path event");
@@ -75,11 +81,11 @@ export class ObservedPathJournal{
    * the caller has verified that it is untracked. */
   removeHead(id:string,beforeCommit:()=>void=()=>{}):Promise<void>{return this.run(async()=>{
     const state=await this.read();if(state.events[0]?.id!==id)throw new Error("Observed path head changed");
-    await this.write({...state,events:state.events.slice(1)},beforeCommit);
+    await this.writeReviewed(state,{...state,events:state.events.slice(1)},beforeCommit);
   });}
   markDeferred(id:string,beforeCommit:()=>void=()=>{}):Promise<void>{return this.run(async()=>{
     const state=await this.read();if(state.events[0]?.id!==id)throw new Error("Observed path head changed");
     if(state.events[0].event.deferred){beforeCommit();return;}
-    await this.write({...state,events:[{...state.events[0],event:{...state.events[0].event,deferred:true}},...state.events.slice(1)]},beforeCommit);
+    await this.writeReviewed(state,{...state,events:[{...state.events[0],event:{...state.events[0].event,deferred:true}},...state.events.slice(1)]},beforeCommit);
   });}
 }
