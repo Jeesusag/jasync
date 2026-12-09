@@ -1,5 +1,6 @@
 import importlib.util
 from contextlib import nullcontext
+import base64
 import json
 from pathlib import Path
 import subprocess
@@ -21,6 +22,7 @@ deploy = load("deploy_lan", "deploy-lan.py")
 nginx = load("install_loopback_nginx", "install-loopback-nginx.py")
 tls = load("install_lan_tls", "install-lan-tls.py")
 enable_tls = load("enable_lan_tls", "enable-lan-tls.py")
+invite = load("invite_lan", "invite-lan.py")
 
 
 class DeployLanTests(unittest.TestCase):
@@ -85,6 +87,20 @@ class DeployLanTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "incomplete"):
                 deploy.read_owner(private)
             self.assertEqual(path.read_text(), "{}")
+
+    def test_invitation_requires_private_canonical_file_and_preserves_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "invite.jasync-secret.json"
+            path.write_text(json.dumps({"code": base64.urlsafe_b64encode(bytes(32)).decode().rstrip("=")}))
+            path.chmod(0o600)
+            invite.check_invitation(path)
+            path.write_text('{"code":"' + "B" * 43 + '"}')
+            with self.assertRaisesRegex(RuntimeError, "invalid"):
+                invite.check_invitation(path)
+            self.assertTrue(path.exists())
+            path.write_text('{"code":"' + "A" * 43 + '","code":"' + "A" * 43 + '"}')
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                invite.check_invitation(path)
 
     def test_tls_route_rejects_public_addresses_reserved_ports_and_injection(self):
         with tempfile.TemporaryDirectory() as tmp:

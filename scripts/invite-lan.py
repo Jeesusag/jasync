@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Create a private, short-lived invitation for the isolated LAN deployment."""
+import argparse
+import base64
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("jasync_deploy_invite", ROOT / "scripts/deploy-lan.py")
+deploy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(deploy)
+
+
+def check_invitation(path: Path) -> None:
+    info = path.lstat()
+    if path.is_symlink() or not path.is_file() or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > 1024:
+        raise RuntimeError("invitation file permissions or size require review")
+    value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=deploy.origin_config.strict_object)
+    if not isinstance(value, dict) or set(value) != {"code"} or not isinstance(value["code"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", value["code"]):
+        raise RuntimeError("invitation file is incomplete; preserve it for inspection")
+    try:
+        decoded = base64.urlsafe_b64decode(value["code"] + "=")
+    except ValueError:
+        raise RuntimeError("invitation code is invalid; preserve it for inspection") from None
+    if len(decoded) != 32 or base64.urlsafe_b64encode(decoded).decode("ascii").rstrip("=") != value["code"]:
+        raise RuntimeError("invitation code is invalid; preserve it for inspection")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--private-dir", type=Path, default=Path.home() / ".jasync-lan")
+    parser.add_argument("--host", default=deploy.HOST)
+    parser.add_argument("--new", action="store_true", help="create another invitation after reviewing previous attempts")
+    args = parser.parse_args()
+    if sys.platform != "linux" or os.getuid() == 0:
+        raise ValueError("run as the non-root deployment owner on Linux")
+    requested = args.private_dir.absolute()
+    private = requested.parent.resolve(strict=True) / requested.name
+    if not (private / "deployment.json").is_file():
+        raise RuntimeError("deployment is not initialized; no invitation was created")
+    os.environ.pop("JASYNC_DEPLOY_LOCK_FD", None)
+    with deploy.deployment_lock():
+        env = {k: v for k, v in os.environ.items() if not k.startswith("JASYNC_")}
+        deploy.verify_local_docker(env)
+        state = deploy.prepare(private, env, args.host)
+        deploy.verify_project_owner(private, env)
+        deploy.verify_existing_volume(env)
+        owner = deploy.read_owner(private)
+        if owner is None:
+            raise RuntimeError("owner credential is missing; no invitation was created")
+        deploy.verify_owner(owner, state)
+        output = private / "admin-output"
+        if any(output.glob("invite-*.jasync-secret.json")) and not args.new:
+            raise RuntimeError("previous invitation files exist; inspect pending attempts before explicitly requesting another")
+        name = "invite-" + secrets.token_hex(12) + ".jasync-secret.json"
+        compose = ["docker", "compose", "--env-file", str(private / "compose.env"), "-p", deploy.PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(private / "compose.override.yaml")]
+        deploy.command(compose + ["run", "--rm", "--no-deps", "--entrypoint", "/jasync-admin", "--volume", str(output) + ":/output", "migrate", "invite", "-out", "/output/" + name, "-vault", owner["vault_id"], "-issuer", owner["device_id"]], env=env)
+        path = output / name
+        check_invitation(path)
+        print(f"Invitation saved privately: {path}")
+        print("The code expires in 10 minutes. Do not share it in chat or delete pending pairing records.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, KeyError, json.JSONDecodeError, subprocess.CalledProcessError) as error:
+        print(f"jasync invitation: {error}; preserve any existing records", file=sys.stderr)
+        sys.exit(1)

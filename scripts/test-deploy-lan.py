@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import uuid
 from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -18,6 +19,9 @@ ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("deploy_lan_smoke", ROOT / "scripts/deploy-lan.py")
 deploy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deploy)
+invite_spec = importlib.util.spec_from_file_location("invite_lan_smoke", ROOT / "scripts/invite-lan.py")
+invite = importlib.util.module_from_spec(invite_spec)
+invite_spec.loader.exec_module(invite)
 real_command = deploy.command
 
 
@@ -77,6 +81,28 @@ def main():
                 count = command(compose + ["exec", "-T", "db", "psql", "-U", "jasync", "-d", "jasync", "-Atc", "SELECT count(*) FROM vaults WHERE id='10000000-0000-4000-8000-000000000099'"], env=env, capture_output=True, text=True).stdout.strip()
                 if count != "1" or len(list((private / "backups").glob("*.dump"))) != 2:
                     raise RuntimeError("data or backups were not retained")
+            invite_argv = ["invite-lan.py", "--private-dir", str(private)]
+            with mock.patch.object(invite.deploy, "PROJECT", project), mock.patch.object(invite.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(invite.sys, "platform", "linux"), mock.patch.object(invite.sys, "argv", invite_argv):
+                invite.main()
+                files = list((private / "admin-output").glob("invite-*.jasync-secret.json"))
+                if len(files) != 1:
+                    raise RuntimeError("invitation was not preserved")
+                code = json.loads(files[0].read_text())["code"]
+                body = json.dumps({"code": code, "device_id": str(uuid.uuid4()), "token": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii").rstrip("=")}).encode("utf-8")
+                for _ in range(2):
+                    request = Request(f"http://127.0.0.1:{port}/v1/pair/redeem-retryable", data=body, headers={"Content-Type": "application/json"}, method="POST")
+                    with build_opener(ProxyHandler({})).open(request, timeout=5) as response:
+                        if response.status != 200:
+                            raise RuntimeError("synthetic invitation could not be retried")
+                try:
+                    invite.main()
+                except RuntimeError as error:
+                    if "previous invitation files" not in str(error):
+                        raise
+                else:
+                    raise RuntimeError("a previous invitation was silently replaced")
+                if len(list((private / "admin-output").glob("invite-*.jasync-secret.json"))) != 1:
+                    raise RuntimeError("previous invitation was altered")
             print("Synthetic deployment and update preserved the database and backups; host Nginx was not modified.")
         finally:
             if (private / "compose.env").is_file():

@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- El flujo experimental de invitaciones para un servidor sin pantalla pasó 25 pruebas unitarias y una prueba sintética con Docker, incluido el canje reintentable y la conservación de la invitación existente. Aún no se ha validado en el servidor Ubuntu ni con dispositivos reales; no altera invitaciones pendientes de otro servidor.
+
 Jasync sigue siendo experimental. No usar bóvedas reales ni exponer el servidor públicamente.
 
 El objetivo integral está activo nuevamente. El estado anterior y los ensayos físicos se encuentran en [continuación del 10 de diciembre](retomar-2026-12-10.md); la comprobación posterior del entorno está en [reanudación](reanudacion-2026-12-09.md). El usuario autorizó subir los cambios cuando sean necesarios para continuar, como al actualizar el servidor; no subir por cada avance. Esa instrucción sustituye la prohibición anterior de push citada en documentos históricos.
