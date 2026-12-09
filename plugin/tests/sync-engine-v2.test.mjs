@@ -29,6 +29,7 @@ import { preparePreservedOperation } from "../src/preserved-operation.ts";
 import { preserveLocalConflict } from "../src/resolve-conflict.ts";
 import { copyRemoteAttachmentForReview,prepareQueuedAttachmentForReview,preserveAttachmentConflict } from "../src/resolve-attachment-conflict.ts";
 import { preparePathReview } from "../src/review-path-operation.ts";
+import { enqueueReviewedFolderOperation } from "../src/local-folder-operation.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001",suffix=device.replaceAll("-","");
 class Storage{data=null;async read(){return this.data;}async replace(value){this.data=value;}}
@@ -62,6 +63,30 @@ test("v2 holds new notes while a tracked attachment is missing",async()=>{
   f.files.set("attachment.pdf",Uint8Array.of(1,2,3));
   await syncV2(f.options);
   assert.equal(f.revisions.length,2);
+});
+
+test("concurrent folder creation keeps the losing operation for review",async()=>{
+  const f=await fixture();await syncV2(f.options);
+  const key=await f.key(device,"content"),catalogKey=await f.key(device,"catalog"),indexKey=await f.key(device,"index");
+  const catalog=new EncryptedCatalog(f.storage(`cat-${suffix}`),catalogKey,vault,device,".obsidian",true);
+  const indexFor=async id=>new EncryptedFolderIndex(f.storage(`fidx-${suffix}-${id.replaceAll("-","")}`),indexKey,vault,id);
+  const journal=await OperationJournal.load(f.storage(`out-${suffix}`));f.folders.add("shared");
+  const local=await enqueueReviewedFolderOperation({vaultId:vault,deviceId:device,source:f.folderSource,catalog,indexFor,journal,contentKey:key,isActive:()=>true},{version:4,type:"folder",action:"create",path:"shared"},2);
+  const other="20000000-0000-4000-8000-000000000002",otherKey=await f.key(other,"content");
+  const remote=await sealFolderOperationV2(otherKey,vault,other,crypto.randomUUID(),"0",{version:4,type:"folder",action:"create",path:"shared"});
+  let injected=false;const submit=f.transport.submitConditional;
+  f.transport.submitConditional=async(op,cut)=>{
+    if(!injected){injected=true;f.revisions.push({cursor:"1",file_id:remote.fileId,operation_id:remote.operationId,device_id:other,base_revision:"0",kind:remote.kind,protocol_version:2,payload_format:4,nonce:remote.nonce,ciphertext:remote.ciphertext});}
+    return submit(op,cut);
+  };
+  await assert.rejects(syncV2(f.options),FolderReviewRequired);
+  assert.equal(injected,true);assert.equal(f.revisions.length,1);assert.equal(f.revisions[0].operation_id,remote.operationId);
+  assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[local]);
+  const download=(await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot();
+  assert.equal(download.cursor,"0");assert.equal(download.inflight.operation_id,remote.operationId);
+  assert.equal(f.folders.has("shared"),true);
+  await assert.rejects(syncV2(f.options),/colisión inicial/);
+  assert.equal(f.revisions.length,1);assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[local]);
 });
 
 test("separate engine and migration calls cannot concurrently open the same device journals",async()=>{

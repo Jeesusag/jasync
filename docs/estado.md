@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- Una prueba del motor experimental versión 2 simuló que otro dispositivo crea una carpeta con la misma ruta después del inventario. Al rechazarse el cursor obsoleto, conserva la operación local, la carpeta y la revisión remota preparada sin avanzar el diario; un reintento detecta la colisión. Pasaron 479 pruebas del complemento. La prueba usa transporte simulado, no activa carpetas ni demuestra resolución automática o comportamiento físico.
+
 - Revisión de dependencias del 9 de diciembre de 2026: `npm audit` informó cero vulnerabilidades conocidas en el complemento, incluidas las dependencias de desarrollo, y `govulncheck` 1.10.0 no encontró vulnerabilidades alcanzables en el servidor. Los resultados dependen de las bases consultadas y no sustituyen una auditoría independiente ni las pruebas físicas.
 
 - El escaneo y la preparación de notas comprueban el límite UTF-8 por fragmentos, sin crear una copia codificada completa solo para medirla. Las pruebas comparan con `TextEncoder` para Unicode y pares sustitutos en los límites; pasaron 478 pruebas, tipos y compilación. La serialización y el cifrado posteriores aún crean copias completas; no se ha medido memoria ni tiempo en móviles.
