@@ -63,6 +63,18 @@ async function setup(){
   return {clients,revisions};
 }
 
+test("a linked Bases file resumes initial download after attachments are enabled",async()=>{
+  const {clients}=await setup(),[sender,receiver]=clients,content="![[Untitled.base]]\n",bytes=new TextEncoder().encode("views:\n  - type: table\n");
+  sender.vault.files.set("dashboard.md",content);sender.vault.files.set("Untitled.base",bytes);
+  await syncMarkdown(sender.options);
+  const binary=receiver.options.binary;receiver.options.binary=undefined;
+  await assert.rejects(syncMarkdown(receiver.options),/Attachment synchronization is disabled/);
+  assert.equal(receiver.vault.files.has("Untitled.base"),false);
+  receiver.options.binary=binary;await syncMarkdown(receiver.options);
+  assert.equal(receiver.vault.files.get("dashboard.md"),content);
+  assert.deepEqual(receiver.vault.files.get("Untitled.base"),bytes);
+});
+
 test("a missing attachment stops new note operations across retries",async()=>{
   const {clients,revisions}=await setup(),client=clients[0],suffix=devices[0].replaceAll("-","");
   client.vault.files.set("attachment.pdf",Uint8Array.of(1,2,3));

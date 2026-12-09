@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- Una prueba con dos clientes sintéticos enlaza una nota Markdown a `Untitled.base`, bloquea la descarga inicial con adjuntos desactivados y confirma su reanudación y bytes exactos tras activarlos. Pasó 15 ejecuciones con Node 24.23.0; los clientes y el transporte son simulados y la prueba no verifica el renderizado de Bases en Obsidian.
+
 - Para probar el iPhone, el usuario agregó `capacitor://localhost` a la lista permitida conservando `app://obsidian.md`; informó API saludable y Nginx válido. Desde la Mac, HTTPS `/readyz` y los preflights sin credenciales de ambos orígenes devolvieron 204. El origen observado en el iPhone sigue siendo una pista local y falta verificar su solicitud autenticada y sincronización; no se compartieron credenciales.
 
 - Con Node 24.23.0 en macOS se repitieron 588 pruebas del complemento, tipos, compilación e integración con API y PostgreSQL temporal después de los cambios recientes; el proyecto de base se retiró. Esto no demuestra comportamiento de WebView, dispositivos físicos ni restauración del servidor real.
