@@ -90,6 +90,21 @@ test("snapshot rejects corrupted state and invalid initial pages without advanci
   snapshot.data=JSON.stringify({version:1,cut:"3",after:"",inflight:revision,done:true,finished:false});
   assert.throws(()=>snapshotPending(snapshot.data),/Invalid snapshot journal/);
 });
+test("snapshot rejects impossible empty checkpoints without advancing either journal",async()=>{
+  for(const [version,protocol] of [[1,undefined],[2,2]])for(const invalid of [
+    {cut:"3",after:"",inflight:null,done:true,finished:false},
+    {cut:"3",after:"",inflight:null,done:false,finished:false},
+    {cut:"0",after:revision.file_id,inflight:null,done:true,finished:false},
+    {cut:"0",after:"",inflight:null,done:false,finished:false},
+  ]){
+    const snapshot=new Storage(),incoming=new Storage(),outgoing=new Storage();
+    snapshot.data=JSON.stringify({version,...(protocol?{protocol}:{}),...invalid});const before=snapshot.data;
+    const download=protocol?await DownloadJournal.loadV2(incoming):await DownloadJournal.load(incoming),queue=await OperationJournal.load(outgoing);let applied=0;
+    const run=protocol?bootstrapSnapshotV2:bootstrapSnapshot;
+    await assert.rejects(run(snapshot,download,queue,source,{apply:async()=>{applied++;}}),/Invalid snapshot journal/);
+    assert.equal(snapshot.data,before);assert.equal(download.snapshot().cursor,"0");assert.deepEqual(await queue.pending(),[]);assert.equal(applied,0);
+  }
+});
 test("snapshot journal rejects duplicate nested revision fields",()=>{
   const raw=JSON.stringify({version:1,cut:"3",after:"",inflight:revision,done:false,finished:false}).replace('"cursor":"3"','"cursor":"2","cursor":"3"');
   assert.throws(()=>snapshotPending(raw),/Duplicate JSON field/);

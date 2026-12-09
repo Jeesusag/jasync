@@ -80,3 +80,5 @@ Si hay una revisión preparada, los ciclos la contrastan con la revisión indivi
 La comparación puede utilizar la huella compacta del servidor y conserva una lectura completa como alternativa cuando no existe el endpoint. Esto reduce transferencia, pero no elimina la solicitud ni verifica el historial confirmado; faltan mediciones y recuperación operativa.
 
 El snapshot contrasta la revisión preparada y comprueba el cursor antes de completar su diario cuando el transporte ofrece esas lecturas. Se probaron una revisión diferente, retroceso del servidor y recuperación del checkpoint final; faltan identidad durable de páginas ya aplicadas y ensayo físico.
+
+El parser de snapshots rechaza estados imposibles que podrían hacer avanzar el cursor sin páginas procesadas, para ambos protocolos. Quedan pendientes corrupción estructuralmente plausible, identidad durable y pruebas físicas.

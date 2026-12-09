@@ -19,6 +19,11 @@ function parse(raw:string,allowV2=false):{state:State<CompatibleRevision>;v2:boo
   const legacy=Object.keys(s).sort().join(",")==="after,cut,done,finished,inflight,version" && s.version===1;
   const current=allowV2 && Object.keys(s).sort().join(",")==="after,cut,done,finished,inflight,protocol,version" && s.version===2 && s.protocol===2;
   if((!legacy && !current) || !validCut(s.cut) || typeof s.after!=="string" || (s.after!=="" && !uuid.test(s.after)) || typeof s.done!=="boolean" || typeof s.finished!=="boolean" || (s.done && s.inflight!==null) || (s.finished && !s.done))throw new Error("Invalid snapshot journal");
+  // A nonzero cut necessarily contains at least one file revision. The
+  // initial page is staged before it can be applied, and completing a page
+  // always records its file ID. Reject impossible checkpoints rather than
+  // treating a damaged empty inventory as a complete snapshot.
+  if((s.cut==="0" && (!s.done || s.after!=="" || s.inflight!==null)) || (s.cut!=="0" && s.after==="" && (s.done || s.inflight===null)))throw new Error("Invalid snapshot journal");
   if(s.inflight!==null){
     if(!(current?validCompatibleRevision(s.inflight):validRemoteRevision(s.inflight)))throw new Error("Invalid snapshot journal");
     const item=s.inflight as CompatibleRevision;
