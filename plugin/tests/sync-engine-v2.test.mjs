@@ -51,6 +51,14 @@ test("v2 content edits use the vault cursor and retry a lost acknowledgement",as
   const journal=()=>OperationJournal.load(f.storage(`out-${suffix}`));assert.equal((await (await journal()).pending()).length,1);
   await syncV2(f.options);assert.equal(f.revisions.length,2);assert.deepEqual(await (await journal()).pending(),[]);assert.equal(f.files.get("note.md"),"edited");
 });
+test("v2 refuses to upload when the server cursor is behind the local journal",async()=>{
+  const f=await fixture();f.files.set("note.md","base");await syncV2(f.options);f.files.set("note.md","second");await syncV2(f.options);
+  assert.equal(f.revisions.length,2);f.transport.requireSyncCapabilities=async()=>{throw new TypeError("offline");};f.files.set("note.md","local after rollback");
+  await assert.rejects(syncV2(f.options),/offline/);f.revisions.pop();f.transport.requireSyncCapabilities=async()=>{};
+  await assert.rejects(syncV2(f.options),/Server cursor is behind/);
+  const pending=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();
+  assert.equal(pending.length,1);assert.equal(pending[0].baseRevision,"2");assert.equal(f.revisions.length,1);assert.equal(f.files.get("note.md"),"local after rollback");
+});
 
 test("v2 cycle stages a folder snapshot and resumes only after explicit review",async()=>{
   const f=await fixture(),folderId="40000000-0000-4000-8000-000000000001",content=await f.key(device,"content"),op=await sealFolderOperationV2(content,vault,device,folderId,"0",{version:4,type:"folder",action:"create",path:"empty"});

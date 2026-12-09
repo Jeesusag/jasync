@@ -78,6 +78,13 @@ export class DownloadJournal<T extends CompatibleRevision=RemoteRevision> {
 }
 
 export interface ChangeSource<T extends CompatibleRevision=RemoteRevision> { changes(after:string):Promise<T[]> }
+/** Do not upload to a server whose observed cursor precedes durable local
+ * download progress, including a revision already staged for application. */
+export function assertRemoteCutNotBehind<T extends CompatibleRevision>(journal:DownloadJournal<T>,cut:string):void {
+  if(!validCursor(cut))throw new Error("Invalid remote cursor");
+  const state=journal.snapshot(),minimum=state.inflight?.cursor??state.cursor;
+  if(BigInt(cut)<BigInt(minimum))throw new Error("Server cursor is behind local download journal; recovery required");
+}
 export interface RevisionApplier<T extends CompatibleRevision=RemoteRevision> {
   /** Must authenticate before mutation, durably preserve conflicts, and be idempotent across restart. */
   apply(revision:T):Promise<void>;

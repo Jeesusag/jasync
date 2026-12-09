@@ -1,4 +1,4 @@
-import { DownloadJournal,Downloader } from "./download.ts";
+import { DownloadJournal,Downloader,assertRemoteCutNotBehind } from "./download.ts";
 import { OperationJournal } from "./queue.ts";
 import { EncryptedCatalog } from "./catalog.ts";
 import { EncryptedIndex } from "./encrypted-index.ts";
@@ -126,6 +126,7 @@ export async function syncV2(options:SyncV2Options):Promise<void>{
     else cut=typeof transport.vaultCursor==="function"?await transport.vaultCursor():(await transport.snapshot()).cut;
     check();
     if(cut===null)throw new Error("Initial inventory cut unavailable");
+    assertRemoteCutNotBehind(downloads,cut);
     return transport.submitConditional(op,cut);
   }};
   const downloader=new Downloader(downloads,transport,new CoordinatedApplier(route,journal,committer,deviceId)),uploader=new Uploader(journal,conditionalSubmitter,committer);

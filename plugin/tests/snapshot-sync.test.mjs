@@ -123,6 +123,16 @@ test("content edits use a vault cursor and recover a lost acknowledgement",async
   await syncMarkdown(a.options);assert.equal(revisions.length,2);assert.deepEqual(await (await OperationJournal.load(out)).pending(),[]);assert.equal(a.vault.files.get("note.md"),"edited");
 });
 
+test("a rolled-back server cursor cannot receive a queued content edit",async()=>{
+  const {clients,revisions}=await setup(),[a]=clients;a.vault.files.set("note.md","base");await syncMarkdown(a.options);
+  a.vault.files.set("note.md","second");await syncMarkdown(a.options);assert.equal(revisions.length,2);
+  a.transport.offline=true;a.vault.files.set("note.md","local after rollback");await assert.rejects(syncMarkdown(a.options),TransportError);
+  revisions.pop();a.transport.offline=false;
+  await assert.rejects(syncMarkdown(a.options),/Server cursor is behind/);
+  const out=a.options.storage(`out-${devices[0].replaceAll("-","")}`),pending=await (await OperationJournal.load(out)).pending();
+  assert.equal(pending.length,1);assert.equal(pending[0].baseRevision,"2");assert.equal(revisions.length,1);assert.equal(a.vault.files.get("note.md"),"local after rollback");
+});
+
 test("snapshot reconstructs latest files, moves and tombstones, resumes failures and catches concurrent changes",async()=>{
   const {clients,revisions}=await setup(),[a,b]=clients;
   a.vault.files.set("old.md","old");a.vault.files.set("deleted.md","preserve base");a.vault.files.set("binary.bin",Uint8Array.of(0,128,255));

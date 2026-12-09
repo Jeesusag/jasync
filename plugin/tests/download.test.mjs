@@ -1,11 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DownloadJournal,Downloader } from "../src/download.ts";
+import { DownloadJournal,Downloader,assertRemoteCutNotBehind } from "../src/download.ts";
 
 const revision={cursor:"1",file_id:"40000000-0000-4000-8000-000000000001",operation_id:"30000000-0000-4000-8000-000000000001",device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
 class Storage {data=null; writes=0; failAt=0;async read(){return this.data;}async replace(value){this.writes++;if(this.writes===this.failAt)throw new Error("disk full");this.data=value;}}
 const source={changes:async cursor=>cursor==="0"?[revision]:[]};
 const v2={...revision,protocol_version:2,payload_format:4};
+
+test("a server cut cannot precede committed or staged download progress",async()=>{
+  const storage=new Storage(),journal=await DownloadJournal.load(storage);
+  assert.doesNotThrow(()=>assertRemoteCutNotBehind(journal,"0"));
+  await journal.stage(revision);assert.throws(()=>assertRemoteCutNotBehind(journal,"0"),/behind/);
+  assert.doesNotThrow(()=>assertRemoteCutNotBehind(journal,"1"));
+  await journal.commit("1");assert.throws(()=>assertRemoteCutNotBehind(journal,"0"),/behind/);
+  assert.throws(()=>assertRemoteCutNotBehind(journal,"01"),/Invalid remote cursor/);
+  assert.doesNotThrow(()=>assertRemoteCutNotBehind(journal,"2"));
+});
 
 test("v2 download journal fences downgrade and retries staged work after a crash",async()=>{
   const storage=new Storage(),journal=await DownloadJournal.loadV2(storage);
