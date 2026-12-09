@@ -106,3 +106,64 @@ func TestVaultCursorPreconditionSerializesConcurrentWrites(t *testing.T) {
 		t.Fatalf("retry at updated cut: %d %v", cursor, err)
 	}
 }
+
+func TestLegacyCursorPreconditionSerializesConcurrentWrites(t *testing.T) {
+	url := os.Getenv("JASYNC_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err = migrations.Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	vault, device := "ef100000-0000-4000-8000-000000000001", "ef100000-0000-4000-8000-000000000002"
+	s := Store{DB: pool}
+	token := make([]byte, 32)
+	token[0] = 0x9e
+	if err = s.Bootstrap(ctx, vault, device, token); err != nil {
+		t.Fatal(err)
+	}
+	base := Operation{VaultID: vault, DeviceID: device, Kind: "put", ProtocolVersion: 1, CheckVaultCursor: true, Nonce: make([]byte, 12), Ciphertext: make([]byte, 16)}
+	ops := []Operation{base, base}
+	ops[0].ID, ops[0].FileID = "ef100000-0000-4000-8000-000000000003", "ef100000-0000-4000-8000-000000000004"
+	ops[1].ID, ops[1].FileID = "ef100000-0000-4000-8000-000000000005", "ef100000-0000-4000-8000-000000000006"
+	type result struct {
+		cursor int64
+		err    error
+	}
+	results := make([]result, 2)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range ops {
+		wg.Add(1)
+		go func(i int) { defer wg.Done(); <-start; results[i].cursor, results[i].err = s.Apply(ctx, ops[i]) }(i)
+	}
+	close(start)
+	wg.Wait()
+	winner, loser := -1, -1
+	for i, r := range results {
+		if r.err == nil && r.cursor == 1 {
+			winner = i
+		} else if errors.Is(r.err, ErrConflict) {
+			loser = i
+		} else {
+			t.Fatalf("unexpected result: %d %v", r.cursor, r.err)
+		}
+	}
+	if winner < 0 || loser < 0 {
+		t.Fatal("expected one success and one conflict")
+	}
+	if cursor, err := s.Apply(ctx, ops[winner]); err != nil || cursor != 1 {
+		t.Fatalf("lost acknowledgement retry: %d %v", cursor, err)
+	}
+	ops[loser].ExpectedVaultCursor = 1
+	if cursor, err := s.Apply(ctx, ops[loser]); err != nil || cursor != 2 {
+		t.Fatalf("updated cut retry: %d %v", cursor, err)
+	}
+}

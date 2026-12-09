@@ -16,6 +16,20 @@ test("sends stable encrypted operations and scopes authentication",async()=>{
   assert.equal(requests[1].url,`https://example.test/v1/vaults/${vault}/revisions/1`);
   assert.ok(!requests[0].url.includes(token));
 });
+test("legacy conditional writes require capability and send the authenticated cut",async()=>{
+  let supported=0,conflict=false;const calls=[],mutable={...op};
+  const t=new Transport("https://example.test",vault,token,async r=>{
+    calls.push(r);
+    if(r.url.endsWith("/capabilities")){mutable.fileId=crypto.randomUUID();return {status:200,text:JSON.stringify({version:1,legacy_cursor_precondition:supported})};}
+    if(r.method==="POST")return conflict?{status:409,text:"conflict"}:{status:200,text:'{"cursor":"1"}'};
+    return {status:200,text:JSON.stringify(confirmed)};
+  },false,device);
+  await assert.rejects(t.submitConditional(mutable,"01"),/Invalid conditional/);assert.equal(calls.length,0);
+  await assert.rejects(t.submitConditional(mutable,"0"),/advertise/);assert.equal(calls.length,1);
+  supported=1;mutable.fileId=op.fileId;calls.length=0;
+  assert.equal(await t.submitConditional(mutable,"0"),"1");assert.equal(calls[1].headers["Jasync-If-Vault-Cursor"],"0");assert.equal(JSON.parse(calls[1].body).file_id,op.fileId);
+  mutable.fileId=op.fileId;conflict=true;await assert.rejects(t.submitConditional(mutable,"0"),RevisionConflictError);
+});
 test("ambiguous revision acknowledgements never confirm queued operations",async()=>{
   const storage={data:null,async read(){return this.data;},async replace(value){this.data=value;}};
   const journal=await OperationJournal.load(storage);await journal.enqueue(op);

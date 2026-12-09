@@ -238,7 +238,7 @@ const historicalCopy=await prepareDeletedRestore(syncOptions,"live-path-new.md",
 assert.equal(syncVault.files.get(historicalCopy),"live path fixture");syncVault.files.set("live-path-new.md","live path fixture");
 await enqueueDeletedRestore(syncOptions,"live-path-new.md",moveCursor);await syncMarkdown(syncOptions);
 const freshVault=new MemoryVault(),freshStates=new Map();
-const incrementalTransport={requireSyncCapabilities:()=>transport.requireSyncCapabilities(),snapshot:(cut,after)=>transport.snapshot(cut,after),changes:after=>transport.changes(after),submit:op=>transport.submit(op),revision:cursor=>transport.revision(cursor),history:(id,before)=>transport.history(id,before)};
+const incrementalTransport={requireSyncCapabilities:()=>transport.requireSyncCapabilities(),snapshot:(cut,after)=>transport.snapshot(cut,after),changes:after=>transport.changes(after),submit:op=>transport.submit(op),submitConditional:(op,cut)=>transport.submitConditional(op,cut),revision:cursor=>transport.revision(cursor),history:(id,before)=>transport.history(id,before)};
 const freshOptions={vaultId:vault,deviceId:writerId,configDir:".obsidian",source:{list:async()=>[...freshVault.files.keys()],readText:async path=>{if(!freshVault.files.has(path))throw new Error("missing");return freshVault.files.get(path);}},vault:freshVault,storage:prefix=>{if(!freshStates.has(prefix))freshStates.set(prefix,new MemoryStorage());return freshStates.get(prefix);},transport:incrementalTransport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vault,id,purpose),isActive:()=>true,approveNew:true};
 await freshOptions.storage(`in-${writerId.replaceAll("-","")}`).replace(JSON.stringify({version:1,cursor:"0",inflight:null}));
 await assert.rejects(syncMarkdown(freshOptions),/requires review/);
@@ -287,6 +287,7 @@ const collisionVault=new MemoryVault(),collisionStates=new Map();let offline=tru
 const collisionTransport={requireSyncCapabilities:()=>{if(offline)throw new TransportError(503);return second.requireSyncCapabilities();},snapshot:(...args)=>{if(offline)throw new TransportError(503);return second.snapshot(...args);},
   changes:(...args)=>{if(offline)throw new TransportError(503);return second.changes(...args);},
   submit:(...args)=>{if(offline)throw new TransportError(503);return second.submit(...args);},
+  submitConditional:(...args)=>{if(offline)throw new TransportError(503);return second.submitConditional(...args);},
   revision:(...args)=>second.revision(...args),cancelOperation:(...args)=>second.cancelOperation(...args)};
 const collisionOptions={...freshOptions,deviceId:link.deviceId,vault:collisionVault,
   source:{list:async()=>[...collisionVault.files.keys()],readText:async path=>{if(!collisionVault.files.has(path))throw new Error("missing");return collisionVault.files.get(path);}},

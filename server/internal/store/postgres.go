@@ -192,13 +192,16 @@ func (s Store) Apply(ctx context.Context, op Operation) (int64, error) {
 // the expected cursor inside the same transaction as the write.
 func (s Store) SupportsVaultCursorPrecondition() {}
 
+// SupportsLegacyVaultCursorPrecondition covers the v1 write transaction too.
+func (s Store) SupportsLegacyVaultCursorPrecondition() {}
+
 func (s Store) ApplyFolderV4(ctx context.Context, op Operation) (int64, error) {
 	return s.apply(ctx, op, true)
 }
 
 func (s Store) apply(ctx context.Context, op Operation, folderV4 bool) (int64, error) {
 	validFormat := (op.ProtocolVersion == 1 && op.PayloadFormat == 0) || (folderV4 && op.ProtocolVersion == 2 && op.PayloadFormat >= 1 && op.PayloadFormat <= 4)
-	validPrecondition := (!op.CheckVaultCursor && op.ExpectedVaultCursor == 0) || (op.CheckVaultCursor && folderV4 && op.ProtocolVersion == 2 && op.ExpectedVaultCursor >= 0)
+	validPrecondition := (!op.CheckVaultCursor && op.ExpectedVaultCursor == 0) || (op.CheckVaultCursor && op.ExpectedVaultCursor >= 0 && ((!folderV4 && op.ProtocolVersion == 1) || (folderV4 && op.ProtocolVersion == 2)))
 	if op.Base < 0 || (op.Kind != "put" && op.Kind != "delete") || !validFormat || !validPrecondition || len(op.Nonce) != 12 || len(op.Ciphertext) < 16 || len(op.Ciphertext) > 25*1024*1024+16 {
 		return 0, ErrInvalid
 	}

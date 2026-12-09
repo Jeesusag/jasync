@@ -153,9 +153,10 @@ export class Transport {
     if (!uuid.test(vault) || !/^[A-Za-z0-9_-]{43}$/.test(token) || (device!==undefined && !uuid.test(device))) throw new Error("Invalid server configuration");
     this.root = serverRoot(base,allowLoopbackHttp); this.vault = vault; this.token = token; this.request = request;this.device=device;
   }
-  private async call(method: "GET" | "POST" | "PUT", endpoint: string, body?: string, noContent = false, revisionAck = false, digestAck = false): Promise<unknown> {
+  private async call(method: "GET" | "POST" | "PUT", endpoint: string, body?: string, noContent = false, revisionAck = false, digestAck = false, expectedCursor?:string): Promise<unknown> {
     const headers: Record<string,string> = {Authorization: `Bearer ${this.token}`, Accept: "application/json"};
     if (body !== undefined) headers["Content-Type"] = "application/json";
+    if(expectedCursor!==undefined)headers["Jasync-If-Vault-Cursor"]=expectedCursor;
     const result = await this.request({url: `${this.root}/v1/vaults/${this.vault}/${endpoint}`,method,headers,body,throw:false});
     if (result.status === 429 && result.text.trim() === "quota exceeded") throw new QuotaError();
     if (result.status === 429 && result.text.trim() === "cancellation quota exceeded") throw new CancellationQuotaError();
@@ -185,10 +186,21 @@ export class Transport {
     try { return parseUniqueJson(result.text); } catch { throw new Error("Invalid server response"); }
   }
   async submit(op: PendingOperation): Promise<string> {
+    return this.submitWithCursor({...op});
+  }
+  /** Capability discovery covers one process, not other instances behind a proxy. */
+  async submitConditional(input:PendingOperation,expectedCursor:string):Promise<string>{
+    const op={...input};requireLegacyOperation(op);
+    if(!validCursor(expectedCursor))throw new Error("Invalid conditional write");
+    const value=await this.call("GET","capabilities");
+    if(!value || typeof value!=="object" || Array.isArray(value) || (value as Record<string,unknown>).version!==1 || (value as Record<string,unknown>).legacy_cursor_precondition!==1)throw new Error("Server does not advertise legacy vault cursor precondition");
+    return this.submitWithCursor(op,expectedCursor);
+  }
+  private async submitWithCursor(op:PendingOperation,expectedCursor?:string):Promise<string>{
     requireLegacyOperation(op);
     const body = JSON.stringify({operation_id:op.operationId,file_id:op.fileId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});
     let result:unknown;
-    try{result=await this.call("POST","operations",body,false,true);}
+    try{result=await this.call("POST","operations",body,false,true,false,expectedCursor);}
     catch(error){if(error instanceof TransportError && error.status===409)throw new RevisionConflictError();throw error;}
     if (!result || typeof result !== "object" || !validCursor((result as {cursor?: unknown}).cursor) || (result as {cursor:string}).cursor === "0") throw new Error("Invalid server response");
     const cursor=(result as {cursor:string}).cursor;

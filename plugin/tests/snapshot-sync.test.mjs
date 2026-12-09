@@ -49,6 +49,7 @@ async function setup(){
         const current=[...revisions].reverse().find(r=>r.file_id===op.fileId);if((current?.cursor??"0")!==op.baseRevision)throw new RevisionConflictError();
         const cursor=String(revisions.length+1);revisions.push({cursor,file_id:op.fileId,operation_id:op.operationId,device_id:deviceId,base_revision:op.baseRevision,kind:op.kind,protocol_version:op.protocolVersion,nonce:op.nonce,ciphertext:op.ciphertext});return cursor;
       },cancelOperation:async id=>{if(transport.offline)throw new TransportError(503);if(revisions.some(r=>r.operation_id===id))throw new CancellationConflictError();cancelled.add(id);}};
+    transport.submitConditional=async(op,cut)=>{if(!revisions.some(item=>item.operation_id===op.operationId) && cut!==String(revisions.length))throw new RevisionConflictError();return transport.submit(op);};
     const binarySource={list:async()=>vault.allPaths(),readBinary:path=>vault.readBinary(path)};
     const options={vaultId,deviceId,configDir:".obsidian",vault,source:vault,binary:{source:binarySource,vault},storage:prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);},transport,deviceKey:(id,purpose)=>deriveDeviceKey(root,vaultId,id,purpose),isActive:()=>true,approveNew:true};
     return {vault,options,transport,stores};
@@ -89,6 +90,16 @@ test("an established offline client checks queued creations before reconnecting"
   a.vault.files.set("same.md","remote offline");await syncMarkdown(a.options);
   await assert.rejects(syncMarkdown(b.options),/colisión inicial/);
   assert.deepEqual(await (await OperationJournal.load(out)).pending(),pending);assert.equal(revisions.length,1);assert.equal(b.vault.files.get("same.md"),"local offline");
+});
+
+test("a competing creation after inventory preserves the local queued creation",async()=>{
+  const {clients,revisions}=await setup(),[a,b]=clients;await syncMarkdown(a.options);await syncMarkdown(b.options);
+  b.vault.files.set("race.md","local race");a.vault.files.set("race.md","remote race");
+  const conditional=b.transport.submitConditional;let attemptedCut;
+  b.transport.submitConditional=async(op,cut)=>{attemptedCut=cut;await syncMarkdown(a.options);return conditional(op,cut);};
+  await assert.rejects(syncMarkdown(b.options));assert.equal(attemptedCut,"0");assert.equal(revisions.length,1);
+  const out=b.options.storage(`out-${devices[1].replaceAll("-","")}`),pending=await (await OperationJournal.load(out)).pending();
+  assert.equal(pending.length,1);assert.equal(b.vault.files.get("race.md"),"local race");assert.notEqual(pending[0].operationId,revisions[0].operation_id);
 });
 
 test("snapshot reconstructs latest files, moves and tombstones, resumes failures and catches concurrent changes",async()=>{

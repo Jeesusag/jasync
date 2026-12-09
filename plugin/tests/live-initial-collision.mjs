@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { importVaultRoot,deriveDeviceKey } from "../src/key-derivation.ts";
 import { seal } from "../src/crypto.ts";
-import { Transport,TransportError } from "../src/transport.ts";
+import { Transport,TransportError,RevisionConflictError } from "../src/transport.ts";
 import { syncMarkdown } from "../src/sync-engine.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { resolveInitialCollision } from "../src/initial-collision-resolve.ts";
@@ -44,6 +44,7 @@ let offline=true;
 const transport={requireSyncCapabilities:()=>{if(offline)throw new TransportError(503);return server.requireSyncCapabilities();},snapshot:(...args)=>{if(offline)throw new TransportError(503);return server.snapshot(...args);},
   changes:(...args)=>{if(offline)throw new TransportError(503);return server.changes(...args);},
   submit:(...args)=>{if(offline)throw new TransportError(503);return server.submit(...args);},
+  submitConditional:(...args)=>{if(offline)throw new TransportError(503);return server.submitConditional(...args);},
   revision:(...args)=>server.revision(...args),cancelOperation:(...args)=>server.cancelOperation(...args)};
 function client(clientDeviceId=deviceId,clientTransport=transport){
   const vault=new Vault(),states=new Map();
@@ -110,3 +111,16 @@ for(;;){
 assert.equal(pathsById.get(context.fileId),path);assert.equal(pathsById.get(operation.fileId),moved);
 assert.equal(pathsById.get(preservedId),preserved);assert.equal(deletedById.get(preservedId),true);
 assert.equal(pathsById.get(orphanOperation.fileId),orphanMoved);assert.equal(deletedById.get(orphanOperation.fileId),false);
+
+// A second device commits after this client's complete inventory but before
+// its conditioned POST. The database must reject the stale cut.
+const racePath=binary?"race.bin":"race.md",raceLocal=binary?Uint8Array.of(8,9):"local race",raceRemote=binary?Uint8Array.of(3,4):"remote race";
+const raceContext={vaultId,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"};
+const raceSeal=await seal(key,raceContext,binary?encodeAttachment(racePath,raceRemote):new TextEncoder().encode(JSON.stringify({version:1,path:racePath,content:raceRemote})));
+const raceOp={operationId:raceContext.operationId,fileId:raceContext.fileId,baseRevision:"0",kind:"put",protocolVersion:1,nonce:b64(raceSeal.nonce),ciphertext:b64(raceSeal.ciphertext)};
+const guarded=transport.submitConditional;let rejectedStale=false;
+transport.submitConditional=async(op,expected)=>{await remoteServer.submitConditional(raceOp,expected);try{return await guarded(op,expected);}catch(error){rejectedStale=error instanceof RevisionConflictError;throw error;}};
+first.vault.files.set(racePath,raceLocal);await assert.rejects(syncMarkdown(first.options));
+const remaining=await (await OperationJournal.load(out)).pending();
+assert.equal(rejectedStale,true);assert.equal(remaining.length,1);assert.deepEqual(first.vault.files.get(racePath),raceLocal);
+assert.notEqual(remaining[0].operationId,raceOp.operationId);

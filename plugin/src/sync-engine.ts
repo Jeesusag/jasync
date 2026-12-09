@@ -105,7 +105,13 @@ export async function syncMarkdown(options:SyncEngineOptions):Promise<void>{
     await attachment.apply(revision);
   }};
   const downloader=new Downloader(downloads,transport,new CoordinatedApplier(routing,journal,committer,deviceId));
-  const uploader=new Uploader(journal,transport,committer);
+  const uploader=new Uploader(journal,{submit:async op=>{
+    if(op.baseRevision!=="0")return transport.submit(op);
+    if(typeof transport.snapshot!=="function" || typeof transport.submitConditional!=="function")throw new Error("Conditional initial inventory is unavailable");
+    const cut=await checkInitialQueuedPaths(vaultId,configDir,[op],catalog,transport,id=>options.deviceKey(id,"content"),check);check();
+    if(cut===null)throw new Error("Initial inventory cut unavailable");
+    return transport.submitConditional(op,cut);
+  }},committer);
   const snapshotRaw=await snapshotStorage.read();checkSnapshotCheckpoint(snapshotRaw,downloads.snapshot().cursor,downloadWasAbsent);
   let snapshotInProgress=snapshotPending(snapshotRaw);
   const initialSnapshot=new SnapshotApplier(safeVault,safeBinary,vaultId,async id=>{check();return options.deviceKey(id,"content");},async cursor=>{check();const result=await transport.revision(cursor);check();return result;},indexFor,intentFor,catalog,configDir);

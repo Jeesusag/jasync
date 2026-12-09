@@ -38,6 +38,7 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 const maxRequest = 36 * 1024 * 1024
 
 func (a API) Handler() http.Handler {
+	_, a.cursorPrecondition = a.Backend.(interface{ SupportsLegacyVaultCursorPrecondition() })
 	mux := http.NewServeMux()
 	bulk := newConcurrencyLimiter(4)
 	cancellations := newConcurrencyLimiter(4)
@@ -127,6 +128,10 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 	folderMode := 0
 	folderREST := 0
 	cursorPrecondition := 0
+	legacyCursorPrecondition := 0
+	if _, ok := a.Backend.(interface{ SupportsLegacyVaultCursorPrecondition() }); ok {
+		legacyCursorPrecondition = 1
+	}
 	if _, ok := a.Backend.(folderRevisionBackend); ok {
 		folderREST = 1
 		if _, ok := a.Backend.(interface{ SupportsVaultCursorPrecondition() }); ok {
@@ -164,7 +169,8 @@ func (a API) capabilities(w http.ResponseWriter, r *http.Request) {
 		FolderRevisionREST       int `json:"folder_revision_rest"`
 		FolderEvents             int `json:"folder_events"`
 		VaultCursorPrecondition  int `json:"vault_cursor_precondition"`
-	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: revisionProtocol, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices, DeviceCapabilityReadback: deviceReadback, FolderModeReadback: folderMode, FolderRevisionREST: folderREST, FolderEvents: folderEvents, VaultCursorPrecondition: cursorPrecondition})
+		LegacyCursorPrecondition int `json:"legacy_cursor_precondition"`
+	}{Version: 1, OperationCancellation: cancellation, RevisionProtocol: revisionProtocol, Snapshot: snapshot, RevisionDigest: digest, CancellationReadback: cancellationReadback, DeviceCapabilities: devices, DeviceCapabilityReadback: deviceReadback, FolderModeReadback: folderMode, FolderRevisionREST: folderREST, FolderEvents: folderEvents, VaultCursorPrecondition: cursorPrecondition, LegacyCursorPrecondition: legacyCursorPrecondition})
 }
 
 type snapshotBackend interface {
@@ -768,7 +774,7 @@ func (a API) write(w http.ResponseWriter, r *http.Request) {
 	var expected int64
 	checkVaultCursor := false
 	if values := r.Header.Values("Jasync-If-Vault-Cursor"); len(values) != 0 {
-		if len(values) != 1 || !a.folderProtocol || req.ProtocolVersion != 2 {
+		if len(values) != 1 || (a.folderProtocol && req.ProtocolVersion != 2) || (!a.folderProtocol && req.ProtocolVersion != 1) {
 			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
 		}

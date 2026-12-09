@@ -156,6 +156,12 @@ paths:
       - $ref: '#/components/parameters/Vault'
     post:
       description: Inserta una revisión cifrada de forma idempotente.
+      parameters:
+        - name: Jasync-If-Vault-Cursor
+          in: header
+          required: false
+          description: Corte observado; si se envía, rechaza una nueva operación cuando el cursor cambió. Los reintentos confirmados siguen siendo idempotentes.
+          schema: {$ref: '#/components/schemas/Cursor'}
       requestBody:
         required: true
         content:
@@ -173,7 +179,7 @@ paths:
                   cursor: {$ref: '#/components/schemas/Cursor'}
         '400': {description: Operación inválida}
         '401': {description: Credencial inválida o revocada}
-        '409': {description: Base conflictiva o ID reutilizado}
+        '409': {description: Base o cursor de bóveda conflictivos, o ID reutilizado}
         '413': {description: Solicitud demasiado grande}
         '429': {description: Límite de autenticación o concurrencia, o cuota de ciphertext agotada; la cuota responde con texto quota exceeded.}
         '503': {description: Servicio no disponible}
@@ -714,7 +720,7 @@ components:
   schemas:
     ServerCapabilities:
       type: object
-      required: [version, revision_protocol, operation_cancellation, snapshot, revision_digest, cancellation_readback, device_capabilities, device_capability_readback, folder_mode_readback, folder_revision_rest, folder_events, vault_cursor_precondition]
+      required: [version, revision_protocol, operation_cancellation, snapshot, revision_digest, cancellation_readback, device_capabilities, device_capability_readback, folder_mode_readback, folder_revision_rest, folder_events, vault_cursor_precondition, legacy_cursor_precondition]
       properties:
         version: {type: integer, enum: [1]}
         revision_protocol: {type: integer, enum: [0, 1]}
@@ -728,6 +734,7 @@ components:
         folder_revision_rest: {type: integer, enum: [0, 1]}
         folder_events: {type: integer, enum: [0, 1]}
         vault_cursor_precondition: {type: integer, enum: [0, 1]}
+        legacy_cursor_precondition: {type: integer, enum: [0, 1]}
     OwnDeviceCapability:
       type: object
       additionalProperties: false

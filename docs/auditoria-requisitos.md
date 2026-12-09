@@ -60,3 +60,5 @@ La preparación de notas y adjuntos comprueba la base local antes del envío; la
 La revisión experimental de rutas evita decodificar una copia binaria completa del adjunto pendiente, pero aún procesa el contenido cifrado completo. Faltan mediciones de memoria y tiempo en móviles.
 
 El ciclo versión 1 comprueba el inventario para creaciones pendientes también en bóvedas ya establecidas. Una prueba sintética cubrió creación simultánea durante desconexión y ausencia de inventario; permanece la carrera entre consulta y envío, que requiere protección transaccional y compatibilidad de clientes.
+
+El cliente versión 1 condiciona ahora cada creación al corte de inventario y exige el anuncio del servidor. Una integración HTTP/PostgreSQL con dos dispositivos sintéticos intercaló una creación y conservó la cola. La condición aún es opcional para otros clientes, no cubre movimientos versión 1 y requiere una transición compatible y pruebas reales.

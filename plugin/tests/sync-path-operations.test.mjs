@@ -18,6 +18,7 @@ const vaultId="10000000-0000-4000-8000-000000000001",devices=["20000000-0000-400
 class Storage{data=null;fail=false;async read(){return this.data;}async replace(v){if(this.fail)throw new Error("disk full");this.data=v;}}
 function attachSnapshot(transport,revisions){
   transport.snapshot=async(cut,after)=>{if(transport.offline)throw new TransportError(503);cut??=String(revisions.length);const latest=new Map();for(const item of revisions)if(BigInt(item.cursor)<=BigInt(cut))latest.set(item.file_id,item);const item=[...latest.values()].sort((a,b)=>a.file_id.localeCompare(b.file_id)).find(value=>!after || value.file_id>after);return {cut,items:item?[item]:[],nextAfter:item?.file_id??""};};
+  transport.submitConditional=async(op,cut)=>{if(!revisions.some(item=>item.operation_id===op.operationId) && cut!==String(revisions.length))throw new RevisionConflictError();return transport.submit(op);};
 }
 class Vault{
   files=new Map();allPaths(){return [...this.files.keys()];}async list(){return this.allPaths();}
