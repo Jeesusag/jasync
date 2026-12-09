@@ -36,12 +36,22 @@ def verify_certificate(host: str, certificate: str, key: str) -> None:
     # OpenSSL performs standard chain, hostname and key checks. Capture output
     # so private material is never sent to the terminal or logs.
     env = {k: v for k, v in os.environ.items() if k not in ("SSL_CERT_FILE", "SSL_CERT_DIR", "OPENSSL_CONF", "OPENSSL_MODULES")}
+    chain = subprocess.run(["openssl", "verify", "-purpose", "sslserver", "-untrusted", certificate, certificate], env=env, capture_output=True, check=False)
     verify = subprocess.run(["openssl", "verify", "-purpose", "sslserver", "-verify_hostname", host, "-untrusted", certificate, certificate], env=env, capture_output=True, check=False)
     valid = subprocess.run(["openssl", "x509", "-in", certificate, "-checkend", "86400", "-noout"], env=env, capture_output=True, check=False)
     public_cert = subprocess.run(["openssl", "x509", "-in", certificate, "-pubkey", "-noout"], env=env, capture_output=True, check=False)
     public_key = subprocess.run(["openssl", "pkey", "-in", key, "-passin", "pass:", "-pubout"], env=env, capture_output=True, check=False)
-    if any(item.returncode != 0 for item in (verify, valid, public_cert, public_key)) or not public_cert.stdout or public_cert.stdout != public_key.stdout:
-        raise RuntimeError("certificate chain, hostname, expiry or key verification failed; no Nginx file was changed")
+    if valid.returncode != 0:
+        reason = "certificate expiry or parsing verification failed"
+    elif chain.returncode != 0:
+        reason = "certificate chain verification failed"
+    elif verify.returncode != 0:
+        reason = "certificate hostname verification failed"
+    elif public_cert.returncode != 0 or public_key.returncode != 0 or not public_cert.stdout or public_cert.stdout != public_key.stdout:
+        reason = "certificate key verification failed"
+    else:
+        return
+    raise RuntimeError(reason + "; no Nginx file was changed")
 
 
 def render(host: str, address: str, port: int, api_port: int, certificate: str, key: str) -> str:

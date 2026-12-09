@@ -163,9 +163,9 @@ class DeployLanTests(unittest.TestCase):
                 return actual(command, **kwargs)
             with mock.patch.object(tls.subprocess, "run", side_effect=use_test_ca):
                 tls.verify_certificate("sync.example.test", str(cert), str(key))
-                with self.assertRaisesRegex(RuntimeError, "verification failed"):
+                with self.assertRaisesRegex(RuntimeError, "hostname verification failed"):
                     tls.verify_certificate("wrong.example.test", str(cert), str(key))
-                with self.assertRaisesRegex(RuntimeError, "verification failed"):
+                with self.assertRaisesRegex(RuntimeError, "key verification failed"):
                     tls.verify_certificate("sync.example.test", str(cert), str(wrong))
 
     def test_enabling_tls_refuses_uninitialized_deployment_before_sudo(self):
@@ -196,8 +196,17 @@ class DeployLanTests(unittest.TestCase):
                 return actual(command, **kwargs)
             with mock.patch.object(tls.subprocess, "run", side_effect=use_test_ca):
                 tls.verify_certificate("sync.example.test", str(fullchain), str(leaf_key))
-                with self.assertRaisesRegex(RuntimeError, "verification failed"):
+                with self.assertRaisesRegex(RuntimeError, "chain verification failed"):
                     tls.verify_certificate("sync.example.test", str(leaf), str(leaf_key))
+
+    def test_expiry_error_is_reported_before_chain_error(self):
+        def result(command, **kwargs):
+            failed = "-checkend" in command or command[:2] == ["openssl", "verify"]
+            return subprocess.CompletedProcess(command, 1 if failed else 0, stdout=b"synthetic", stderr=b"private details")
+        with mock.patch.object(tls.subprocess, "run", side_effect=result):
+            with self.assertRaisesRegex(RuntimeError, "expiry or parsing verification failed") as error:
+                tls.verify_certificate("sync.example.test", "/test/cert.pem", "/test/key.pem")
+            self.assertNotIn("private details", str(error.exception))
 
     def test_tls_rejects_a_caller_supplied_inherited_lock(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(enable_tls.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(enable_tls.sys, "platform", "linux"), mock.patch.object(enable_tls.os, "getuid", return_value=1001):
