@@ -27,15 +27,23 @@ export function encodeAttachment(path: string, bytes: Uint8Array, configDir = ".
   const prefix=encoder.encode(JSON.stringify({version:2,type:"attachment",path,content:""}).slice(0,-2));
   const length=prefix.byteLength+Math.ceil(bytes.byteLength/3)*4+2;
   if(length>maxPlaintextBytes)throw new Error("Encoded attachment exceeds size limit");
-  const plain=new Uint8Array(length);plain.set(prefix);let offset=prefix.length;
-  const chunk=3*8192;
-  for(let start=0;start<bytes.length;start+=chunk){
-    const encoded=encoder.encode(encodeBase64(bytes.subarray(start,Math.min(start+chunk,bytes.length))));
-    plain.set(encoded,offset);offset+=encoded.length;
-  }
-  plain[offset++]=0x22;plain[offset++]=0x7d;
-  if(offset!==plain.length){plain.fill(0);throw new Error("Attachment encoding length differs");}
-  return plain;
+  const plain=new Uint8Array(length);let completed=false;
+  try{
+    plain.set(prefix);let offset=prefix.length;const chunk=3*8192;
+    for(let start=0;start<bytes.length;start+=chunk){
+      const encoded=encodeBase64(bytes.subarray(start,Math.min(start+chunk,bytes.length)));
+      if(typeof encoder.encodeInto==="function"){
+        const result=encoder.encodeInto(encoded,plain.subarray(offset));
+        if(result.read!==encoded.length || result.written!==encoded.length)throw new Error("Attachment encoding length differs");
+        offset+=result.written;
+      }else{
+        const part=encoder.encode(encoded);plain.set(part,offset);offset+=part.length;
+      }
+    }
+    plain[offset++]=0x22;plain[offset++]=0x7d;
+    if(offset!==plain.length)throw new Error("Attachment encoding length differs");
+    completed=true;return plain;
+  }finally{if(!completed)plain.fill(0);}
 }
 
 /** Parse only after the caller has authenticated and decrypted the envelope. */

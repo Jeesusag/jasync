@@ -34,6 +34,19 @@ test("attachment encoding and decoding work without native Uint8Array Base64",as
     if(originalDecoder)Object.defineProperty(Uint8Array,"fromBase64",originalDecoder);else delete Uint8Array.fromBase64;
   }
 });
+test("attachment encoding falls back without encodeInto and clears a partial buffer on failure",()=>{
+  const descriptor=Object.getOwnPropertyDescriptor(TextEncoder.prototype,"encodeInto"),bytes=Uint8Array.from({length:24577},(_,i)=>i%256);
+  try{
+    Object.defineProperty(TextEncoder.prototype,"encodeInto",{value:undefined,configurable:true});
+    const encoded=encodeAttachment("test.bin",bytes);assert.deepEqual(decodeAttachment(encoded).bytes,bytes);
+    let partial;
+    Object.defineProperty(TextEncoder.prototype,"encodeInto",{value:(_text,destination)=>{partial=destination;destination[0]=123;throw new Error("synthetic failure");},configurable:true});
+    assert.throws(()=>encodeAttachment("test.bin",bytes),/synthetic failure/);
+    assert.ok(partial);assert.ok(partial.every(value=>value===0));
+  }finally{
+    if(descriptor)Object.defineProperty(TextEncoder.prototype,"encodeInto",descriptor);else delete TextEncoder.prototype.encodeInto;
+  }
+});
 test("binary payload round-trips every byte through authenticated encryption",async()=>{
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
   const bytes=Uint8Array.from({length:1024},(_,i)=>i%256);

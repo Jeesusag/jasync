@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- La codificación de adjuntos escribe cada fragmento directamente en el búfer cuando existe `TextEncoder.encodeInto`, conserva una ruta alternativa y limpia el búfer parcial si falla. Pruebas sintéticas comparan el formato anterior, desactivan la API y simulan un fallo; pasaron 489 pruebas, tipos y compilación. La limpieza no garantiza borrar todas las copias internas del motor JavaScript y falta medir en móviles.
+
 - La integración sintética con API y PostgreSQL pasó con `Uint8Array.toBase64` y `Uint8Array.fromBase64` desactivados en los clientes Node; incluyó notas, adjuntos y los flujos experimentales de carpeta. Esto verifica la ruta alternativa en ese entorno, no en los WebView móviles ni con datos reales.
 
 - Con ambas funciones Base64 nativas desactivadas, la prueba sintética de un adjunto de 16 MiB completó cifrado, escritura de cola, reapertura y descifrado byte a byte en Node 26.13.0 sobre macOS ARM64. Una muestra tardó 1,10 s y terminó con 355 MiB adicionales de RSS; no mide pico ni dispositivos móviles. El consumo observado sigue siendo demasiado incierto para prometer soporte móvil de ese tamaño.
