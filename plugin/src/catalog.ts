@@ -76,19 +76,34 @@ export class EncryptedCatalog {
     const entries=await this.read();if(this.check(entries,fileId,path))return;
     if(entries.length>=10000)throw new Error("Catalog entry limit reached");await this.write([...entries,{fileId,path}]);
   });}
-  private checkFileBatch(entries:CatalogEntry[],captured:readonly {fileId:string;path:string}[]):boolean{
-    let changed=false;
+  private checkFileBatch(entries:CatalogEntry[],captured:readonly {fileId:string;path:string}[],requireNew=false):boolean{
+    const ids=new Map<string,CatalogEntry>(),paths=new Map<string,CatalogEntry>(),ancestors=new Set<string>();
+    const remember=(entry:CatalogEntry,key:string)=>{
+      ids.set(entry.fileId,entry);paths.set(key,entry);
+      const parts=key.split("/");parts.pop();let parent="";
+      for(const part of parts){parent=parent?`${parent}/${part}`:part;ancestors.add(parent);}
+    };
+    for(const entry of entries)remember(entry,collisionKey(entry.path,this.configDir));
+    const existingIds=new Set(ids.keys());let changed=false;
     for(const entry of captured){
-      if(this.check(entries,entry.fileId,entry.path))continue;
+      if(!uuid.test(entry.fileId))throw new Error("Invalid file ID");
+      const key=collisionKey(entry.path,this.configDir),byId=ids.get(entry.fileId),byPath=paths.get(key);
+      if(byId && byId.kind!==undefined)throw new Error("Catalog entry type differs");
+      if(byId && byId.path!==entry.path)throw new Error("Catalog move requires reconciliation");
+      if(byPath && (byPath.path!==entry.path || byPath.fileId!==entry.fileId))throw new Error("Catalog path collision");
+      const parts=key.split("/");parts.pop();let parent="";
+      for(const part of parts){parent=parent?`${parent}/${part}`:part;const ancestor=paths.get(parent);if(ancestor && ancestor.kind!=="folder")throw new Error("Catalog file blocks descendant");}
+      if(ancestors.has(key))throw new Error("Catalog file blocks descendant");
+      if(byId){if(requireNew && existingIds.has(entry.fileId))throw new Error("Catalog identity already exists");continue;}
       if(entries.length>=10000)throw new Error("Catalog entry limit reached");
-      entries.push(entry);changed=true;
+      entries.push(entry);remember(entry,key);changed=true;
     }
     return changed;
   }
   checkNewBatch(input:readonly {fileId:string;path:string}[]):Promise<void>{
     if(!Array.isArray(input) || !input.length || input.length>16)return Promise.reject(new Error("Invalid catalog batch"));
     const captured=input.map(entry=>({fileId:entry.fileId,path:entry.path}));
-    return this.run(async()=>{const entries=await this.read();for(const entry of captured)if(this.check(entries,entry.fileId,entry.path))throw new Error("Catalog identity already exists");this.checkFileBatch(entries,captured);});
+    return this.run(async()=>{this.checkFileBatch(await this.read(),captured,true);});
   }
   /** Reserve file identities together only after their encrypted operations
    * are durable. Exact replays are allowed; a collision rejects the group. */

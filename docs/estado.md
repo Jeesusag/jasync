@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- La validación de cada grupo construye una sola vez los índices de identidades y rutas en memoria, y comprueba sus ancestros y descendientes. Una prueba compara decisiones con la adopción individual para colisiones, carpetas, rutas anidadas y reintentos; pasaron 587 pruebas, tipos y compilación. En una muestra aislada de 800 notas en memoria el medidor informó 400 ms, frente a 692 ms en una ejecución anterior no controlada: no es una comparación concluyente ni mide disco, red o móviles. Las escrituras completas por grupo y la coordinación entre procesos siguen pendientes.
+
 - Una prueba con interfaz simulada confirma que una activación automática guardada sin error se conserva al reabrir el complemento y no programa el ciclo hasta desbloquear la clave; pasaron 30 pruebas de ese entorno. No prueba Obsidian ni el sistema operativo. La comprobación física de Windows sigue pendiente y en la revisión del usuario el ajuste mostraba «Activar».
 
 - La prueba sintética comprueba ahora si tiene una operación propia pendiente o si hay revisiones anteriores antes de generar otra nota; en ambos casos se detiene con un mensaje específico que indica usar el ciclo normal y conservar el estado. Pasaron 585 pruebas, tipos y compilación. La comprobación del historial es puntual: una revisión concurrente posterior todavía puede detener la prueba. No se ha establecido que esa fuera la causa del fallo observado en Windows ni se ha actualizado el complemento instalado; sigue pendiente recuperar el intento anterior.

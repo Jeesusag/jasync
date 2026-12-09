@@ -35,6 +35,28 @@ test("batch adoption is atomic, replayable and rejects collisions inside the gro
   await catalog.adoptBatch([a,b]);assert.deepEqual(await catalog.list(),[a,b]);
   await assert.rejects(catalog.adoptBatch([{...a,path:"moved.md"}]),/reconciliation/);assert.deepEqual(await catalog.list(),[a,b]);
 });
+test("batch path validation matches sequential adoption for files and folders",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog");
+  const folder={fileId:crypto.randomUUID(),path:"folder",kind:"folder"},file={fileId:crypto.randomUUID(),path:"folder/existing.md"};
+  for(const candidates of [
+    [{fileId:crypto.randomUUID(),path:"folder/new.md"},{fileId:crypto.randomUUID(),path:"other.md"}],
+    [{fileId:crypto.randomUUID(),path:"FOLDER/EXISTING.md"}],
+    [{fileId:crypto.randomUUID(),path:"folder/existing.md/child.md"}],
+    [{fileId:crypto.randomUUID(),path:"fresh/child.md"},{fileId:crypto.randomUUID(),path:"fresh"}],
+    [{fileId:crypto.randomUUID(),path:"fresh"},{fileId:crypto.randomUUID(),path:"fresh/child.md"}],
+    [{fileId:folder.fileId,path:folder.path}],
+    [{...file}],
+  ]){
+    const a=new EncryptedCatalog(new Storage(),key,vault,device,".obsidian",true),b=new EncryptedCatalog(new Storage(),key,vault,device,".obsidian",true);
+    for(const catalog of [a,b]){await catalog.adoptFolder(folder.fileId,folder.path);await catalog.adopt(file.fileId,file.path);}
+    let sequential=true,batch=true;
+    try{for(const item of candidates)await a.adopt(item.fileId,item.path);}catch{sequential=false;}
+    try{await b.adoptBatch(candidates);}catch{batch=false;}
+    assert.equal(batch,sequential,JSON.stringify(candidates));
+    if(batch)assert.deepEqual(await b.list(),await a.list());
+    else assert.deepEqual(await b.list(),[folder,file]);
+  }
+});
 test("catalog relocation preserves identity, is replayable and rejects stale or colliding moves",async()=>{
   const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog"),storage=new Storage(),catalog=new EncryptedCatalog(storage,key,vault,device);
   const a=await catalog.reserve("old.md"),b=await catalog.reserve("occupied.md");
