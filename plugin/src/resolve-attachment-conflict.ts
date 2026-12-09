@@ -40,6 +40,7 @@ async function runCopyRemoteAttachmentForReview(options:SyncEngineOptions):Promi
   check();const binary=options.binary;if(!binary)throw new Error("Binary adapter unavailable");
   const suffix=options.deviceId.replace(/-/g,""),download=await DownloadJournal.load(options.storage(`in-${suffix}`));
   const revision=download.snapshot().inflight;if(!revision)throw new Error("No pending remote revision");
+  await verifyManualHistory(options,download);check();
   const outgoing=await OperationJournal.load(options.storage(`out-${suffix}`));
   if((await outgoing.pending()).some(op=>op.fileId===revision.file_id))throw new Error("Queued attachment conflict requires separate resolution");
   const payload=await decryptAttachment(await options.deviceKey(revision.device_id,"content"),options.vaultId,revision,options.configDir);
@@ -51,7 +52,7 @@ async function runCopyRemoteAttachmentForReview(options:SyncEngineOptions):Promi
   if(!intent && (revision.base_revision!=="0" || !binary.vault.allPaths().includes(payload.path)))throw new Error("No supported authenticated attachment revision");
   const extension=payload.path.match(/\.([a-zA-Z0-9]{1,12})$/)?.[1]??"bin";
   const copy=`jasync-remote-${revision.operation_id}.${extension}`;
-  await ensureCopy(options,copy,payload.bytes);check();
+  await ensureCopy(options,copy,payload.bytes);check();await verifyManualHistory(options,download);check();
   return {copy,path:payload.path};
 }
 

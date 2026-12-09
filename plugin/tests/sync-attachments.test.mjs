@@ -196,6 +196,18 @@ test("portable binary adapter exchanges new files and blocks remote replacement"
   // Exercise incremental handling in an already initialized vault.
   for(const [i,client] of clients.entries())await client.options.storage(`in-${devices[i].replaceAll("-","")}`).replace(JSON.stringify({version:1,cursor:"0",inflight:null}));
   await syncMarkdown(clients[0].options);await assert.rejects(syncMarkdown(clients[1].options),/Destination already exists/);
+  const originalRevision=clients[1].transport.revision,originalCreate=clients[1].vault.createBinary.bind(clients[1].vault);
+  let historyChanged=true;
+  clients[1].transport.revision=async cursor=>{const value=await originalRevision(cursor);return historyChanged?{...value,operation_id:crypto.randomUUID()}:value;};
+  await assert.rejects(copyRemoteAttachmentForReview(clients[1].options),/revision differs/);
+  assert.equal([...clients[1].vault.files.keys()].some(path=>path.startsWith("jasync-remote-")),false);
+  historyChanged=false;
+  clients[1].vault.createBinary=async(path,bytes)=>{await originalCreate(path,bytes);if(path.startsWith("jasync-remote-"))historyChanged=true;};
+  await assert.rejects(copyRemoteAttachmentForReview(clients[1].options),/revision differs/);
+  const interruptedCopy=[...clients[1].vault.files.keys()].find(path=>path.startsWith("jasync-remote-"));
+  assert.deepEqual(clients[1].vault.files.get(interruptedCopy),Uint8Array.of(1));
+  assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(99));
+  clients[1].vault.createBinary=originalCreate;clients[1].transport.revision=originalRevision;
   const firstReview=await copyRemoteAttachmentForReview(clients[1].options);
   assert.deepEqual(clients[1].vault.files.get(firstReview.copy),Uint8Array.of(1));
   assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(99));
