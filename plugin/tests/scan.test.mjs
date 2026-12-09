@@ -1,6 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { scanMarkdown } from "../src/scan.ts";
+import { scanAttachments } from "../src/scan-attachments.ts";
+
+test("large scans yield while retaining their captured path lists",async()=>{
+  for(const kind of ["markdown","attachment"]){
+    const paths=Array.from({length:1200},(_,i)=>`synthetic-${i}.${kind==="markdown"?"md":"bin"}`);
+    let yielded=false;setTimeout(()=>{yielded=true;paths.splice(0,paths.length,"replacement.md");},0);
+    const source={list:async()=>paths,readText:async()=>{throw new Error("unexpected read");},readBinary:async()=>{throw new Error("unexpected read");}};
+    const catalog={list:async()=>[]},index=async()=>({get:async()=>null});
+    const result=kind==="markdown"?await scanMarkdown(source,catalog,index,true):await scanAttachments(source,catalog,index);
+    assert.equal(yielded,true);assert.equal(result.newPaths.length,1200);assert.equal(result.newPaths[0],`synthetic-0.${kind==="markdown"?"md":"bin"}`);
+  }
+});
 
 const id="40000000-0000-4000-8000-000000000001",id2="40000000-0000-4000-8000-000000000002";
 test("tracked folders are not scanned as notes and block a file with the same portable path",async()=>{

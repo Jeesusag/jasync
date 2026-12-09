@@ -1,4 +1,4 @@
-import { collisionKey,validatePath } from "./paths.ts";
+import { collisionKey } from "./paths.ts";
 import { exceedsUtf8Limit } from "./utf8-limit.ts";
 import type { CatalogEntry } from "./catalog";
 import type { IndexEntry } from "./encrypted-index";
@@ -31,18 +31,22 @@ export function excludedPath(path:string,configDir=".obsidian"):boolean {
  */
 export async function scanMarkdown(source:ScanSource,catalog:ScanCatalog,indexFor:(fileId:string)=>Promise<ScanIndex>,ready:boolean,configDir=".obsidian"):Promise<ScanResult>{
   if(!ready)throw new Error("Vault is not fully loaded");
-  const allEntries=await catalog.list(),paths=await source.list(),entries=allEntries.filter(entry=>entry.kind!=="folder");
-  if(paths.length>10000 || allEntries.length>10000)throw new Error("Vault scan limit exceeded");
+  const listedEntries=await catalog.list();if(listedEntries.length>10000)throw new Error("Vault scan limit exceeded");
+  const allEntries=listedEntries.map(entry=>({...entry})),listedPaths=await source.list();if(listedPaths.length>10000)throw new Error("Vault scan limit exceeded");
+  const paths=[...listedPaths],entries=allEntries.filter(entry=>entry.kind!=="folder");
   const folderKeys=new Set(allEntries.filter(entry=>entry.kind==="folder").map(entry=>collisionKey(entry.path,configDir)));
   const result:ScanResult={newPaths:[],modified:[],unchanged:[],missing:[],excluded:[],blocked:[]};
   const candidates=new Map<string,string[]>();
+  let scanned=0;
   for(const path of paths){
+    if(++scanned%512===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
     if(excludedPath(path,configDir) || !path.toLowerCase().endsWith(".md"))continue;
-    try{validatePath(path,configDir);const key=collisionKey(path,configDir);const group=candidates.get(key)??[];group.push(path);candidates.set(key,group);}
+    try{const key=collisionKey(path,configDir);const group=candidates.get(key)??[];group.push(path);candidates.set(key,group);}
     catch{result.blocked.push({path,reason:"invalid-path"});}
   }
   const tracked=new Map(entries.map(entry=>[collisionKey(entry.path,configDir),entry]));
   for(const [key,group] of candidates){
+    if(++scanned%512===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
     if(group.length!==1){for(const path of group)result.blocked.push({path,reason:"path-collision"});continue;}
     if(folderKeys.has(key)){result.blocked.push({path:group[0],reason:"path-collision"});continue;}
     const path=group[0],entry=tracked.get(key);
@@ -58,6 +62,7 @@ export async function scanMarkdown(source:ScanSource,catalog:ScanCatalog,indexFo
     }catch{result.blocked.push({path,reason:"read-or-index-failure"});}
   }
   for(const entry of entries){
+    if(++scanned%512===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
     if(excludedPath(entry.path,configDir)){result.excluded.push(entry);continue;}
     if(!entry.path.toLowerCase().endsWith(".md")){result.blocked.push({path:entry.path,reason:"unsupported-type"});continue;}
     if(!candidates.has(collisionKey(entry.path,configDir))){
