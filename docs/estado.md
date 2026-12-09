@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- **Compatibilidad de nombres pendiente:** `validatePath` acepta el nombre sintético formado por 86 caracteres `界` y `.md` (89 unidades UTF-16, 261 bytes UTF-8). En esta Mac se pudo crear un componente de 258 bytes; un contenedor Linux aislado aceptó 255 bytes y rechazó 258 en `/tmp`. Por tanto, una ruta admitida y creada en una plataforma puede no materializarse en otra. La prueba no cubre todos los sistemas de archivos ni dispositivos. No endurecer sin más el validador compartido: los nombres ya cifrados o catalogados necesitan seguir siendo legibles para recuperación; falta diseñar la prevención de nuevas rutas incompatibles y una resolución recuperable para las existentes.
+
 - La revisión experimental de carpetas vuelve a comprobar la cola, cancelación y base antes de confirmar el cursor. Una prueba introduce una operación local durante la aplicación y comprueba que la revisión y la operación quedan pendientes; pasaron 566 pruebas del complemento, tipos y compilación. Los metadatos ya aplicados no se revierten, la comprobación no reemplaza la exclusión entre procesos y la función sigue desactivada en el producto.
 
 - Los scripts de integración de PostgreSQL y restauración informan como fallo la limpieza incompleta de sus proyectos temporales y preservan un error previo. Las pruebas simulan fallos de retirada; no garantizan que Docker pueda limpiar recursos tras una interrupción forzada del sistema.
