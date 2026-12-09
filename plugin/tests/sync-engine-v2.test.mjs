@@ -1,3 +1,4 @@
+import { NetworkError } from "../src/retry.ts";
 import test from "node:test";
 import { withVaultOperation } from "../src/vault-operation-lease.ts";
 import { KeySession } from "../src/key-session.ts";
@@ -129,15 +130,15 @@ test("v2 cycle uploads files, verifies their bases and resumes incremental sync"
 test("v2 content edits use the vault cursor and retry a lost acknowledgement",async()=>{
   const f=await fixture();f.files.set("note.md","base");await syncV2(f.options);f.files.set("note.md","edited");
   const submit=f.transport.submitConditional;let lost=true,cutSeen;
-  f.transport.submitConditional=async(op,cut)=>{cutSeen=cut;const result=await submit(op,cut);if(lost){lost=false;throw new TypeError("lost acknowledgement");}return result;};
-  await assert.rejects(syncV2(f.options),/lost acknowledgement/);assert.equal(cutSeen,"1");assert.equal(f.revisions.length,2);
+  f.transport.submitConditional=async(op,cut)=>{cutSeen=cut;const result=await submit(op,cut);if(lost){lost=false;throw new NetworkError();}return result;};
+  await assert.rejects(syncV2(f.options),/Network request failed/);assert.equal(cutSeen,"1");assert.equal(f.revisions.length,2);
   const journal=()=>OperationJournal.load(f.storage(`out-${suffix}`));assert.equal((await (await journal()).pending()).length,1);
   await syncV2(f.options);assert.equal(f.revisions.length,2);assert.deepEqual(await (await journal()).pending(),[]);assert.equal(f.files.get("note.md"),"edited");
 });
 test("v2 refuses to upload when the server cursor is behind the local journal",async()=>{
   const f=await fixture();f.files.set("note.md","base");await syncV2(f.options);f.files.set("note.md","second");await syncV2(f.options);
-  assert.equal(f.revisions.length,2);f.transport.requireSyncCapabilities=async()=>{throw new TypeError("offline");};f.files.set("note.md","local after rollback");
-  await assert.rejects(syncV2(f.options),/offline/);f.revisions.pop();f.transport.requireSyncCapabilities=async()=>{};
+  assert.equal(f.revisions.length,2);f.transport.requireSyncCapabilities=async()=>{throw new NetworkError();};f.files.set("note.md","local after rollback");
+  await assert.rejects(syncV2(f.options),/Network request failed/);f.revisions.pop();f.transport.requireSyncCapabilities=async()=>{};
   await assert.rejects(syncV2(f.options),/Server cursor is behind/);
   const pending=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();
   assert.equal(pending.length,1);assert.equal(pending[0].baseRevision,"2");assert.equal(f.revisions.length,1);assert.equal(f.files.get("note.md"),"local after rollback");
@@ -147,7 +148,7 @@ test("v2 detects a changed snapshot cut even after later revisions",async()=>{
   const initial=await sealPendingEnvelope(content,{vaultId:vault,fileId:id,operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"note.md","content":"base"}'),{deviceId:device,payloadFormat:1});
   await f.transport.submit(initial);await syncV2(f.options);f.files.set("note.md","second");await syncV2(f.options);
   assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot().cursor,"2");
-  f.files.set("note.md","offline edit");f.transport.requireSyncCapabilities=async()=>{throw new TypeError("offline");};await assert.rejects(syncV2(f.options),/offline/);
+  f.files.set("note.md","offline edit");f.transport.requireSyncCapabilities=async()=>{throw new NetworkError();};await assert.rejects(syncV2(f.options),/Network request failed/);
   const before=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();assert.equal(before.length,1);
   f.revisions[0]={...f.revisions[0],operation_id:crypto.randomUUID()};f.transport.requireSyncCapabilities=async()=>{};
   await assert.rejects(syncV2(f.options),/differs from snapshot cut/);
@@ -313,8 +314,8 @@ test("v2 cycle reads authenticated historical files and stages historical folder
 
 test("offline initial creation still checks server collisions after restart",async()=>{
   const f=await fixture();f.files.set("note.md","local");let calls=0;
-  f.transport.requireSyncCapabilities=async()=>{if(++calls===2)throw new TypeError("synthetic offline");};
-  await assert.rejects(syncV2(f.options),/offline/);
+  f.transport.requireSyncCapabilities=async()=>{if(++calls===2)throw new NetworkError();};
+  await assert.rejects(syncV2(f.options),/Network request failed/);
   const downloads=await DownloadJournal.loadV2(f.storage(`in-${suffix}`)),queued=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();
   assert.equal(downloads.requiresInitialInventory(),true);assert.equal(queued.length,1);
   const content=await f.key(device,"content"),remote=await sealPendingEnvelope(content,{vaultId:vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"note.md","content":"remote"}'),{deviceId:device,payloadFormat:1});
@@ -326,8 +327,8 @@ test("offline initial creation still checks server collisions after restart",asy
 
 test("established v2 vault stages offline work and checks new paths again on reconnect",async()=>{
   const f=await fixture();await syncV2(f.options);f.files.set("note.md","local");
-  f.transport.requireSyncCapabilities=async()=>{throw new TypeError("synthetic offline");};
-  await assert.rejects(syncV2(f.options),/offline/);
+  f.transport.requireSyncCapabilities=async()=>{throw new NetworkError();};
+  await assert.rejects(syncV2(f.options),/Network request failed/);
   const queued=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();assert.equal(queued.length,1);assert.equal(queued[0].protocolVersion,2);
   const content=await f.key(device,"content"),remote=await sealPendingEnvelope(content,{vaultId:vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"note.md","content":"remote"}'),{deviceId:device,payloadFormat:1});
   await f.transport.submit(remote);f.transport.requireSyncCapabilities=async()=>{};
@@ -349,8 +350,8 @@ test("v2 keeps the queued creation when another device writes after its inventor
 test("v2 retries a committed conditional creation after a lost acknowledgement",async()=>{
   const f=await fixture();await syncV2(f.options);f.files.set("note.md","local");
   const conditional=f.transport.submitConditional;let lost=true;
-  f.transport.submitConditional=async(op,cut)=>{const cursor=await conditional(op,cut);if(lost){lost=false;throw new TypeError("synthetic lost acknowledgement");}return cursor;};
-  await assert.rejects(syncV2(f.options),/lost acknowledgement/);
+  f.transport.submitConditional=async(op,cut)=>{const cursor=await conditional(op,cut);if(lost){lost=false;throw new NetworkError();}return cursor;};
+  await assert.rejects(syncV2(f.options),/Network request failed/);
   const pending=await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending();assert.equal(pending.length,1);assert.equal(f.revisions.length,1);
   await syncV2(f.options);assert.equal(f.revisions.length,1);assert.deepEqual(await (await OperationJournal.load(f.storage(`out-${suffix}`))).pending(),[]);
   assert.equal((await DownloadJournal.loadV2(f.storage(`in-${suffix}`))).snapshot().cursor,"1");assert.equal(f.files.get("note.md"),"local");
@@ -384,8 +385,8 @@ test("v2 submits an explicit deletion with a vault cursor precondition",async()=
 });
 
 test("offline work cannot establish v2 from an absent or legacy journal",async()=>{
-  const f=await fixture();f.files.set("note.md","local");f.transport.requireSyncCapabilities=async()=>{throw new TypeError("synthetic offline");};
-  await assert.rejects(syncV2(f.options),/offline/);assert.equal(f.storage(`out-${suffix}`).data,null);assert.equal(f.storage(`in-${suffix}`).data,null);
+  const f=await fixture();f.files.set("note.md","local");f.transport.requireSyncCapabilities=async()=>{throw new NetworkError();};
+  await assert.rejects(syncV2(f.options),/Network request failed/);assert.equal(f.storage(`out-${suffix}`).data,null);assert.equal(f.storage(`in-${suffix}`).data,null);
   f.storage(`in-${suffix}`).data=JSON.stringify({version:1,cursor:"0",inflight:null});
   await assert.rejects(syncV2(f.options),/not established/);assert.equal(f.storage(`out-${suffix}`).data,null);
   assert.equal(JSON.parse(f.storage(`in-${suffix}`).data).version,1);

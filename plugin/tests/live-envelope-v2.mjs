@@ -1,3 +1,4 @@
+import { NetworkError } from "../src/retry.ts";
 // Isolated interoperability fixture; never uses a real vault or key.
 import assert from "node:assert/strict";
 import { sealFolderOperationV2,openFolderOperationV2 } from "../src/folder-operation.ts";
@@ -211,8 +212,8 @@ const racePending=await (await OperationJournal.load(raceStorage(`out-${suffix}`
 assert.equal(raceCut,"7");assert.equal(rejectedStale,true);assert.equal(racePending.length,1);assert.equal(raceFiles.get("race.md"),"local race");assert.equal((await transport.revision("8")).operation_id,concurrent.operationId);
 
 engineFiles.set("offline.md","local offline");
-const disconnected={requireSyncCapabilities:async()=>{throw new TypeError("synthetic offline");},cancelOperation:id=>transport.cancelOperation(id),snapshot:(cut,after)=>transport.snapshot(cut,after),revision:id=>transport.revision(id),changes:after=>transport.changes(after),submit:item=>transport.submit(item)};
-await assert.rejects(syncV2({...engineOptions,transport:disconnected}),/offline/);
+const disconnected={requireSyncCapabilities:async()=>{throw new NetworkError();},cancelOperation:id=>transport.cancelOperation(id),snapshot:(cut,after)=>transport.snapshot(cut,after),revision:id=>transport.revision(id),changes:after=>transport.changes(after),submit:item=>transport.submit(item)};
+await assert.rejects(syncV2({...engineOptions,transport:disconnected}),/Network request failed/);
 const pendingOffline=await (await OperationJournal.load(engineStorage(`out-${suffix}`))).pending();assert.equal(pendingOffline.length,1);
 const competing=await sealPendingEnvelope(key,{vaultId:vault,fileId:crypto.randomUUID(),operationId:crypto.randomUUID(),baseRevision:"0",kind:"put"},new TextEncoder().encode('{"version":1,"path":"offline.md","content":"remote offline"}'),{deviceId:device,payloadFormat:1});
 assert.equal(await transport.submitConditional(competing,"8"),"9");

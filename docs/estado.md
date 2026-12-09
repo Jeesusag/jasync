@@ -2,7 +2,9 @@
 
 Jasync sigue siendo experimental. No usar bóvedas reales ni exponer el servidor públicamente.
 
-El objetivo integral está activo nuevamente. El estado anterior y los ensayos físicos se encuentran en [continuación del 10 de diciembre](retomar-2026-12-10.md); la comprobación posterior del entorno está en [reanudación](reanudacion-2026-12-09.md). Los cambios se guardan solo en commits locales; no hacer push.
+El objetivo integral está activo nuevamente. El estado anterior y los ensayos físicos se encuentran en [continuación del 10 de diciembre](retomar-2026-12-10.md); la comprobación posterior del entorno está en [reanudación](reanudacion-2026-12-09.md). El usuario autorizó subir los cambios cuando sean necesarios para continuar, como al actualizar el servidor; no subir por cada avance. Esa instrucción sustituye la prohibición anterior de push citada en documentos históricos.
+
+- El reintento automático distingue errores de red identificados en `fetch` y lectura de la respuesta de errores locales: un `TypeError` o `AbortError` surgido fuera de ese límite detiene el ciclo y no activa la preparación sin conexión. Las respuestas HTTP temporales siguen admitiendo reintento. Las pruebas simulan errores locales, desconexión y respuesta interrumpida; `fetch` no distingue entre problemas de red, TLS, CORS o redirección, y aún faltan pruebas en dispositivos físicos.
 
 - Al comparar un adjunto con su base, el cliente genera y compara Base64 en bloques en vez de crear una segunda cadena completa; al preparar un adjunto sin cambios también evita serializar el contenido. Las pruebas comparan límites de bloques, relleno y diferencias en distintos puntos. La comparación es síncrona y aún se mantienen el archivo y la base completos en memoria; faltan mediciones de pico, consumo y capacidad de respuesta en dispositivos móviles.
 

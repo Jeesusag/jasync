@@ -1,3 +1,4 @@
+import { NetworkError } from "../src/retry.ts";
 // Synthetic Node integration harness. No Obsidian vault or real data is used.
 import assert from "node:assert/strict";
 import { seal,open } from "../src/crypto.ts";
@@ -193,19 +194,19 @@ assert.equal(syncVault.files.get(backup),"remote concurrent edit");assert.equal(
 await syncMarkdown(syncOptions);assert.equal((await second.history(third.file_id))[0].cursor,"9");
 // Offline work survives reconstruction and preserves later edits to the same note.
 syncVault.files.set("offline-synthetic.md","offline first edit");
-const offlineTransport={requireSyncCapabilities:async()=>{throw new TypeError("network unavailable");},changes:async()=>{throw new TypeError("network unavailable");},submit:async()=>{throw new TypeError("network unavailable");}};
-await assert.rejects(syncMarkdown({...syncOptions,transport:offlineTransport}),/network unavailable/);
+const offlineTransport={requireSyncCapabilities:async()=>{throw new NetworkError();},changes:async()=>{throw new NetworkError();},submit:async()=>{throw new NetworkError();}};
+await assert.rejects(syncMarkdown({...syncOptions,transport:offlineTransport}),/Network request failed/);
 const queueStore=stateFor(`out-${link.deviceId.replace(/-/g,"")}`);
 let offlineQueue=await OperationJournal.load(queueStore);const [offlineOp]=await offlineQueue.pending();assert.ok(offlineOp);
 assert.ok(!queueStore.data.includes("offline first edit"));assert.ok(!queueStore.data.includes("offline-synthetic.md"));
 syncVault.files.set("offline-synthetic.md","offline later edit");
-await assert.rejects(syncMarkdown({...syncOptions,transport:offlineTransport}),/network unavailable/);
+await assert.rejects(syncMarkdown({...syncOptions,transport:offlineTransport}),/Network request failed/);
 offlineQueue=await OperationJournal.load(queueStore);assert.equal((await offlineQueue.pending()).length,1);
 await syncMarkdown(syncOptions);assert.equal((await second.history(offlineOp.fileId))[0].cursor,"11");
 assert.equal(syncVault.files.get("offline-synthetic.md"),"offline later edit");
 // A pending offline edit and a newer server edit both survive reconciliation.
 syncVault.files.set("offline-synthetic.md","queued conflict version");
-await assert.rejects(syncMarkdown({...syncOptions,transport:offlineTransport}),/network unavailable/);
+await assert.rejects(syncMarkdown({...syncOptions,transport:offlineTransport}),/Network request failed/);
 syncVault.files.set("offline-synthetic.md","newer unsent local version");
 const offlineConflict={vaultId:vault,fileId:offlineOp.fileId,operationId:crypto.randomUUID(),baseRevision:"11",kind:"put"};
 const remoteOffline=await seal(key,offlineConflict,new TextEncoder().encode(JSON.stringify({version:1,path:"offline-synthetic.md",content:"remote offline conflict"})));

@@ -1,3 +1,4 @@
+import { NetworkError } from "../src/retry.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SyncCycle } from "../src/sync-cycle.ts";
@@ -14,8 +15,12 @@ test("download conflict stops local changes and allows a later retry",async()=>{
   await assert.rejects(cycle.run(),/conflict/);assert.deepEqual(calls,["upload","download"]);fail=false;await cycle.run();assert.deepEqual(calls,["upload","download","upload","download","queue","upload","download"]);
 });
 test("offline changes are queued before reporting the network failure",async()=>{
-  const calls=[];const cycle=new SyncCycle({upload:async()=>{calls.push("upload");},download:async()=>{calls.push("download");throw new TypeError("network unavailable");},queueLocal:async()=>{calls.push("queue");}});
-  await assert.rejects(cycle.run(),/network unavailable/);assert.deepEqual(calls,["upload","download","queue"]);
+  const calls=[];const cycle=new SyncCycle({upload:async()=>{calls.push("upload");},download:async()=>{calls.push("download");throw new NetworkError();},queueLocal:async()=>{calls.push("queue");}});
+  await assert.rejects(cycle.run(),/Network request failed/);assert.deepEqual(calls,["upload","download","queue"]);
+});
+test("a local TypeError never triggers offline staging",async()=>{
+  const calls=[],cycle=new SyncCycle({upload:async()=>{calls.push("upload");throw new TypeError("bad local state");},download:async()=>{calls.push("download");},queueLocal:async()=>{calls.push("queue");}});
+  await assert.rejects(cycle.run(),/bad local state/);assert.deepEqual(calls,["upload"]);
 });
 test("a conflict on the newly queued upload stages the remote revision",async()=>{
   const calls=[];let uploads=0;const cycle=new SyncCycle({upload:async()=>{calls.push("upload");if(++uploads===2)throw new RevisionConflictError();},download:async()=>{calls.push("download");},queueLocal:async()=>{calls.push("queue");}});

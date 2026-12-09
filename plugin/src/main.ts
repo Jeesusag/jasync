@@ -6,7 +6,8 @@ import { applyMarkdown, LocalConflict } from "./apply-markdown";
 import { ObsidianMarkdownVault } from "./obsidian-vault";
 import { LinkCoordinator, type DeviceLink } from "./link";
 import type { RetryPairingView } from "./retry-pairing-journal";
-import { Transport, type Requester } from "./transport";
+import { Transport } from "./transport";
+import { strictRequester } from "./network-request";
 import { PairingSettings } from "./pairing-settings";
 import { KeySession } from "./key-session";
 import { runSyntheticProbe } from "./synthetic-probe";
@@ -45,21 +46,6 @@ function sameSettings(value:unknown,link:DeviceLink,autoSync:boolean,attachments
   const saved=value as Record<string,unknown>,actual=saved.deviceLink;
   return Object.keys(saved).sort().join(",")==="attachmentsEnabled,autoSync,deviceLink,version" && saved.version===1 && saved.autoSync===autoSync && saved.attachmentsEnabled===attachmentsEnabled && validLink(actual) && actual.serverUrl===link.serverUrl && actual.vaultId===link.vaultId && actual.deviceId===link.deviceId && actual.secretId===link.secretId;
 }
-
-// Fetch refuses redirects before credentials can be forwarded to another origin.
-// It uses browser CORS; Obsidian requestUrl does not expose a redirect policy.
-const strictRequester:Requester=async request=>{
-  const controller=new AbortController(),timer=globalThis.setTimeout(()=>controller.abort(),120000);
-  try {
-    const response=await fetch(request.url,{method:request.method,headers:request.headers,body:request.body,redirect:"error",credentials:"omit",cache:"no-store",signal:controller.signal});
-    if(!response.body)return {status:response.status,text:""};
-    const reader=response.body.getReader(),parts:Uint8Array[]=[];let size=0;
-    try { while(true){const chunk=await reader.read();if(chunk.done)break;size+=chunk.value.byteLength;if(size>35_010_000){await reader.cancel();throw new Error("Response too large");}parts.push(chunk.value);} }
-    finally { reader.releaseLock(); }
-    const bytes=new Uint8Array(size);let offset=0;for(const part of parts){bytes.set(part,offset);offset+=part.byteLength;}
-    return {status:response.status,text:new TextDecoder().decode(bytes)};
-  } finally { globalThis.clearTimeout(timer); }
-};
 
 /** This command only exercises Web Crypto with synthetic in-memory bytes. */
 async function checkCrypto(): Promise<void> {
