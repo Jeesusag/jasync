@@ -39,3 +39,16 @@ test("a socket that throws while closing still schedules a retry",async()=>{
   const live=new LiveNotifications({eventTicket:async()=>"ticket",eventURL:()=>"wss://example.test/events"},()=>socket,()=>{},()=>assert.fail("unexpected fatal"),(fn,delay)=>{callbacks.push({fn,delay});return callbacks.length;},()=>{},()=>0.5);
   live.start();await tick();callbacks[0].fn();assert.equal(callbacks[1].delay,1000);live.stop();
 });
+test("handshake timeout and socket failures retry even if close never emits an event",async()=>{
+  for(const failure of ["timeout","error","invalid","send"]){
+    const callbacks=[],sockets=[];let hints=0;
+    const live=new LiveNotifications({eventTicket:async()=>"ticket",eventURL:()=>"wss://example.test/events"},()=>{
+      const socket=new Socket();socket.close=()=>{socket.closed=true;};if(failure==="send")socket.send=()=>{throw new Error("send failed");};sockets.push(socket);return socket;
+    },()=>hints++,()=>assert.fail("unexpected fatal"),(fn,delay)=>{callbacks.push({fn,delay});return callbacks.length;},()=>{},()=>0.5);
+    live.start();await tick();const first=sockets[0],staleClose=first.onclose;
+    if(failure==="timeout")callbacks[0].fn();else if(failure==="error")first.onerror({});else if(failure==="send")first.onopen({});else first.onmessage({data:"invalid"});
+    assert.equal(first.closed,true);assert.equal(callbacks[1].delay,1000);callbacks[1].fn();await tick();assert.equal(sockets.length,2);
+    staleClose({});first.onmessage({data:'{"type":"changed"}'});assert.equal(hints,0);assert.equal(callbacks.length,3);
+    live.stop();
+  }
+});

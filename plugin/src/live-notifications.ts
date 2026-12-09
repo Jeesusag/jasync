@@ -44,27 +44,33 @@ export class LiveNotifications {
       let ticket:string|null=await this.transport.eventTicket();
       if(!this.running || generation!==this.generation)return;
       const socket=this.create(this.transport.eventURL());this.socket=socket;
+      const retire=(code?:number,reason?:string)=>{
+        ticket=null;if(this.socket!==socket)return;
+        this.clearHandshake();this.socket=null;
+        try{socket.close(code,reason);}catch{/* Retry even if close fails. */}
+        this.retry(generation);
+      };
       const handshakeGeneration=++this.handshakeGeneration,timer=this.setTimer(()=>{
         if(this.handshakeGeneration!==handshakeGeneration || this.handshakeTimer!==timer)return;
         this.handshakeTimer=null;
         if(this.running && generation===this.generation && this.socket===socket){
-          try{socket.close();}catch{ticket=null;this.socket=null;this.retry(generation);}
+          retire();
         }
       },10000);
       this.handshakeTimer=timer;
       socket.onopen=()=>{
         if(!this.running || generation!==this.generation || this.socket!==socket || ticket===null){socket.close();return;}
-        try{socket.send(JSON.stringify({ticket}));ticket=null;}catch{ticket=null;socket.close();}
+        try{socket.send(JSON.stringify({ticket}));ticket=null;}catch{retire();}
       };
       socket.onmessage=event=>{
         if(!this.running || generation!==this.generation || this.socket!==socket)return;
-        if(typeof event.data!=="string" || event.data.length>128){socket.close(1008,"invalid notification");return;}
-        let value:unknown;try{value=JSON.parse(event.data);}catch{socket.close(1008,"invalid notification");return;}
-        if(!value || typeof value!=="object" || Array.isArray(value) || Object.keys(value).join(",")!=="type" || !["ready","changed"].includes((value as {type?:string}).type??"")){socket.close(1008,"invalid notification");return;}
+        if(typeof event.data!=="string" || event.data.length>128){retire(1008,"invalid notification");return;}
+        let value:unknown;try{value=JSON.parse(event.data);}catch{retire(1008,"invalid notification");return;}
+        if(!value || typeof value!=="object" || Array.isArray(value) || Object.keys(value).join(",")!=="type" || !["ready","changed"].includes((value as {type?:string}).type??"")){retire(1008,"invalid notification");return;}
         if((value as {type:string}).type==="ready"){this.clearHandshake();this.failures=0;}
         this.hint();
       };
-      socket.onerror=()=>socket.close();
+      socket.onerror=()=>retire();
       socket.onclose=()=>{ticket=null;if(this.socket!==socket)return;this.clearHandshake();this.socket=null;this.retry(generation);};
     }catch(error){
       if(!this.running || generation!==this.generation)return;
