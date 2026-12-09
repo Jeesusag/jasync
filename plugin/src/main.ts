@@ -11,9 +11,9 @@ import { strictRequester } from "./network-request";
 import { PairingSettings } from "./pairing-settings";
 import { KeySession } from "./key-session";
 import { runSyntheticProbe } from "./synthetic-probe";
-import { syncMarkdown } from "./sync-engine";
 import type { SyncEngineOptions } from "./sync-engine";
 import { preserveLocalConflict } from "./resolve-conflict";
+import { syncWithConflictCopies } from "./sync-conflict-cycle";
 import { retryableSyncError,syncFailureStatus } from "./retry";
 import { LocalScanReviewError,localScanIssueLabel,localScanReviewMessage } from "./local-scan-review";
 import { readSyncTime,recordSyncTime } from "./sync-time";
@@ -538,7 +538,7 @@ export default class JasyncPlugin extends Plugin {
     try{
       await this.lockedWrites;await this.loadObservedPaths();await this.observedWrites;
       if(this.observedFault)throw new Error("El diario de rutas requiere recuperación");
-      await syncMarkdown(this.syncOptions());
+      await syncWithConflictCopies(this.syncOptions(),copies=>{new Notice(`Jasync: conflicto conservado en ${copies}. Revisa las versiones.`,20000);});
       if(this.settingsFault)throw new Error("La configuración requiere revisión y recarga");
       this.autoPaused=this.observedBlocked;const finishedAt=new Date();
       try{

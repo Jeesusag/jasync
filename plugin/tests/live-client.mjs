@@ -24,6 +24,7 @@ import { syncMarkdown } from "../src/sync-engine.ts";
 import { bootstrapSnapshot } from "../src/snapshot-bootstrap.ts";
 import { decryptMarkdownRevision } from "../src/apply-revision.ts";
 import { preserveLocalConflict } from "../src/resolve-conflict.ts";
+import { syncWithConflictCopies } from "../src/sync-conflict-cycle.ts";
 import { listNoteHistory,restoreLocalMarkdown } from "../src/restore-local.ts";
 import { enqueueExplicitPathChange } from "../src/local-path-operation.ts";
 import { preparePathReview } from "../src/review-path-operation.ts";
@@ -216,9 +217,13 @@ const conflictEnvelope=await seal(key,conflictContext,conflictBytes);
 await transport.submit({operationId:conflictContext.operationId,fileId:third.file_id,baseRevision:"5",kind:"put",protocolVersion:1,nonce:b64(conflictEnvelope.nonce),ciphertext:b64(conflictEnvelope.ciphertext)});
 syncVault.files.set("third-synthetic.md","local concurrent edit");
 await assert.rejects(syncMarkdown(syncOptions));assert.equal(syncVault.files.get("third-synthetic.md"),"local concurrent edit");
-const copy=await preserveLocalConflict(syncOptions);
+const unableToCopy={allPaths:()=>syncVault.allPaths(),createText:async()=>{throw new Error("disk full");},processText:(path,fn)=>syncVault.processText(path,fn)};
+await assert.rejects(syncWithConflictCopies({...syncOptions,vault:unableToCopy},()=>assert.fail("unexpected preservation")),/disk full/);
+assert.equal(syncVault.files.get("third-synthetic.md"),"local concurrent edit");
+const copies=[];await syncWithConflictCopies(syncOptions,copy=>copies.push(copy));
+assert.equal(copies.length,1);const copy=copies[0];
 assert.equal(syncVault.files.get(copy),"local concurrent edit");assert.equal(syncVault.files.get("third-synthetic.md"),"remote concurrent edit");
-await syncMarkdown(syncOptions);assert.equal(syncVault.files.get(copy),"local concurrent edit");
+assert.equal(syncVault.files.get(copy),"local concurrent edit");
 assert.deepEqual(await listNoteHistory(syncOptions,"third-synthetic.md"),["6","5"]);
 syncVault.files.set("third-synthetic.md","unsynchronized human edit");
 await assert.rejects(restoreLocalMarkdown(syncOptions,"third-synthetic.md","5"),/unsynchronized/);
@@ -264,8 +269,8 @@ assert.equal(crashVault.files.get("offline-synthetic.md"),"newer unsent local ve
 assert.ok([...crashVault.files.values()].includes("queued conflict version"));
 crashVault.processText=originalProcess;await preserveLocalConflict(crashOptions);
 assert.equal(crashVault.files.get("offline-synthetic.md"),"remote offline conflict");
-const preserved=(await preserveLocalConflict(syncOptions)).split(", ");
-assert.equal(syncVault.files.get(preserved[0]),"queued conflict version");assert.equal(syncVault.files.get(preserved[1]),"newer unsent local version");
+const preserved=[];await syncWithConflictCopies(syncOptions,copies=>preserved.push(...copies.split(", ")));
+assert.equal(preserved.length,2);assert.equal(syncVault.files.get(preserved[0]),"queued conflict version");assert.equal(syncVault.files.get(preserved[1]),"newer unsent local version");
 assert.equal(syncVault.files.get("offline-synthetic.md"),"remote offline conflict");await syncMarkdown(syncOptions);
 // Exercise path-operation encoding, server transactions, and recovery through
 // the actual HTTP API and PostgreSQL using two synthetic client vaults.

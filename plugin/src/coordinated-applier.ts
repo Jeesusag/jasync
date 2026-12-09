@@ -5,6 +5,10 @@ import type { RevisionApplier } from "./download";
 import type { UploadCommitter } from "./upload";
 import { claimOperationJournal } from "./operation-journal-lease.ts";
 
+export class PendingRevisionConflict extends Error {
+  constructor(){super("Local operation conflicts with remote revision");this.name="PendingRevisionConflict";}
+}
+
 /** Caller must serialize local enqueue and remote application per vault. */
 export class CoordinatedApplier<T extends CompatibleRevision=RemoteRevision> implements RevisionApplier<T> {
   private readonly inner:RevisionApplier<T>;private readonly journal:OperationJournal;
@@ -22,7 +26,7 @@ export class CoordinatedApplier<T extends CompatibleRevision=RemoteRevision> imp
         // discard or advance a pending operation.
         if(BigInt(revision.cursor)<=BigInt(pending.baseRevision)){await this.inner.apply({...revision});await checkCancellation();return;}
         const same=revision.device_id===this.deviceId && revision.operation_id===pending.operationId && revision.base_revision===pending.baseRevision && revision.kind===pending.kind && revision.protocol_version===pending.protocolVersion && (revision.protocol_version===1 || (pending.protocolVersion===2 && revision.payload_format===pending.payloadFormat)) && revision.nonce===pending.nonce && revision.ciphertext===pending.ciphertext;
-        if(!same || !this.committer)throw new Error("Local operation conflicts with remote revision");
+        if(!same || !this.committer)throw new PendingRevisionConflict();
         // This is our own durable server revision after a lost ACK. Authenticate
         // and persist the base before clearing the local operation.
         await this.committer.commit(pending,revision.cursor);
