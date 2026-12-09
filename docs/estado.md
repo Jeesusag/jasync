@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- Medición sintética local en macOS ARM64 con Node 26.13.0: cinco ejecuciones después de calentamiento dieron una mediana de 0,86 ms para comprobar 8 MiB ASCII por fragmentos frente a 0,27 ms codificando todo, y 2,52 ms frente a 2,71 ms para 6 MiB UTF-8 mixtos. Solo mide la comprobación de tamaño en un proceso de escritorio con recolección entre muestras; no mide memoria máxima, ciclo completo, Obsidian ni móviles y no fija tamaños oficialmente soportados.
+
 - El instalador HTTPS informa por separado fallos de lectura o vencimiento, cadena, nombre y clave sin mostrar la salida privada de OpenSSL; la primera causa detectada puede ocultar otras. Pruebas sintéticas cubren cadena incompleta, nombre incorrecto, clave distinta y prioridad del fallo de vencimiento; pasaron 31 pruebas Python. El certificado real sigue pendiente de diagnóstico.
 
 - La activación HTTPS en Ubuntu se detuvo en la validación del certificado antes de modificar el archivo Nginx; la salida no distingue entre cadena, nombre, vigencia o clave. El usuario debe consultar los datos públicos y la verificación de cadena antes de reintentar. La API y la ruta local se habían comprobado previamente; HTTPS y acceso de dispositivos siguen sin verificar.
