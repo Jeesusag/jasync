@@ -14,6 +14,7 @@ import { applyPendingFolderReview } from "../src/review-pending-folder.ts";
 import { ObservedPathJournal } from "../src/observed-path-journal.ts";
 import { LockedPathGuard } from "../src/locked-path-guard.ts";
 import { enqueueReviewedFolderOperation } from "../src/local-folder-operation.ts";
+import { inspectFolderCreationCollision } from "../src/folder-collision-review.ts";
 import { FolderOutgoingCommitter } from "../src/folder-outgoing-committer.ts";
 import { MixedOutgoingCommitter } from "../src/mixed-outgoing-committer.ts";
 import { enqueueLocalMarkdown } from "../src/local-upload.ts";
@@ -242,4 +243,7 @@ const folderRaceUploader=new Uploader(folderRaceQueue,{submit:async item=>{
 await assert.rejects(folderRaceUploader.flush(),RevisionConflictError);
 assert.equal(folderRaceStale,true);assert.deepEqual(await folderRaceQueue.pending(),[localFolder]);assert.equal((await transport.revision("10")).operation_id,remoteFolder.operationId);
 await assert.rejects(folderRaceUploader.flush(),/colisión inicial/);
+assert.deepEqual(await folderRaceQueue.pending(),[localFolder]);assert.deepEqual(await transport.changes("10"),[]);
+const folderCollisionReview=await inspectFolderCreationCollision({vaultId:vault,deviceId:device,path:"race-folder",catalog:folderRaceCatalog,journal:folderRaceQueue,contentKey:key,transport,keyFor:async id=>id===device2?key2:key,isActive:()=>true});
+assert.deepEqual(folderCollisionReview,{localId:localFolder.fileId,localPath:"race-folder",operationId:localFolder.operationId,remoteId:remoteFolder.fileId,remotePath:"race-folder",remoteKind:"folder",remoteCursor:"10"});
 assert.deepEqual(await folderRaceQueue.pending(),[localFolder]);assert.deepEqual(await transport.changes("10"),[]);
