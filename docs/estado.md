@@ -4,6 +4,8 @@
 
 - Dos preflights adicionales a ese servidor, con `http://localhost` y `null`, también recibieron HTTP 403. Son orígenes de prueba y no identifican el que usa Obsidian. En la Mac se generó `plugin/dist/jasync` desde el código local y se comprobaron sus tres checksums; el paquete es experimental, no se ha instalado ni se han modificado las vinculaciones existentes.
 
+- La ruta temporal de la bóveda sintética anterior (`/private/tmp/jasync-obsidian-jIARk6`) ya no existe. Se preparó otra bóveda sintética independiente en `/private/tmp/jasync-lan-prueba-vr8gjr8t`, con una nota ficticia y los tres archivos del complemento verificados contra el paquete local; no contiene configuración de vínculo y requiere activación explícita. También es temporal: puede desaparecer. No se han modificado el almacén de secretos ni el intento pendiente de Android; la aparición del complemento en Obsidian aún debe confirmarse.
+
 - El aviso de una vinculación fallida sugiere revisar conexión, certificado y origen permitido sin atribuir una causa concreta ni mostrar el error interno; conserva la indicación de revisar cualquier vínculo pendiente. Una prueba de interfaz simulada verificó el aviso y que no incluya detalles del error. Pasaron 499 pruebas, tipos, compilación y comprobación de checksums del paquete; falta probar la interfaz y el origen real en Obsidian.
 
 - La interfaz simulada de la recuperación de colisiones comprobó que el botón registra la ruta original y la copia confirmada, rechaza una sesión cerrada y advierte que la operación podría estar en cola tras un error. Esta prueba usa dependencias simuladas; la interacción y el ciclo de vida reales de Obsidian siguen pendientes de verificación.
