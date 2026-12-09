@@ -35,3 +35,8 @@ test("invalid or incomplete source listings never authorize a path",async()=>{
   await assert.rejects(verifyResolvedFolderPath({listEntries:async()=>{throw new Error("read failed");}},remove("old")),/read failed/);
   await assert.rejects(verifyResolvedFolderPath(source([folder(".obsidian/private")]),create(".obsidian/private")),/Excluded/);
 });
+test("folder review retains the requested operation while listing paths",async()=>{
+  let release,entered;const gate=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{entered=resolve;});
+  const operation=create("original"),result=verifyResolvedFolderPath({listEntries:async()=>{entered();await gate;return [folder("original")];}},operation);
+  await started;operation.path="other";release();await result;
+});

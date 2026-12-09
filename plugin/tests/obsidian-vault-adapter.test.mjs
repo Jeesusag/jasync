@@ -30,6 +30,12 @@ test("Obsidian adapter rejects a binary moved while reading",async()=>{
   const api={getAbstractFileByPath:()=>file,readBinary:async()=>{file.path="moved.pdf";return Uint8Array.of(1).buffer;}};
   await assert.rejects(new ObsidianMarkdownVault(api).readBinary("a.pdf"),/moved/);
 });
+test("Obsidian adapter captures binary bytes before preparing parent folders",async()=>{
+  let release,entered,saved;const gate=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{entered=resolve;}),files=new Map();
+  const api={getAbstractFileByPath:path=>files.get(path)??null,createFolder:async path=>{entered();await gate;files.set(path,new TFolder(path));},createBinary:async(_path,bytes)=>{saved=new Uint8Array(bytes);}};
+  const input=Uint8Array.of(1,2,3),pending=new ObsidianMarkdownVault(api).createBinary("nested/file.pdf",input);
+  await started;input.fill(9);release();await pending;assert.deepEqual(saved,Uint8Array.of(1,2,3));
+});
 test("Obsidian adapter rejects a replaced parent while preparing nested files",async()=>{
   for(const mode of ["text","binary"]){
     const parent=new TFolder("parent"),files=new Map([["parent",parent]]);let created=false;

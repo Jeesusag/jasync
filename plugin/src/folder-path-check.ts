@@ -9,7 +9,8 @@ export interface FolderPathSource{listEntries():Promise<FolderPathEntry[]>;}
 /** Verify the local result of an explicitly reviewed operation. This is a
  * read-only check, not authorization to delete, move, merge or create data.
  * The caller must separately reconcile contents, catalog and durable intent. */
-export async function verifyResolvedFolderPath(source:FolderPathSource,operation:FolderOperation,configDir=".obsidian",requireEmpty=false):Promise<void>{
+export async function verifyResolvedFolderPath(source:FolderPathSource,input:FolderOperation,configDir=".obsidian",requireEmpty=false):Promise<void>{
+  const operation={...input};
   if(!operation || operation.version!==4 || operation.type!=="folder" || !["create","move","delete","restore"].includes(operation.action))throw new Error("Invalid folder operation");
   validatePath(operation.path,configDir);if(excludedPath(operation.path,configDir))throw new Error("Excluded folder path");
   const target=collisionKey(operation.path,configDir);
