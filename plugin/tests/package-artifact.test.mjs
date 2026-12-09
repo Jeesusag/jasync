@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp,mkdir,readFile,readdir,rm,symlink,writeFile } from "node:fs/promises";
+import { mkdtemp,mkdir,readFile,readdir,rename,rm,symlink,writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -40,6 +40,27 @@ test("failed preparation preserves the published candidate and retains staging f
     assert.equal(await readFile(join(candidate,"SHA256SUMS"),"utf8"),before);
     assert.equal(await readFile(join(candidate,"main.js"),"utf8"),"synthetic first build");
     const names=await readdir(join(dir,"dist"));assert.equal(names.filter(name=>name.startsWith(".jasync-stage-")).length,1);assert.ok(!names.includes(".jasync-package-lock"));
+    await writeFile(join(dir,"THIRD_PARTY_LICENSES.txt"),"synthetic license");
+    await assert.rejects(run(dir),/Unresolved package staging/);
+    assert.equal(await readFile(join(candidate,"main.js"),"utf8"),"synthetic first build");
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test("an interrupted replacement requires recovery before another candidate is published",async()=>{
+  const dir=await fixture();try{
+    await run(dir);
+    const root=join(dir,"dist"),backup=join(root,"jasync-previous-interrupted");await mkdir(backup);
+    await rename(join(root,"jasync"),join(backup,"jasync"));
+    const staged=join(root,".jasync-stage-interrupted");await mkdir(staged);await writeFile(join(staged,"partial"),"synthetic partial candidate");
+    await assert.rejects(run(dir),/Unresolved package staging/);
+    assert.equal(await readFile(join(backup,"jasync/main.js"),"utf8"),"synthetic first build");
+    assert.equal(await readFile(join(staged,"partial"),"utf8"),"synthetic partial candidate");
+    await rename(staged,join(dir,"inspected-stage"));
+    await assert.rejects(run(dir),/destination is missing/);
+    await rename(join(backup,"jasync"),join(root,"jasync"));
+    await run(dir);
+    assert.equal(await readFile(join(root,"jasync/main.js"),"utf8"),"synthetic first build");
+    assert.equal(await readFile(join(dir,"inspected-stage/partial"),"utf8"),"synthetic partial candidate");
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 

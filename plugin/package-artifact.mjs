@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readFile, rename, rmdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 // Build first; this creates a local, private candidate, never a release.
@@ -15,6 +15,12 @@ if(!rootInfo.isDirectory() || rootInfo.isSymbolicLink())throw new Error("Artifac
 try{await mkdir(lock);}catch(error){if(error?.code==="EEXIST")throw new Error("Package lock exists; inspect a possible interrupted build before removing it");throw error;}
 let stage,backup;
 try{
+  const entries=await readdir(root);
+  if(entries.some(name=>name.startsWith(".jasync-stage-")))throw new Error("Unresolved package staging exists; inspect it before rebuilding");
+  let current;
+  try{current=await lstat(directory);}catch(error){if(error?.code!=="ENOENT")throw error;}
+  if(!current && entries.some(name=>name.startsWith("jasync-previous-")))throw new Error("Package destination is missing while previous candidates exist; inspect recovery before rebuilding");
+  if(current && (!current.isDirectory() || current.isSymbolicLink()))throw new Error("Existing package is not a real directory");
   stage=await mkdtemp(join(root,".jasync-stage-"));
   const files=["main.js","manifest.json","THIRD_PARTY_LICENSES.txt"],checksums=[];
   for(const file of files){
