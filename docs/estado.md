@@ -1,5 +1,7 @@
 # Estado de verificación
 
+- La lectura HTTP agrupa fragmentos pequeños para limitar referencias retenidas, manteniendo el límite de bytes y la decodificación UTF-8. Una prueba reconstruyó una respuesta sintética entregada byte a byte; pasaron 482 pruebas, tipos y compilación. El texto completo sigue en memoria y el consumo real en móviles aún no se ha medido.
+
 - Las respuestas HTTP se decodifican por fragmentos sin concatenar primero todos los bytes en otra copia completa. Las pruebas conservan el límite en bytes y cubren UTF-8 dividido, datos inválidos y respuestas demasiado grandes; pasaron 481 pruebas, tipos y compilación. El texto completo sigue en memoria y falta medir consumo en móviles.
 
 - El estado del complemento diferencia un fallo de conexión de una respuesta temporal del servidor. Para `fetch` presenta red, TLS y CORS como causas posibles, sin atribuir una causa concreta ni exponer detalles; el reintento conserva su política anterior. Pasaron 480 pruebas, tipos y compilación. Falta comprobar la presentación y la causa real en Android y los demás dispositivos.

@@ -38,3 +38,10 @@ test("streaming decode handles UTF-8 boundaries and rejects oversized responses"
     await assert.rejects(strictRequester(request),/Response too large/);assert.equal(cancelled,true);assert.equal(released,true);
   }finally{globalThis.fetch=original;}
 });
+test("many tiny response fragments reconstruct the exact text",async()=>{
+  const original=globalThis.fetch,text="nota😀".repeat(6000),bytes=new TextEncoder().encode(text);let offset=0;
+  try{
+    globalThis.fetch=async()=>({status:200,body:{getReader:()=>({read:async()=>offset<bytes.length?{done:false,value:bytes.subarray(offset,++offset)}:{done:true},releaseLock:()=>{}})}});
+    assert.equal((await strictRequester(request)).text,text);
+  }finally{globalThis.fetch=original;}
+});
