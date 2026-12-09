@@ -14,12 +14,18 @@ export interface BaseProvider {
 }
 export type MarkdownPayload={path:string;content:string};
 
+// The current attachment encoder emits this exact prefix. It cannot be a
+// markdown payload; avoid decoding a potentially huge Base64 body as text.
+// Other layouts still go through the legacy JSON parser unchanged.
+const attachmentPrefix=new TextEncoder().encode('{"version":2,"type":"attachment","path":');
+
 function decode(value:string):Uint8Array<ArrayBuffer> {
   try{return decodeBase64(value,25*1024*1024+16);}catch{throw new Error("Invalid encrypted payload");}
 }
 
 /** Decode only after authenticating the envelope; the caller owns the buffer. */
 export function decodeMarkdownPayload(plain:Uint8Array):MarkdownPayload{
+  if(plain.length>=attachmentPrefix.length && attachmentPrefix.every((byte,index)=>plain[index]===byte))throw new Error("Invalid decrypted payload");
   const payload:unknown=parseFlatJson(new TextDecoder("utf-8",{fatal:true}).decode(plain));
   if(!payload || typeof payload!=="object" || Array.isArray(payload))throw new Error("Invalid decrypted payload");
   const data=payload as Record<string,unknown>;
