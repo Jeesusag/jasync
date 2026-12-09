@@ -27,7 +27,8 @@ export async function enqueueNewMarkdownBatch(source:LocalSource,catalog:Encrypt
   const flush=async()=>{
     if(!prepared.length)return;if(!isActive())throw new Error("Sync session closed");
     await journal.enqueueBatch(prepared.map(item=>item.operation));
-    for(const item of prepared){if(!isActive())throw new Error("Sync session closed");await catalog.adopt(item.operation.fileId,item.path);}
+    if(!isActive())throw new Error("Sync session closed");
+    await catalog.adoptBatch(prepared.map(item=>({fileId:item.operation.fileId,path:item.path})));
     prepared=[];ciphertextChars=0;
   };
   for(const path of paths){

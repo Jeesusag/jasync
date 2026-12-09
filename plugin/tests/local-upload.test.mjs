@@ -36,6 +36,17 @@ test("a note batch persists together and recovers catalog failure from encrypted
   assert.deepEqual((await catalog.list()).map(entry=>entry.path).sort(),paths);assert.deepEqual(await reopened.pending(),[]);
   for(const operation of pending)assert.ok((await (await s.indexFor(operation.fileId)).get()).content.startsWith("synthetic "));
 });
+test("a lost catalog write acknowledgement replays the entire durable batch",async()=>{
+  const s=await setup(),paths=["a.md","b.md","c.md"];s.source.list=async()=>paths;s.source.readText=async path=>`synthetic ${path}`;
+  const replace=s.catalogStorage.replace.bind(s.catalogStorage);
+  s.catalogStorage.replace=async value=>{await replace(value);throw new Error("lost acknowledgement");};
+  await assert.rejects(enqueueNewMarkdownBatch(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,paths,true),/lost acknowledgement/);
+  s.catalogStorage.replace=replace;
+  const reopened=await OperationJournal.load(s.queueStorage),pending=await reopened.pending(),catalog=new EncryptedCatalog(s.catalogStorage,s.catalogKey,vault,device);
+  assert.equal(pending.length,3);assert.deepEqual((await catalog.list()).map(item=>item.path).sort(),paths);
+  let cursor=0;await new Uploader(reopened,{submit:async()=>String(++cursor)},new OutgoingIndexer(vault,device,s.content,s.indexFor,catalog)).flush();
+  assert.equal((await catalog.list()).length,3);assert.deepEqual(await reopened.pending(),[]);
+});
 test("failure during batch preparation leaves every note out of the queue",async()=>{
   const s=await setup(),paths=["a.md","b.md"];s.source.list=async()=>paths;
   s.source.readText=async path=>{if(path==="b.md")throw new Error("synthetic read failure");return "synthetic";};

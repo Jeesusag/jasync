@@ -26,6 +26,15 @@ test("remote adoption preserves identity and rejects collisions and moves",async
   await assert.rejects(catalog.checkRemote(other,"SYNTHETIC.md"));await assert.rejects(catalog.adopt(id,"moved.md"));
   assert.deepEqual(await catalog.list(),[{fileId:id,path:"synthetic.md"}]);
 });
+test("batch adoption is atomic, replayable and rejects collisions inside the group",async()=>{
+  const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog"),storage=new Storage(),catalog=new EncryptedCatalog(storage,key,vault,device);
+  const a={fileId:crypto.randomUUID(),path:"a.md"},b={fileId:crypto.randomUUID(),path:"b.md"};
+  await assert.rejects(catalog.adoptBatch([a,{...b,path:"A.md"}]),/collision/);assert.deepEqual(await catalog.list(),[]);
+  await assert.rejects(catalog.adoptBatch([a,{...b,path:"a.md/child.md"}]),/blocks descendant/);assert.deepEqual(await catalog.list(),[]);
+  const input=[{...a},{...b}],operation=catalog.adoptBatch(input);input[0].path="changed.md";await operation;
+  await catalog.adoptBatch([a,b]);assert.deepEqual(await catalog.list(),[a,b]);
+  await assert.rejects(catalog.adoptBatch([{...a,path:"moved.md"}]),/reconciliation/);assert.deepEqual(await catalog.list(),[a,b]);
+});
 test("catalog relocation preserves identity, is replayable and rejects stale or colliding moves",async()=>{
   const root=await importVaultRoot(crypto.getRandomValues(new Uint8Array(32))),key=await deriveDeviceKey(root,vault,device,"catalog"),storage=new Storage(),catalog=new EncryptedCatalog(storage,key,vault,device);
   const a=await catalog.reserve("old.md"),b=await catalog.reserve("occupied.md");

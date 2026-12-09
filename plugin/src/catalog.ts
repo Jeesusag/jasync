@@ -76,6 +76,21 @@ export class EncryptedCatalog {
     const entries=await this.read();if(this.check(entries,fileId,path))return;
     if(entries.length>=10000)throw new Error("Catalog entry limit reached");await this.write([...entries,{fileId,path}]);
   });}
+  /** Reserve file identities together only after their encrypted operations
+   * are durable. Exact replays are allowed; a collision rejects the group. */
+  adoptBatch(input:readonly {fileId:string;path:string}[]):Promise<void>{
+    if(!Array.isArray(input) || !input.length || input.length>16)return Promise.reject(new Error("Invalid catalog batch"));
+    const captured=input.map(entry=>({fileId:entry.fileId,path:entry.path}));
+    return this.run(async()=>{
+      const entries=await this.read();let changed=false;
+      for(const entry of captured){
+        if(this.check(entries,entry.fileId,entry.path))continue;
+        if(entries.length>=10000)throw new Error("Catalog entry limit reached");
+        entries.push(entry);changed=true;
+      }
+      if(changed)await this.write(entries);
+    });
+  }
   /** Folder identities are reserved for a future negotiated folder protocol. */
   adoptFolder(fileId:string,path:string):Promise<void>{return this.run(async()=>{
     if(!this.allowFolders)throw new Error("Folder catalog requires a compatible client");
