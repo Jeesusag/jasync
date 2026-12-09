@@ -243,3 +243,48 @@ func TestWebSocketAllowsOnlyExplicitMultipleOrigins(t *testing.T) {
 		}
 	}
 }
+
+func TestMultipleOriginsCanAuthenticateWebSocket(t *testing.T) {
+	backend := &eventTestBackend{active: true}
+	config := "app://obsidian.md,http://localhost,capacitor://localhost"
+	server := httptest.NewServer(CORS((API{Backend: backend, AllowedOrigin: config}).Handler(), config))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	token := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	for _, origin := range []string{"app://obsidian.md", "http://localhost", "capacitor://localhost"} {
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/vaults/"+vault+"/ws-ticket", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Origin", origin)
+		request.Header.Set("Authorization", "Bearer "+token)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ticket struct {
+			Ticket string `json:"ticket"`
+		}
+		err = json.NewDecoder(response.Body).Decode(&ticket)
+		response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusOK || response.Header.Get("Access-Control-Allow-Origin") != origin {
+			t.Fatalf("ticket %s: %d %v", origin, response.StatusCode, err)
+		}
+		address := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/vaults/" + vault + "/events"
+		conn, _, err := websocket.Dial(ctx, address, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{origin}}})
+		if err != nil {
+			t.Fatalf("connect %s: %v", origin, err)
+		}
+		if err = wsjson.Write(ctx, conn, map[string]string{"ticket": ticket.Ticket}); err != nil {
+			conn.CloseNow()
+			t.Fatal(err)
+		}
+		var ready map[string]string
+		err = wsjson.Read(ctx, conn, &ready)
+		conn.CloseNow()
+		if err != nil || ready["type"] != "ready" {
+			t.Fatalf("ready %s: %v %v", origin, ready, err)
+		}
+	}
+}
