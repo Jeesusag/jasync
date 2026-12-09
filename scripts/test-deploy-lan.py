@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Exercise deploy twice with synthetic Docker data; never modifies host Nginx."""
 import importlib.util
+import base64
+import json
 import os
 from pathlib import Path
 import secrets
+import socket
 import subprocess
 import sys
 import tempfile
 from unittest import mock
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("deploy_lan_smoke", ROOT / "scripts/deploy-lan.py")
@@ -23,6 +28,23 @@ def command(args, **kwargs):
     return real_command(args, **kwargs)
 
 
+def preflight(port, origin):
+    request = Request(f"http://127.0.0.1:{port}/readyz", method="OPTIONS", headers={"Origin": origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization,content-type"})
+    try:
+        with build_opener(ProxyHandler({})).open(request, timeout=5) as response:
+            return response.status
+    except HTTPError as error:
+        return error.code
+
+
+def websocket_upgrade(port, vault, origin):
+    nonce = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
+    request = f"GET /v1/vaults/{vault}/events HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {nonce}\r\nOrigin: {origin}\r\n\r\n"
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
+        connection.sendall(request.encode("ascii"))
+        return int(connection.recv(4096).split(b" ", 2)[1])
+
+
 def main():
     project = "jasync-lan-test-" + secrets.token_hex(5)
     env = {k: v for k, v in os.environ.items() if not k.startswith("JASYNC_")}
@@ -30,13 +52,23 @@ def main():
         private = Path(tmp).resolve() / "private"
         compose = ["docker", "compose", "--env-file", str(private / "compose.env"), "-p", project, "-f", str(ROOT / "compose.yaml"), "-f", str(private / "compose.override.yaml")]
         try:
-            with mock.patch.object(deploy, "PROJECT", project), mock.patch.object(deploy, "command", side_effect=command), mock.patch.object(deploy, "verify_proxy"), mock.patch.object(deploy.sys, "platform", "linux"), mock.patch.object(deploy.sys, "argv", ["deploy-lan.py", "--private-dir", str(private)]):
+            argv = ["deploy-lan.py", "--private-dir", str(private)]
+            with mock.patch.object(deploy, "PROJECT", project), mock.patch.object(deploy, "command", side_effect=command), mock.patch.object(deploy, "verify_proxy"), mock.patch.object(deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(deploy.sys, "platform", "linux"), mock.patch.object(deploy.sys, "argv", argv):
                 deploy.main()
                 credential = private / "admin-output/owner.jasync-secret.json"
                 original = credential.read_bytes()
+                owner = json.loads(original)
+                port = json.loads((private / "deployment.json").read_text())["api_port"]
+                if preflight(port, "app://obsidian.md") != 403:
+                    raise RuntimeError("unconfigured origin was accepted")
                 command(compose + ["exec", "-T", "db", "psql", "-U", "jasync", "-d", "jasync", "-v", "ON_ERROR_STOP=1", "-c", "INSERT INTO vaults(id) VALUES ('10000000-0000-4000-8000-000000000099')"], env=env, stdout=subprocess.DEVNULL)
                 before = command(compose + ["ps", "-q", "db"], env=env, capture_output=True, text=True).stdout.strip()
+                argv.extend(["--origin", "app://obsidian.md", "--origin", "http://localhost"])
                 deploy.main()
+                if preflight(port, "app://obsidian.md") != 204 or preflight(port, "https://unexpected.example") != 403:
+                    raise RuntimeError("HTTP origin policy differs")
+                if websocket_upgrade(port, owner["vault_id"], "app://obsidian.md") != 101 or websocket_upgrade(port, owner["vault_id"], "https://unexpected.example") != 403:
+                    raise RuntimeError("WebSocket origin policy differs")
                 if credential.read_bytes() != original:
                     raise RuntimeError("existing owner credential was replaced")
                 after = command(compose + ["ps", "-q", "db"], env=env, capture_output=True, text=True).stdout.strip()

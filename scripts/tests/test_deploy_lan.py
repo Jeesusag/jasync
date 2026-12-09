@@ -1,4 +1,5 @@
 import importlib.util
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import subprocess
@@ -127,7 +128,7 @@ class DeployLanTests(unittest.TestCase):
     def test_enabling_tls_refuses_uninitialized_deployment_before_sudo(self):
         with tempfile.TemporaryDirectory() as tmp:
             args = ["enable-lan-tls.py", "--private-dir", str(Path(tmp) / "missing"), "--address", "192.168.1.20", "--port", "18443", "--certificate", "/test/cert.pem", "--key", "/test/key.pem"]
-            with mock.patch.object(enable_tls.sys, "platform", "linux"), mock.patch.object(enable_tls.sys, "argv", args), mock.patch.object(enable_tls.os, "getuid", return_value=1001), mock.patch.object(enable_tls.deploy, "command") as command:
+            with mock.patch.object(enable_tls.sys, "platform", "linux"), mock.patch.object(enable_tls.sys, "argv", args), mock.patch.object(enable_tls.os, "getuid", return_value=1001), mock.patch.object(enable_tls.deploy, "deployment_lock", return_value=nullcontext()), mock.patch.object(enable_tls.deploy, "command") as command:
                 with self.assertRaisesRegex(RuntimeError, "not initialized"):
                     enable_tls.main()
                 command.assert_not_called()

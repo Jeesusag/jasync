@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Deploy an isolated experimental Jasync instance for local diagnostics."""
 import argparse
+from contextlib import contextmanager
+import fcntl
 import importlib.util
 import json
 import os
@@ -8,6 +10,7 @@ from pathlib import Path
 import re
 import secrets
 import socket
+import stat
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -16,6 +19,33 @@ from urllib.request import ProxyHandler, Request, build_opener
 ROOT = Path(__file__).resolve().parent.parent
 PROJECT = "jasync-lan"
 HOST = "obsidiansync.hospitalmoscati.com"
+origin_spec = importlib.util.spec_from_file_location("jasync_lan_origins", ROOT / "scripts/lan-origins.py")
+origin_config = importlib.util.module_from_spec(origin_spec)
+origin_spec.loader.exec_module(origin_config)
+
+
+@contextmanager
+def deployment_lock():
+    path = Path.home() / ".jasync-lan.lock"
+    inherited = os.environ.get("JASYNC_DEPLOY_LOCK_FD")
+    fd = int(inherited) if inherited is not None else os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise RuntimeError("deployment lock ownership or permissions require review")
+        path_info = path.lstat()
+        if stat.S_ISLNK(path_info.st_mode) or (path_info.st_dev, path_info.st_ino) != (info.st_dev, info.st_ino):
+            raise RuntimeError("deployment lock changed; inspect before continuing")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("another Jasync deployment is already running") from None
+        try:
+            yield fd
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 def command(args, **kwargs):
@@ -162,11 +192,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--private-dir", type=Path, default=Path.home() / ".jasync-lan")
     parser.add_argument("--host", default=HOST)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--origin", action="append", help="exact observed client origin; repeat to replace the complete list")
+    group.add_argument("--clear-origins", action="store_true", help="explicitly deny all browser origins")
     args = parser.parse_args()
     if sys.platform != "linux" or os.getuid() == 0:
         raise ValueError("run as a non-root user on the Linux server")
     if len(args.host) > 253 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", args.host):
         raise ValueError("invalid hostname")
+    if args.origin is not None:
+        origin_config.validate(args.origin)
+    with deployment_lock():
+        deploy(args)
+
+
+def deploy(args):
     requested = args.private_dir.absolute()
     private = requested.parent.resolve(strict=True) / requested.name
     # Existing shell variables must not redirect the generated Compose files.
@@ -178,6 +218,9 @@ def main():
     verify_project_owner(private, env)
     if not fresh:
         verify_existing_volume(env)
+    if args.origin is not None or args.clear_origins:
+        origin_config.write(private, args.origin if args.origin is not None else [])
+    env["JASYNC_ALLOWED_ORIGIN"] = ",".join(origin_config.read(private))
     compose = ["docker", "compose", "--env-file", str(private / "compose.env"), "-p", PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(private / "compose.override.yaml")]
     command(compose + ["build", "migrate"], env=env)
     command(compose + ["up", "-d", "--no-recreate", "--wait", "db"], env=env)

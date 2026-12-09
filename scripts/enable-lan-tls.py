@@ -44,6 +44,11 @@ def main() -> None:
     allowed = tuple(ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
     if address.version != 4 or not any(address in network for network in allowed) or not 2000 <= args.port <= 65535 or args.port == 8443:
         raise ValueError("select an RFC1918 IPv4 address and an available port above 2000 other than 8443")
+    with deploy.deployment_lock():
+        enable(args, address)
+
+
+def enable(args, address):
     requested = args.private_dir.absolute()
     private = requested.parent.resolve(strict=True) / requested.name
     if not (private / "deployment.json").is_file():
