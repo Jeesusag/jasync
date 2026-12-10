@@ -241,6 +241,21 @@ test("local device identity is available while locked without contacting server 
   }finally{s.restore();}
 });
 
+test("unsafe saved server addresses are rejected without displaying their contents",async()=>{
+  const s=await setup();try{
+    const original=s.plugin.deviceLink;
+    for(const address of ["https://synthetic-secret@example.test","http://example.test","https://example.test/?token=synthetic-secret","https://example.test/#synthetic-secret","https://EXAMPLE.test","not a URL"]){
+      const plugin=new Plugin(s.plugin.app);plugin.loadData=async()=>({version:1,deviceLink:{...original,serverUrl:address},autoSync:true});
+      await plugin.onload();assert.equal(plugin.linkCorrupt,true);assert.equal(plugin.deviceLink,null);
+      globalThis.__jasyncLastModal=null;plugin.commands.get("show-local-device-identity").callback();assert.equal(globalThis.__jasyncLastModal,null);
+      assert.doesNotMatch(globalThis.__jasyncLastNotice,/synthetic-secret/);
+    }
+    for(const address of ["https://example.test","http://127.0.0.1:8787"]){
+      const plugin=new Plugin(s.plugin.app);plugin.loadData=async()=>({version:1,deviceLink:{...original,serverUrl:address}});await plugin.onload();assert.equal(plugin.linkCorrupt,false);assert.equal(plugin.deviceLink.serverUrl,address);
+    }
+  }finally{s.restore();}
+});
+
 test("device capability report is not shown after the linked device changes",async()=>{
   const s=await setup();try{
     let release;const result=new Promise(resolve=>{release=resolve;});s.plugin.recoveryTransport=()=>({deviceCapabilityInventory:()=>result});

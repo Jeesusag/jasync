@@ -6,7 +6,7 @@ import { applyMarkdown, LocalConflict } from "./apply-markdown";
 import { ObsidianMarkdownVault } from "./obsidian-vault";
 import { LinkCoordinator, type DeviceLink } from "./link";
 import type { RetryPairingView } from "./retry-pairing-journal";
-import { Transport } from "./transport";
+import { Transport,serverRoot } from "./transport";
 import { strictRequester } from "./network-request";
 import { PairingSettings } from "./pairing-settings";
 import { KeySession } from "./key-session";
@@ -46,7 +46,8 @@ const deviceID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function validLink(value:unknown):value is DeviceLink {
   if(!value || typeof value!=="object" || Array.isArray(value))return false;
   const link=value as Record<string,unknown>;
-  return Object.keys(link).sort().join(",")==="deviceId,secretId,serverUrl,vaultId" && typeof link.serverUrl==="string" && typeof link.vaultId==="string" && deviceID.test(link.vaultId) && typeof link.deviceId==="string" && deviceID.test(link.deviceId) && link.secretId===`jasync-${link.deviceId.replace(/-/g,"")}`;
+  if(Object.keys(link).sort().join(",")!=="deviceId,secretId,serverUrl,vaultId" || typeof link.serverUrl!=="string" || link.serverUrl.length>4096 || typeof link.vaultId!=="string" || !deviceID.test(link.vaultId) || typeof link.deviceId!=="string" || !deviceID.test(link.deviceId) || link.secretId!==`jasync-${link.deviceId.replace(/-/g,"")}`)return false;
+  try{return serverRoot(link.serverUrl,true)===link.serverUrl;}catch{return false;}
 }
 function sameSettings(value:unknown,link:DeviceLink,autoSync:boolean,attachmentsEnabled:boolean):boolean{
   if(!value || typeof value!=="object" || Array.isArray(value))return false;
