@@ -106,6 +106,8 @@ export default class JasyncPlugin extends Plugin {
   private settingsFault=false;
   private settingsReady=false;
   private settingsGuard:LockedPathGuard|null=null;
+  private syncReviewGuard:LockedPathGuard|null=null;
+  private syncReviewRequired=false;
 
   /** Serialize the complete settings record, including pairing, so concurrent
    * changes cannot overwrite one another with stale values. A rejected write
@@ -143,6 +145,10 @@ export default class JasyncPlugin extends Plugin {
     this.settingsGuard=new LockedPathGuard(new ObsidianJournalStorage(this.app.vault.adapter,`${this.app.vault.configDir}/plugins/jasync`,"settings-guard"));
     try{if((await this.settingsGuard.snapshot()).dirty){this.settingsFault=true;this.autoPaused=true;}}
     catch{this.settingsFault=true;this.autoPaused=true;}
+    this.syncReviewGuard=new LockedPathGuard(new ObsidianJournalStorage(this.app.vault.adapter,`${this.app.vault.configDir}/plugins/jasync`,"sync-review"));
+    try{this.syncReviewRequired=(await this.syncReviewGuard.snapshot()).dirty;}
+    catch{this.syncReviewRequired=true;}
+    if(this.syncReviewRequired){this.autoPaused=true;this.statusMessage="Sincronización anterior requiere revisión";}
     this.settingsReady=true;
     this.linker=new LinkCoordinator(this.app.secretStorage,{
       get:async()=>{if(this.linkCorrupt)throw new Error("Invalid settings");return this.deviceLink;},
@@ -571,6 +577,13 @@ export default class JasyncPlugin extends Plugin {
       if(this.observedFault)throw new Error("El diario de rutas requiere recuperación");
       await syncWithConflictCopies(this.syncOptions(),copies=>{new Notice(`Jasync: conflicto conservado en ${copies}. Revisa las versiones.`,20000);});
       if(this.settingsFault)throw new Error("La configuración requiere revisión y recarga");
+      if(this.syncReviewRequired){
+        const guard=this.syncReviewGuard;if(!guard)throw new Error("Sync review guard unavailable");
+        const marker=await guard.snapshot();
+        const check=()=>{if(!this.alive || !sessionActive() || this.deviceLink!==link || this.settingsFault)throw new Error("Sync session closed");};
+        check();if(!marker.dirty)throw new Error("Sync review marker unavailable");
+        await guard.acknowledge(marker.generation,check);check();this.syncReviewRequired=false;
+      }
       this.autoPaused=this.observedBlocked;const finishedAt=new Date();
       try{
         const storage=new ObsidianJournalStorage(this.app.vault.adapter,`${this.app.vault.configDir}/plugins/jasync`,`last-sync-${link.deviceId.replace(/-/g,"")}`);
@@ -590,7 +603,11 @@ export default class JasyncPlugin extends Plugin {
       const current=sessionActive() && this.deviceLink===link,localError=error instanceof OfflineStagingError?error.localError:error;
       this.localScanReview=localError instanceof LocalScanReviewError && current?{error:localError,active:()=>this.alive && this.deviceLink===link && sessionActive()}:null;
       this.statusMessage=syncFailureStatus(error);
-      if(current && !retryableSyncError(error)){this.autoPaused=true;this.stopNotifications();}
+      if(current && !retryableSyncError(error)){
+        this.autoPaused=true;this.syncReviewRequired=true;this.stopNotifications();
+        try{if(!this.syncReviewGuard)throw new Error("Sync review guard unavailable");await this.syncReviewGuard.observe();}
+        catch{new Notice("Jasync: no se pudo guardar la pausa de revisión. Conserva los archivos y revisa el almacenamiento antes de reiniciar.",15000);}
+      }
       if(error instanceof AttachmentReviewPrepared && current)new Notice(`Jasync: copia remota ${error.copy} preparada.${error.queuedCopy?` Copia en cola: ${error.queuedCopy}. La edición sigue en cola; usa «Preparar adjunto remoto para revisión».`:""} Compara con ${error.path}; la sincronización permanece detenida.`,20000);
       throw error;
     }
@@ -721,7 +738,7 @@ export default class JasyncPlugin extends Plugin {
     return this.updateSettings(async()=>{
       const link=this.deviceLink;if(!link)throw new Error("Device not linked");
       await this.persistSettings(link,enabled,this.attachmentsEnabled);
-      this.autoSync=enabled;this.autoPaused=false;
+      this.autoSync=enabled;this.autoPaused=this.syncReviewRequired;
       if(!enabled)this.stopNotifications();
       if(!enabled && this.autoTimer!==null){window.clearTimeout(this.autoTimer);this.autoTimer=null;this.autoTimerGeneration++;}
       if(enabled)this.scheduleAutoSync();
