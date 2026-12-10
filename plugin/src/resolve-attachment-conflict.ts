@@ -54,6 +54,12 @@ async function runCopyRemoteAttachmentForReview(options:SyncEngineOptions):Promi
   const extension=payload.path.match(/\.([a-zA-Z0-9]{1,12})$/)?.[1]??"bin";
   const copy=`jasync-remote-${revision.operation_id}.${extension}`;
   await ensureCopy(options,copy,payload.bytes);check();await verifyManualHistory(options,download);check();
+  const currentDownload=await DownloadJournal.load(options.storage(`in-${suffix}`));
+  if(JSON.stringify(currentDownload.snapshot())!==JSON.stringify(download.snapshot()) || JSON.stringify(currentDownload.confirmedAnchor())!==JSON.stringify(download.confirmedAnchor()))throw new Error("Pending revision changed during review");
+  const currentOutgoing=await OperationJournal.load(options.storage(`out-${suffix}`));
+  if((await currentOutgoing.pending()).some(op=>op.fileId===revision.file_id))throw new Error("Queued attachment conflict requires separate resolution");
+  if(!equal(await binary.source.readBinary(copy),payload.bytes))throw new Error("Review copy verification failed");
+  check();
   return {copy,path:payload.path};
 }
 

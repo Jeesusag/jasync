@@ -216,6 +216,25 @@ test("portable binary adapter exchanges new files and blocks remote replacement"
   assert.deepEqual(clients[1].vault.files.get(interruptedCopy),Uint8Array.of(1));
   assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(99));
   clients[1].vault.createBinary=originalCreate;clients[1].transport.revision=originalRevision;
+  let checks=0;
+  clients[1].transport.revision=async cursor=>{
+    const value=await originalRevision(cursor);
+    if(++checks===2)clients[1].vault.files.set(interruptedCopy,Uint8Array.of(42));
+    return value;
+  };
+  await assert.rejects(copyRemoteAttachmentForReview(clients[1].options),/Review copy verification failed/);
+  assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(99));
+  clients[1].vault.files.set(interruptedCopy,Uint8Array.of(1));clients[1].transport.revision=originalRevision;
+  const incomingStore=clients[1].options.storage(`in-${devices[1].replaceAll("-","")}`),savedIncoming=await incomingStore.read();
+  checks=0;
+  clients[1].transport.revision=async cursor=>{
+    const value=await originalRevision(cursor);
+    if(++checks===2)await incomingStore.replace(JSON.stringify({version:1,cursor:"0",inflight:null}));
+    return value;
+  };
+  await assert.rejects(copyRemoteAttachmentForReview(clients[1].options),/Pending revision changed during review/);
+  assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(99));
+  await incomingStore.replace(savedIncoming);clients[1].transport.revision=originalRevision;
   const firstReview=await copyRemoteAttachmentForReview(clients[1].options);
   assert.deepEqual(clients[1].vault.files.get(firstReview.copy),Uint8Array.of(1));
   assert.deepEqual(clients[1].vault.files.get("a.pdf"),Uint8Array.of(99));
