@@ -33,6 +33,14 @@ devices = load("devices_lan", "devices-lan.py")
 
 
 class DeployLanTests(unittest.TestCase):
+    def test_device_inventory_rejects_ambiguous_ids_and_invalid_timestamps(self):
+        first = {"device_id": "20000000-0000-4000-8000-000000000001", "revoked_at": None}
+        second = {"device_id": "20000000-0000-4000-8000-000000000002", "revoked_at": "2026-12-09T08:10:11.123456789Z"}
+        self.assertEqual(devices.validate_inventory([first, second]), [first, second])
+        for invalid in ([first, first], [second, first], [{**first, "revoked_at": "2026-02-30T00:00:00Z"}], [{**first, "revoked_at": "\u001b[31m"}], [{**first, "revoked_at": "2026-12-09T08:10:11"}]):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(RuntimeError, "inventario"):
+                devices.validate_inventory(invalid)
+
     def test_devices_lan_lists_and_explicitly_revokes_only_a_confirmed_target(self):
         with tempfile.TemporaryDirectory() as tmp:
             private = Path(tmp) / "private"

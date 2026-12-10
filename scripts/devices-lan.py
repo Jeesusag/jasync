@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """List or explicitly revoke devices in the existing private LAN deployment."""
 import argparse
+from datetime import datetime
 import importlib.util
 import json
 import os
@@ -14,6 +15,26 @@ spec = importlib.util.spec_from_file_location("jasync_deploy_devices", ROOT / "s
 deploy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deploy)
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})\Z")
+
+
+def validate_inventory(records):
+    if not isinstance(records, list) or len(records) > 10000:
+        raise RuntimeError("inventario de dispositivos inválido")
+    previous = ""
+    for record in records:
+        if not isinstance(record, dict) or set(record) != {"device_id", "revoked_at"} or not isinstance(record["device_id"], str) or not UUID.fullmatch(record["device_id"]) or record["device_id"] <= previous:
+            raise RuntimeError("inventario de dispositivos inválido")
+        previous = record["device_id"]
+        revoked = record["revoked_at"]
+        if revoked is not None:
+            if not isinstance(revoked, str) or not TIMESTAMP.fullmatch(revoked):
+                raise RuntimeError("inventario de dispositivos inválido")
+            try:
+                datetime.fromisoformat(revoked.replace("Z", "+00:00"))
+            except ValueError as error:
+                raise RuntimeError("inventario de dispositivos inválido") from error
+    return records
 
 
 def main() -> None:
@@ -64,12 +85,7 @@ def main() -> None:
             print("Revocación confirmada. El dispositivo puede conservar claves y copias anteriores; esto no rota la clave.")
             return
         result = deploy.command(admin + ["devices", "-vault", owner["vault_id"]], env=env, capture_output=True, text=True)
-        records = json.loads(result.stdout, object_pairs_hook=deploy.origin_config.strict_object)
-        if not isinstance(records, list) or len(records) > 10000:
-            raise RuntimeError("inventario de dispositivos inválido")
-        for record in records:
-            if not isinstance(record, dict) or set(record) != {"device_id", "revoked_at"} or not isinstance(record["device_id"], str) or not UUID.fullmatch(record["device_id"]) or not (record["revoked_at"] is None or isinstance(record["revoked_at"], str)):
-                raise RuntimeError("inventario de dispositivos inválido")
+        records = validate_inventory(json.loads(result.stdout, object_pairs_hook=deploy.origin_config.strict_object))
         print(json.dumps(records, ensure_ascii=False, indent=2))
 
 
