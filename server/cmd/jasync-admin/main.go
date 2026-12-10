@@ -250,6 +250,7 @@ func run(args []string) error {
 	resume := flags.Bool("resume", false, "resume recovery using the existing credential file")
 	device := flags.String("issuer", "", "authorized issuer UUID")
 	target := flags.String("device", "", "device UUID to revoke")
+	credential := flags.String("credential", "", "existing private administrator credential file for guarded revocation")
 	role := flags.String("role", "", "existing API database login role")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -271,6 +272,9 @@ func run(args []string) error {
 	}
 	if args[0] != "disable-vault" && *operation != "" {
 		return errors.New("operation is only accepted for disabling vault access")
+	}
+	if args[0] != "revoke" && *credential != "" {
+		return errors.New("credential is only accepted for revocation")
 	}
 	switch args[0] {
 	case "grant-api":
@@ -294,7 +298,7 @@ func run(args []string) error {
 			return errors.New("devices requires only a vault UUID")
 		}
 	case "revoke":
-		if !uuidPattern.MatchString(*vault) || !uuidPattern.MatchString(*target) || *output != "" || *device != "" {
+		if !uuidPattern.MatchString(*vault) || !uuidPattern.MatchString(*target) || *output != "" || (*credential == "" && *device != "") || (*credential != "" && !uuidPattern.MatchString(*device)) {
 			return errors.New("revoke requires a vault and device UUID")
 		}
 	case "disable-vault", "recover-vault":
@@ -349,7 +353,22 @@ func run(args []string) error {
 		return json.NewEncoder(os.Stdout).Encode(devices)
 	}
 	if args[0] == "revoke" {
-		if err := db.Revoke(ctx, *vault, *target); err != nil {
+		var err error
+		if *credential != "" {
+			var owner string
+			var token []byte
+			owner, token, err = readRecoveryCredential(*credential, *vault)
+			if err == nil && owner != *device {
+				err = errors.New("credential identity mismatch")
+			}
+			if err == nil {
+				err = db.RevokeWithCredential(ctx, *vault, owner, *target, token)
+			}
+			clear(token)
+		} else {
+			err = db.Revoke(ctx, *vault, *target)
+		}
+		if err != nil {
 			return errors.New("device not found, already revoked, or database unavailable")
 		}
 		return nil

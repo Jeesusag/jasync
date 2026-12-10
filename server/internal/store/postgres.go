@@ -350,3 +350,36 @@ func (s Store) Revoke(ctx context.Context, vaultID, deviceID string) error {
 	}
 	return tx.Commit(ctx)
 }
+
+// RevokeWithCredential verifies the selected administrator and prevents its
+// self-revocation under the same vault lock as the update. Other administrators
+// with direct database access remain outside this protection.
+func (s Store) RevokeWithCredential(ctx context.Context, vaultID, administratorID, targetID string, token []byte) error {
+	if len(token) != 32 || administratorID == targetID {
+		return ErrUnauthorized
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err = lockActiveDevice(ctx, tx, vaultID, administratorID); err != nil {
+		return err
+	}
+	hash := sha256.Sum256(token)
+	var valid bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND token_hash=$3 AND revoked_at IS NULL)`, vaultID, administratorID, hash[:]).Scan(&valid); err != nil {
+		return err
+	}
+	if !valid {
+		return ErrUnauthorized
+	}
+	result, err := tx.Exec(ctx, `UPDATE devices SET revoked_at=now() WHERE vault_id=$1 AND id=$2 AND revoked_at IS NULL`, vaultID, targetID)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() != 1 {
+		return ErrUnauthorized
+	}
+	return tx.Commit(ctx)
+}

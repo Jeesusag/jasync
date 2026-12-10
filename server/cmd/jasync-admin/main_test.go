@@ -354,6 +354,31 @@ func TestMigrateCommand(t *testing.T) {
 	if err := run([]string{"devices", "-vault", credential.Vault}); err != nil {
 		t.Fatal(err)
 	}
+	code, err := db.IssuePairing(ctx, credential.Vault, credential.Device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired, err := db.RedeemPairing(ctx, code)
+	clear(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(paired.Token)
+	if err = run([]string{"revoke", "-vault", credential.Vault, "-device", credential.Device, "-issuer", credential.Device, "-credential", output}); err == nil {
+		t.Fatal("guarded self-revocation accepted")
+	}
+	if err = run([]string{"revoke", "-vault", credential.Vault, "-device", paired.DeviceID, "-issuer", paired.DeviceID, "-credential", output}); err == nil {
+		t.Fatal("mismatched credential accepted")
+	}
+	if err = run([]string{"revoke", "-vault", credential.Vault, "-device", paired.DeviceID, "-issuer", credential.Device, "-credential", output}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Authenticate(ctx, credential.Vault, paired.Token); err == nil {
+		t.Fatal("guarded target still active")
+	}
+	if _, err = db.Authenticate(ctx, credential.Vault, token); err != nil {
+		t.Fatal("guarded owner revoked")
+	}
 	if err := run([]string{"revoke", "-vault", credential.Vault, "-device", credential.Device}); err != nil {
 		t.Fatal(err)
 	}

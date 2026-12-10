@@ -85,7 +85,14 @@ def main() -> None:
             # credential was altered. Do not trust it for self-protection until
             # the server confirms which device the token actually identifies.
             deploy.verify_owner_identity(owner, state)
-            deploy.command(admin + ["revoke", "-vault", owner["vault_id"], "-device", args.revoke], env=env)
+            if args.vault_name is None:
+                credential_path = deploy.initial_recovery_path(private, args.deployment_recovery_id) if args.deployment_recovery_id is not None else private / "admin-output" / "owner.jasync-secret.json"
+            else:
+                credential_path = deploy.additional_recovery_path(private, args.vault_name, args.recovery_id) if args.recovery_id is not None else deploy.additional_owner_path(private, args.vault_name)
+            if ":" in str(credential_path) or "\n" in str(credential_path) or "\r" in str(credential_path):
+                raise RuntimeError("la ruta de la credencial no se puede montar de forma segura")
+            guarded = compose + ["run", "--rm", "--no-deps", "--entrypoint", "/jasync-admin", "--volume", f"{credential_path}:/credential.json:ro", "migrate"]
+            deploy.command(guarded + ["revoke", "-vault", owner["vault_id"], "-device", args.revoke, "-issuer", owner["device_id"], "-credential", "/credential.json"], env=env)
             print("Revocación confirmada. El dispositivo puede conservar claves y copias anteriores; esto no rota la clave.")
             return
         result = deploy.command(admin + ["devices", "-vault", owner["vault_id"]], env=env, capture_output=True, text=True)

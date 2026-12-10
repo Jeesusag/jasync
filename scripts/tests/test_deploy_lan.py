@@ -60,7 +60,8 @@ class DeployLanTests(unittest.TestCase):
                 with mock.patch.object(devices.sys, "argv", base + ["--revoke", target, "--confirm-device", target]):
                     devices.main()
                 identity.assert_called_once_with(owner, {})
-                self.assertEqual(command.call_args.args[0][-5:], ["revoke", "-vault", owner["vault_id"], "-device", target])
+                self.assertEqual(command.call_args.args[0][-9:], ["revoke", "-vault", owner["vault_id"], "-device", target, "-issuer", owner["device_id"], "-credential", "/credential.json"])
+                self.assertIn(f"{private.resolve() / 'admin-output' / 'owner.jasync-secret.json'}:/credential.json:ro", command.call_args.args[0])
                 command.reset_mock()
                 identity.side_effect=RuntimeError("credential identity mismatch")
                 with mock.patch.object(devices.sys, "argv", base + ["--revoke", target, "--confirm-device", target]):
