@@ -86,22 +86,29 @@ def main() -> None:
         admin_output = private / "admin-output"
         output, output_info = invitation_directory(admin_output)
         pattern = f"invite-vault-{args.vault_name}-*.jasync-secret.json" if args.vault_name is not None else "invite-*.jasync-secret.json"
-        if not args.new and (any(admin_output.glob(pattern)) or any(output.glob(pattern))):
-            raise RuntimeError("previous invitation files exist; inspect pending attempts before explicitly requesting another")
         prefix = f"invite-vault-{args.vault_name}-" if args.vault_name is not None else "invite-"
-        name = prefix + secrets.token_hex(12) + ".jasync-secret.json"
+        if not args.new and (any(admin_output.glob(pattern)) or any(output.glob(prefix + "*"))):
+            raise RuntimeError("previous invitation files or attempts exist; inspect pending attempts before explicitly requesting another")
         if args.vault_name is None:
             credential_path = admin_output / ("deployment-recovery-" + args.deployment_recovery_id + ".jasync-secret.json" if args.deployment_recovery_id is not None else "owner.jasync-secret.json")
         else:
             credential_path = admin_output / ("recovery-" + args.vault_name + "-" + args.recovery_id + ".jasync-secret.json" if args.recovery_id is not None else "vault-" + args.vault_name + ".jasync-secret.json")
         if ":" in str(credential_path) or "\n" in str(credential_path) or "\r" in str(credential_path):
             raise RuntimeError("credential path cannot be mounted safely")
+        attempt = output / (prefix + secrets.token_hex(12))
+        attempt.mkdir(mode=0o700)
+        attempt_info = attempt.lstat()
+        if not stat.S_ISDIR(attempt_info.st_mode) or attempt_info.st_uid != os.getuid() or attempt_info.st_mode & 0o077:
+            raise RuntimeError("invitation attempt directory requires review")
         compose = ["docker", "compose", "--env-file", str(private / "compose.env"), "-p", deploy.PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(private / "compose.override.yaml")]
-        deploy.command(compose + ["run", "--rm", "--no-deps", "--entrypoint", "/jasync-admin", "--volume", str(output) + ":/output", "--volume", str(credential_path) + ":/credential.json:ro", "migrate", "invite", "-out", "/output/" + name, "-vault", owner["vault_id"], "-issuer", owner["device_id"], "-credential", "/credential.json"], env=env)
+        deploy.command(compose + ["run", "--rm", "--no-deps", "--entrypoint", "/jasync-admin", "--volume", str(attempt) + ":/output", "--volume", str(credential_path) + ":/credential.json:ro", "migrate", "invite", "-out", "/output/invitation.jasync-secret.json", "-vault", owner["vault_id"], "-issuer", owner["device_id"], "-credential", "/credential.json"], env=env)
         current = output.lstat()
         if not os.path.samestat(output_info, current) or not stat.S_ISDIR(current.st_mode) or current.st_uid != os.getuid() or current.st_mode & 0o077:
             raise RuntimeError("invitation directory changed; preserve and inspect the result")
-        path = output / name
+        current_attempt = attempt.lstat()
+        if not os.path.samestat(attempt_info, current_attempt) or not stat.S_ISDIR(current_attempt.st_mode) or current_attempt.st_uid != os.getuid() or current_attempt.st_mode & 0o077:
+            raise RuntimeError("invitation attempt directory changed; preserve and inspect the result")
+        path = attempt / "invitation.jasync-secret.json"
         check_invitation(path)
         print(f"Invitation saved privately: {path}")
         print(f"Expected vault identifier: {owner['vault_id']}")

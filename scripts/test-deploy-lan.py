@@ -217,7 +217,7 @@ def main():
             invite_argv = ["invite-lan.py", "--private-dir", str(private)]
             with mock.patch.object(invite.deploy, "PROJECT", project), mock.patch.object(invite.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(invite.sys, "platform", "linux"), mock.patch.object(invite.sys, "argv", invite_argv):
                 invite.main()
-                files = list((private / "admin-output" / "invitations").glob("invite-*.jasync-secret.json"))
+                files = list((private / "admin-output" / "invitations").glob("invite-*/invitation.jasync-secret.json"))
                 if len(files) != 1:
                     raise RuntimeError("invitation was not preserved")
                 original = files[0].read_bytes()
@@ -228,11 +228,11 @@ def main():
                         raise
                 else:
                     raise RuntimeError("a previous invitation was silently replaced")
-                if len(list((private / "admin-output" / "invitations").glob("invite-*.jasync-secret.json"))) != 1:
+                if len(list((private / "admin-output" / "invitations").glob("invite-*/invitation.jasync-secret.json"))) != 1:
                     raise RuntimeError("previous invitation was altered")
                 with mock.patch.object(invite.sys, "argv", invite_argv + ["--new"]):
                     invite.main()
-                files = list((private / "admin-output" / "invitations").glob("invite-*.jasync-secret.json"))
+                files = list((private / "admin-output" / "invitations").glob("invite-*/invitation.jasync-secret.json"))
                 if len(files) != 2 or files[0] == files[1] or not any(path.read_bytes() == original for path in files):
                     raise RuntimeError("explicit new invitation did not preserve the previous file")
                 for path in files:
@@ -302,10 +302,10 @@ def main():
                 if not any(item["device_id"] == recovered["device_id"] and item["revoked_at"] is None for item in json.loads(output.getvalue())):
                     raise RuntimeError("recovered initial device was not listed")
             invitation_dir = private / "admin-output" / "invitations"
-            initial_before = set(invitation_dir.glob("invite-*.jasync-secret.json"))
+            initial_before = set(invitation_dir.glob("invite-*/invitation.jasync-secret.json"))
             with mock.patch.object(invite.deploy, "PROJECT", project), mock.patch.object(invite.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(invite.sys, "platform", "linux"), mock.patch.object(invite.sys, "argv", invite_argv + recovery_flag + ["--new"]), contextlib.redirect_stdout(io.StringIO()):
                 invite.main()
-            initial_new = set(invitation_dir.glob("invite-*.jasync-secret.json")) - initial_before
+            initial_new = set(invitation_dir.glob("invite-*/invitation.jasync-secret.json")) - initial_before
             if len(initial_new) != 1:
                 raise RuntimeError("recovered initial invitation was not uniquely preserved")
             initial_invitation = initial_new.pop()
@@ -363,10 +363,10 @@ def main():
                 devices.main()
                 if not any(item["device_id"] == second_recovered["device_id"] and item["revoked_at"] is None for item in json.loads(output.getvalue())):
                     raise RuntimeError("recovered additional device was not listed")
-            second_before = set(invitation_dir.glob(f"invite-vault-{vault_label}-*.jasync-secret.json"))
+            second_before = set(invitation_dir.glob(f"invite-vault-{vault_label}-*/invitation.jasync-secret.json"))
             with mock.patch.object(invite.deploy, "PROJECT", project), mock.patch.object(invite.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(invite.sys, "platform", "linux"), mock.patch.object(invite.sys, "argv", invite_argv + second_flag), contextlib.redirect_stdout(io.StringIO()):
                 invite.main()
-            second_new = set(invitation_dir.glob(f"invite-vault-{vault_label}-*.jasync-secret.json")) - second_before
+            second_new = set(invitation_dir.glob(f"invite-vault-{vault_label}-*/invitation.jasync-secret.json")) - second_before
             if len(second_new) != 1:
                 raise RuntimeError("recovered additional invitation was not uniquely preserved")
             paired_initial = redeem_scoped_invitation(port, initial_invitation, owner["vault_id"], second["vault_id"])

@@ -94,8 +94,14 @@ class MultiVaultTests(unittest.TestCase):
                         self.assertEqual(args[args.index("-issuer") + 1], other["device_id"])
                         self.assertEqual(args[args.index("-credential") + 1], "/credential.json")
                         self.assertIn(f"{private.resolve() / 'admin-output' / 'vault-synthetic.jasync-secret.json'}:/credential.json:ro",args)
-                        self.assertIn(f"{private.resolve() / 'admin-output' / 'invitations'}:/output",args)
+                        mounted=Path(args[args.index("--volume")+1].removesuffix(":/output"))
+                        self.assertEqual(mounted.parent,private.resolve() / 'admin-output' / 'invitations')
+                        self.assertTrue(mounted.name.startswith("invite-vault-synthetic-"))
                         self.assertNotIn(f"{private.resolve() / 'admin-output'}:/output",args)
+                        with mock.patch.object(invite.sys,"argv",argv+["--new"]), mock.patch.object(invite,"check_invitation"):
+                            module.main()
+                        second_args=command.call_args.args[0];second_mount=Path(second_args[second_args.index("--volume")+1].removesuffix(":/output"))
+                        self.assertNotEqual(mounted,second_mount);self.assertNotIn(f"{mounted}:/output",second_args)
                         command.reset_mock();identity.side_effect=RuntimeError("identity mismatch")
                         with self.assertRaisesRegex(RuntimeError,"identity mismatch"):
                             module.main()
@@ -123,24 +129,32 @@ class MultiVaultTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError,"previous invitation files"):
                     invite.main()
                 command.assert_not_called();self.assertEqual(old.read_text(),"pending")
+                old.unlink();flat=admin/"invitations"/"invite-legacy.jasync-secret.json";flat.write_text("pending")
+                with self.assertRaisesRegex(RuntimeError,"previous invitation files"):invite.main()
+                command.assert_not_called();self.assertEqual(flat.read_text(),"pending");flat.unlink()
+                (admin/"invitations"/"invite-interrupted").mkdir(mode=0o700)
+                with self.assertRaisesRegex(RuntimeError,"previous invitation files"):
+                    invite.main()
+                command.assert_not_called()
 
     def test_uncertain_invitation_is_preserved_in_separate_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             private=Path(tmp);(private/"deployment.json").write_text("{}");(private/"admin-output").mkdir(mode=0o700)
             argv=["tool","--private-dir",str(private)];output=private/"admin-output"/"invitations"
-            def interrupted(*_args,**_kwargs):
-                (output/"invite-pending.jasync-secret.json").write_text("synthetic pending")
+            def interrupted(args,**_kwargs):
+                attempt=Path(args[args.index("--volume")+1].removesuffix(":/output"))
+                (attempt/"invitation.jasync-secret.json").write_text("synthetic pending")
                 raise RuntimeError("uncertain result")
             with mock.patch.object(invite.sys,"platform","linux"), mock.patch.object(invite.sys,"argv",argv), mock.patch.object(invite.deploy,"deployment_lock",return_value=nullcontext()), mock.patch.object(invite.deploy,"verify_local_docker"), mock.patch.object(invite.deploy,"prepare",return_value={}), mock.patch.object(invite.deploy,"verify_project_owner"), mock.patch.object(invite.deploy,"verify_existing_volume"), mock.patch.object(invite.deploy,"read_owner",return_value=OWNER), mock.patch.object(invite.deploy,"verify_owner"), mock.patch.object(invite.deploy,"verify_owner_identity"), mock.patch.object(invite.deploy,"command",side_effect=interrupted) as command:
                 with self.assertRaisesRegex(RuntimeError,"uncertain result"):invite.main()
                 with self.assertRaisesRegex(RuntimeError,"previous invitation files"):invite.main()
-                self.assertEqual(command.call_count,1);self.assertEqual((output/"invite-pending.jasync-secret.json").read_text(),"synthetic pending")
+                self.assertEqual(command.call_count,1);pending=list(output.glob("invite-*/invitation.jasync-secret.json"));self.assertEqual(len(pending),1);self.assertEqual(pending[0].read_text(),"synthetic pending")
                 def replace_directory(*_args,**_kwargs):
                     output.rename(output.with_name("invitations-preserved"));output.mkdir(mode=0o700)
                 command.side_effect=replace_directory
                 with mock.patch.object(invite.sys,"argv",argv+["--new"]):
                     with self.assertRaisesRegex(RuntimeError,"directory changed"):invite.main()
-                self.assertEqual((output.with_name("invitations-preserved")/"invite-pending.jasync-secret.json").read_text(),"synthetic pending")
+                self.assertEqual((output.with_name("invitations-preserved")/pending[0].parent.name/pending[0].name).read_text(),"synthetic pending")
 
     def test_selected_admin_cannot_be_revoked_as_a_device(self):
         with tempfile.TemporaryDirectory() as tmp:
