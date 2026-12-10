@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import stat
 import subprocess
 import sys
 
@@ -30,6 +31,19 @@ def check_invitation(path: Path) -> None:
         raise RuntimeError("invitation code is invalid; preserve it for inspection") from None
     if len(decoded) != 32 or base64.urlsafe_b64encode(decoded).decode("ascii").rstrip("=") != value["code"]:
         raise RuntimeError("invitation code is invalid; preserve it for inspection")
+
+
+def invitation_directory(admin_output: Path):
+    """Separate writable invitation output from administrative credentials."""
+    directory = admin_output / "invitations"
+    try:
+        directory.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise RuntimeError("invitation directory ownership or permissions require review")
+    return directory, info
 
 
 def main() -> None:
@@ -69,20 +83,24 @@ def main() -> None:
                 owner = deploy.read_additional_recovery_owner(private, args.vault_name, args.recovery_id)
             deploy.verify_owner(owner, state)
         deploy.verify_owner_identity(owner, state)
-        output = private / "admin-output"
+        admin_output = private / "admin-output"
+        output, output_info = invitation_directory(admin_output)
         pattern = f"invite-vault-{args.vault_name}-*.jasync-secret.json" if args.vault_name is not None else "invite-*.jasync-secret.json"
-        if any(output.glob(pattern)) and not args.new:
+        if not args.new and (any(admin_output.glob(pattern)) or any(output.glob(pattern))):
             raise RuntimeError("previous invitation files exist; inspect pending attempts before explicitly requesting another")
         prefix = f"invite-vault-{args.vault_name}-" if args.vault_name is not None else "invite-"
         name = prefix + secrets.token_hex(12) + ".jasync-secret.json"
         if args.vault_name is None:
-            credential_path = output / ("deployment-recovery-" + args.deployment_recovery_id + ".jasync-secret.json" if args.deployment_recovery_id is not None else "owner.jasync-secret.json")
+            credential_path = admin_output / ("deployment-recovery-" + args.deployment_recovery_id + ".jasync-secret.json" if args.deployment_recovery_id is not None else "owner.jasync-secret.json")
         else:
-            credential_path = output / ("recovery-" + args.vault_name + "-" + args.recovery_id + ".jasync-secret.json" if args.recovery_id is not None else "vault-" + args.vault_name + ".jasync-secret.json")
+            credential_path = admin_output / ("recovery-" + args.vault_name + "-" + args.recovery_id + ".jasync-secret.json" if args.recovery_id is not None else "vault-" + args.vault_name + ".jasync-secret.json")
         if ":" in str(credential_path) or "\n" in str(credential_path) or "\r" in str(credential_path):
             raise RuntimeError("credential path cannot be mounted safely")
         compose = ["docker", "compose", "--env-file", str(private / "compose.env"), "-p", deploy.PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(private / "compose.override.yaml")]
         deploy.command(compose + ["run", "--rm", "--no-deps", "--entrypoint", "/jasync-admin", "--volume", str(output) + ":/output", "--volume", str(credential_path) + ":/credential.json:ro", "migrate", "invite", "-out", "/output/" + name, "-vault", owner["vault_id"], "-issuer", owner["device_id"], "-credential", "/credential.json"], env=env)
+        current = output.lstat()
+        if not os.path.samestat(output_info, current) or not stat.S_ISDIR(current.st_mode) or current.st_uid != os.getuid() or current.st_mode & 0o077:
+            raise RuntimeError("invitation directory changed; preserve and inspect the result")
         path = output / name
         check_invitation(path)
         print(f"Invitation saved privately: {path}")
