@@ -1,6 +1,26 @@
 # Pendientes integrales de Jasync
 
-Corte: 9 de diciembre de 2026, repositorio `45891c6` antes de esta actualización documental. Esta lista reúne los pendientes conocidos para completar el alcance acordado; los detalles, evidencia histórica y límites se conservan en [requisitos](../Jasync_Requerimientos.md), [auditoría](auditoria-requisitos.md), [estado](estado.md) y [pruebas externas](pruebas-externas-pendientes.md). Una función implementada parcialmente o probada con simulaciones no equivale a aceptación. El servidor real y los complementos instalados pueden tener versiones distintas del repositorio. No usar bóvedas reales ni datos clínicos mientras las verificaciones críticas estén pendientes.
+Corte: 10 de diciembre de 2026, código en `a08a924` antes de esta actualización documental. Esta lista reúne los pendientes conocidos para completar el alcance acordado; los detalles, evidencia histórica y límites se conservan en [requisitos](../Jasync_Requerimientos.md), [auditoría](auditoria-requisitos.md), [estado](estado.md) y [pruebas externas](pruebas-externas-pendientes.md). Una función implementada parcialmente o probada con simulaciones no equivale a aceptación. El servidor real y los complementos instalados pueden tener versiones distintas del repositorio. No usar bóvedas reales ni datos clínicos mientras las verificaciones críticas estén pendientes.
+
+## Estado real y decisión de salida
+
+**No listo para producción.** Jasync es un prototipo avanzado con sincronización parcial y mecanismos experimentales de administración y recuperación. Hay pruebas automatizadas amplias y ensayos limitados con datos ficticios; todavía no hay evidencia suficiente de integridad, recuperación, seguridad ni compatibilidad para el uso cotidiano por varias personas. No hay una fecha de salida ni un porcentaje de avance fiables: falta completar funciones y medir su comportamiento en el entorno y los dispositivos reales.
+
+La evidencia física comunicada por el usuario corresponde a versiones instaladas que pueden ser anteriores al código de este corte. En Ubuntu se puso en marcha una instalación LAN con HTTPS; Mac y Windows intercambiaron notas, incluidas ediciones automáticas y una reconexión, y el iPhone intercambió notas con la Mac y superó ensayos limitados de bloqueo y reconexión. Un movimiento requirió intervención y una prueba sintética en Windows falló sin diagnóstico. Android conserva un intento de vinculación incierto y no ha completado la prueba TLS y de sincronización; iPadOS sigue pendiente. Ninguna plataforma tiene aprobada la matriz integral de aceptación.
+
+### Bloqueos para producción, por prioridad
+
+1. **Integridad y recuperación:** completar y verificar conflictos sin pérdida silenciosa, interrupciones, colisiones de rutas e identidades, colas, restauración e historial. Integrar carpetas vacías y anidadas y el ciclo completo de adjuntos, incluidas modificaciones posteriores. Probar fallos reales de almacenamiento y cierres forzados.
+2. **Personas y claves:** completar alta, identificación, dispositivos, baja y recuperación independientes por persona; validar aislamiento integral entre dos personas y varios dispositivos. Implementar rotación real de claves, distribución autenticada e historial con claves anteriores. Los comandos administrativos actuales son experimentales y no completan estos flujos.
+3. **Seguridad y compatibilidad:** validar TLS, WSS autenticado y orígenes por plataforma; completar negociación entre versiones, permisos, límites y revisión de dependencias. Obtener una auditoría independiente de seguridad e integridad y resolver sus hallazgos antes de declarar producción.
+4. **Operación y desastre:** comprobar en el Ubuntu elegido instalación, migración, actualización, reinicio, respaldo protegido, copia externa y restauración aislada con descifrado; preservar Nginx, servicios y datos existentes. La versión realmente instalada debe verificarse antes de cualquier ensayo o actualización.
+5. **Producto y aceptación:** terminar instalación y distribución seguras, licencia, estados y recuperación para el usuario; ejecutar la matriz cruzada de las cinco plataformas con datos ficticios, medir rendimiento y definir límites soportados basados en resultados.
+
+### Comprobaciones de este corte
+
+El 10 de diciembre de 2026, en el checkout local `a08a924`, pasaron 675 pruebas del complemento, `npm run typecheck`, 66 pruebas de scripts y `go test ./...`. Las pruebas Go se repitieron fuera del aislamiento porque este impedía abrir el puerto local de un servidor de prueba; la segunda ejecución pasó. Este conjunto no acredita una integración nueva con PostgreSQL ni una instalación física. Las pruebas Docker y los resultados históricos descritos más abajo corresponden a sus fechas y configuraciones, no a una validación completa nueva. No se inspeccionó ni modificó el servidor Ubuntu en este corte.
+
+Subir commits a GitHub solo publica el código y esta documentación: no actualiza el servidor ni los complementos instalados y no convierte los ensayos anteriores en una validación de la versión nueva. La matriz detallada y las acciones pendientes se mantienen en las secciones siguientes.
 
 ## 1. Personas, bóvedas y acceso
 
