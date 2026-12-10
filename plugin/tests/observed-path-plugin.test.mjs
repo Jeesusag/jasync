@@ -300,9 +300,23 @@ test("captured untracked move is removed only after the worker verifies it",asyn
 test("failed capture stays visible and blocks synchronization and locking",async()=>{
   const s=await setup();try{
     s.failWrites(true);s.handlers.get("delete")(new globalThis.__jasyncTestFile("lost.md"));
-    await assert.rejects(s.plugin.observedWrites,/disk full/);assert.equal(s.plugin.observedFault,true);
+    await assert.rejects(s.plugin.observedWrites,/recovery marker could not be saved/);assert.equal(s.plugin.observedFault,true);
     assert.equal(s.plugin.observedMoves[0].path,"lost.md");assert.throws(()=>s.plugin.lockKeySession(),/pendientes/);
     await assert.rejects(s.plugin.syncTestVault(),/Ya hay una prueba en curso/);
+  }finally{s.restore();}
+});
+
+test("failed event capture persists a path-free review marker across reopening",async()=>{
+  const s=await setup();try{
+    const adapter=s.plugin.app.vault.adapter,write=adapter.write;
+    adapter.write=async(path,value)=>{if(path.includes("/observed-"))throw new Error("synthetic journal failure");return write(path,value);};
+    s.handlers.get("delete")(new globalThis.__jasyncTestFile("synthetic-lost.md"));
+    await assert.rejects(s.plugin.observedWrites,/synthetic journal failure/);
+    assert.equal((await s.plugin.getLockedPathGuard().snapshot()).dirty,true);
+    for(const value of s.files.values())assert.ok(!value.includes("synthetic-lost.md"));
+    s.plugin.observedWorker=null;s.plugin.observedLoad=null;s.plugin.observedFault=false;s.plugin.lockedReviewRequired=false;
+    adapter.write=write;await s.plugin.loadObservedPaths();
+    assert.equal(s.plugin.lockedReviewRequired,true);assert.equal(s.plugin.autoPaused,true);
   }finally{s.restore();}
 });
 

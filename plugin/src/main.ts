@@ -201,7 +201,7 @@ export default class JasyncPlugin extends Plugin {
         await this.lockedWrites;const guard=this.getLockedPathGuard(),state=await guard.snapshot();
         if(!state.dirty)throw new Error("No hay cambios marcados durante el bloqueo");
         const generation=this.observedGeneration,modal=new Modal(this.app);modal.titleEl.setText("Revisar cambios de ruta");
-        modal.contentEl.createEl("p",{text:"Se observaron movimientos o borrados mientras la clave estaba bloqueada. Jasync no guardó las rutas. Antes de confirmar, revisa toda la bóveda, conserva las variantes y registra explícitamente los movimientos o borrados que correspondan. La sincronización permanece detenida hasta completar esta revisión."});
+        modal.contentEl.createEl("p",{text:"Se observaron movimientos o borrados mientras la clave estaba bloqueada o no se pudo guardar un cambio de ruta. Es posible que Jasync no haya guardado las rutas. Antes de confirmar, revisa toda la bóveda, conserva las variantes y registra explícitamente los movimientos o borrados que correspondan. La sincronización permanece detenida hasta completar esta revisión."});
         new Setting(modal.contentEl).addButton(button=>button.setButtonText("Ya revisé y concilié las rutas").onClick(()=>{
           button.setDisabled(true);void (async()=>{
             await this.acknowledgeLockedPathReview(guard,state.generation,generation);modal.close();new Notice("Jasync: revisión registrada. Vuelve a sincronizar.",10000);
@@ -792,7 +792,14 @@ export default class JasyncPlugin extends Plugin {
       await this.loadObservedPaths();
       if(!this.observedWorker || !await this.observedWorker.record(journalEvent))throw new Error("Observed path journal overflow");
     });
-    this.observedWrites=task.catch(error=>{this.observedStorageFailure();throw error;}).finally(()=>{this.observedSaving--;});
+    this.observedWrites=task.catch(async error=>{
+      this.observedStorageFailure();
+      // The event may not have reached the encrypted journal. Record a
+      // path-free review marker so reopening cannot silently forget it.
+      this.captureLockedPath();
+      try{await this.lockedWrites;}catch{throw new Error("Observed path and recovery marker could not be saved");}
+      throw error;
+    }).finally(()=>{this.observedSaving--;});
     void this.observedWrites.then(()=>this.scheduleObservedMoves(),()=>undefined);
   }
 
