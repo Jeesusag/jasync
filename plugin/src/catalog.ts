@@ -1,4 +1,5 @@
 import { collisionKey,legacyCollisionKey,validatePath } from "./paths.ts";
+import { maxNewNoteBatch } from "./batch-limits.ts";
 import type { AtomicStorage } from "./queue";
 import { decodeBase64,encodeBase64 as b64 } from "./base64.ts";
 import { parseFlatJson } from "./flat-json.ts";
@@ -109,14 +110,14 @@ export class EncryptedCatalog {
     return changed;
   }
   checkNewBatch(input:readonly {fileId:string;path:string}[]):Promise<void>{
-    if(!Array.isArray(input) || !input.length || input.length>16)return Promise.reject(new Error("Invalid catalog batch"));
+    if(!Array.isArray(input) || !input.length || input.length>maxNewNoteBatch)return Promise.reject(new Error("Invalid catalog batch"));
     const captured=input.map(entry=>({fileId:entry.fileId,path:entry.path}));
     return this.run(async()=>{this.checkFileBatch(await this.read(),captured,true);});
   }
   /** Reserve file identities together only after their encrypted operations
    * are durable. Exact replays are allowed; a collision rejects the group. */
   adoptBatch(input:readonly {fileId:string;path:string}[]):Promise<void>{
-    if(!Array.isArray(input) || !input.length || input.length>16)return Promise.reject(new Error("Invalid catalog batch"));
+    if(!Array.isArray(input) || !input.length || input.length>maxNewNoteBatch)return Promise.reject(new Error("Invalid catalog batch"));
     const captured=input.map(entry=>({fileId:entry.fileId,path:entry.path}));
     return this.run(async()=>{
       const entries=await this.read();if(this.checkFileBatch(entries,captured))await this.write(entries);

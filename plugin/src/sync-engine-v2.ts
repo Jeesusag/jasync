@@ -19,6 +19,7 @@ import { SnapshotApplier } from "./snapshot-applier.ts";
 import { bootstrapSnapshotV2,checkSnapshotCheckpointV2,snapshotPendingV2,verifySnapshotCut } from "./snapshot-bootstrap.ts";
 import { checkInitialQueuedPathsV2,checkQueuedTargetV2 } from "./preflight-initial.ts";
 import { enqueueLocalMarkdown,enqueueNewMarkdownBatch } from "./local-upload.ts";
+import { maxNewNoteBatch } from "./batch-limits.ts";
 import { enqueueAttachment } from "./local-attachment.ts";
 import { enqueueReviewedFolderOperation } from "./local-folder-operation.ts";
 import { verifyResolvedFolderPath } from "./folder-path-check.ts";
@@ -254,7 +255,7 @@ async function runSyncV2(options:SyncV2Options):Promise<void>{
         if(observedNow.overflowed || observedNow.events.length || lockedNow.dirty)throw new Error("Observed path changes require reconciliation before folder scan");
         await enqueueReviewedFolderOperation(folderOptions,{version:4,type:"folder",action:"create",path},2);
       }
-      for(let i=0;i<newPaths.length;i+=16){check();await enqueueNewMarkdownBatch(source,catalog,indexFor,journal,contentKey,vaultId,newPaths.slice(i,i+16),options.approveNew,configDir,{deviceId},options.isActive);}
+      for(let i=0;i<newPaths.length;i+=maxNewNoteBatch){check();await enqueueNewMarkdownBatch(source,catalog,indexFor,journal,contentKey,vaultId,newPaths.slice(i,i+maxNewNoteBatch),options.approveNew,configDir,{deviceId},options.isActive);}
       for(const path of plan.modified.filter(item=>!pendingIds.has(item.fileId)).map(item=>item.path)){check();await enqueueLocalMarkdown(source,catalog,indexFor,journal,contentKey,vaultId,path,options.approveNew,configDir,{deviceId});}
       if(binary && binaryPlan){for(const path of [...binaryPlan.newPaths,...binaryPlan.modified]){check();await enqueueAttachment(binary.source,catalog,indexFor,journal,contentKey,vaultId,path,options.approveNew,configDir,{deviceId});}}
     }

@@ -4,6 +4,7 @@ import { excludedPath } from "./scan.ts";
 import { exceedsUtf8Limit } from "./utf8-limit.ts";
 import { checkMarkdownSizeHint,maxMarkdownBytes } from "./markdown-size.ts";
 import { LocalScanReviewError } from "./local-scan-review.ts";
+import { maxNewNoteBatch } from "./batch-limits.ts";
 import type { EncryptedCatalog,CatalogEntry } from "./catalog";
 import type { EncryptedIndex } from "./encrypted-index";
 import type { OperationJournal,PendingOperation } from "./queue";
@@ -24,7 +25,7 @@ export async function enqueueLocalMarkdown(source:LocalSource,catalog:EncryptedC
 /** The caller must serialize vault work. Each bounded group is persisted before
  * catalog adoption; a partially completed call remains recoverable. */
 export async function enqueueNewMarkdownBatch(source:LocalSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,input:readonly string[],approveNew:boolean,configDir=".obsidian",v2?:{deviceId:string},isActive:()=>boolean=()=>true):Promise<void>{
-  const paths=[...input];if(!paths.length || paths.length>16 || new Set(paths).size!==paths.length)throw new Error("Invalid note batch");
+  const paths=[...input];if(!paths.length || paths.length>maxNewNoteBatch || new Set(paths).size!==paths.length)throw new Error("Invalid note batch");
   const desired=new Set(paths.map(path=>collisionKey(path,configDir)));
   const listMatches=async()=>{
     const listed=await source.list();if(listed.length>10000)throw new Error("Vault scan limit exceeded");const all=[...listed];
@@ -40,6 +41,11 @@ export async function enqueueNewMarkdownBatch(source:LocalSource,catalog:Encrypt
   if(!isActive())throw new Error("Sync session closed");
   const initial=await listMatches();if(!isActive())throw new Error("Sync session closed");
   const entries=await catalog.list(),pendingIds=new Set((await journal.pending()).map(item=>item.fileId));
+  const entriesByKey=new Map<string,CatalogEntry>();let indexed=0;
+  for(const entry of entries){
+    if(++indexed%512===0){await new Promise<void>(resolve=>setTimeout(resolve,0));if(!isActive())throw new Error("Sync session closed");}
+    const key=collisionKey(entry.path,configDir);if(!entriesByKey.has(key))entriesByKey.set(key,entry);
+  }
   if(!isActive())throw new Error("Sync session closed");
   let prepared:Array<{operation:PendingOperation;path:string}>=[],ciphertextChars=0;
   const flush=async()=>{
@@ -58,7 +64,7 @@ export async function enqueueNewMarkdownBatch(source:LocalSource,catalog:Encrypt
   for(const path of paths){
     if(!isActive())throw new Error("Sync session closed");
     const selected:LocalSource={list:async()=>[...(initial.get(collisionKey(path,configDir))??[])],readText:name=>source.readText(name),...(source.textSizeHint?{textSizeHint:(name:string)=>source.textSizeHint!(name)}:{})};
-    const item=await prepareLocalMarkdown(selected,catalog,indexFor,journal,key,vaultId,path,approveNew,configDir,v2,{entries,pendingIds});
+    const item=await prepareLocalMarkdown(selected,catalog,indexFor,journal,key,vaultId,path,approveNew,configDir,v2,{entriesByKey,pendingIds});
     if(!item || item.operation.baseRevision!=="0")throw new Error("New note changed during batch preparation");
     if(ciphertextChars && ciphertextChars+item.operation.ciphertext.length>2_000_000)await flush();
     prepared.push(item);ciphertextChars+=item.operation.ciphertext.length;
@@ -67,14 +73,14 @@ export async function enqueueNewMarkdownBatch(source:LocalSource,catalog:Encrypt
   await flush();
 }
 
-async function prepareLocalMarkdown(source:LocalSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian",v2?:{deviceId:string},batch?:{entries:CatalogEntry[];pendingIds:Set<string>}):Promise<{operation:PendingOperation;path:string}|null>{
+async function prepareLocalMarkdown(source:LocalSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,journal:OperationJournal,key:CryptoKey,vaultId:string,path:string,approveNew:boolean,configDir=".obsidian",v2?:{deviceId:string},batch?:{entriesByKey:Map<string,CatalogEntry>;pendingIds:Set<string>}):Promise<{operation:PendingOperation;path:string}|null>{
   const v2Options=v2===undefined?undefined:{deviceId:v2.deviceId};
   validatePath(path,configDir);
   if(excludedPath(path,configDir)||!path.toLowerCase().endsWith(".md"))throw new Error("Path is excluded or unsupported");
   const paths=await source.list(),target=collisionKey(path,configDir);let matches=0;
   for(const existing of paths){let candidate:string;try{candidate=collisionKey(existing.normalize("NFC"),configDir);}catch{continue;}if(candidate===target){if(existing!==path)throw new Error("Path collision");matches++;}}
   if(matches!==1)throw new Error("File unavailable or ambiguous");
-  const entries=batch?.entries??await catalog.list(),entry=entries.find(item=>collisionKey(item.path,configDir)===target);
+  const entry=batch?batch.entriesByKey.get(target):(await catalog.list()).find(item=>collisionKey(item.path,configDir)===target);
   if(entry && entry.path!==path)throw new Error("Catalog path collision");
   if(!entry)validateNewPortablePath(path,configDir);
   if(!entry && !approveNew)throw new Error("Initial upload requires confirmation");

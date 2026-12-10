@@ -8,6 +8,7 @@ import { EncryptedIndex } from "./src/encrypted-index.ts";
 import { EncryptedCatalog } from "./src/catalog.ts";
 import { OperationJournal } from "./src/queue.ts";
 import { enqueueLocalMarkdown,enqueueNewMarkdownBatch } from "./src/local-upload.ts";
+import { maxNewNoteBatch } from "./src/batch-limits.ts";
 import { ObsidianJournalStorage } from "./src/obsidian-storage.ts";
 
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
@@ -29,7 +30,7 @@ for(const count of sizes){
   const paths=Array.from({length:count},(_,i)=>`synthetic-${i}.md`);let listings=0;
   const source={list:async()=>{listings++;return paths;},readText:async()=>"synthetic note\n"};
   const started=performance.now();
-  if(batch){for(let i=0;i<paths.length;i+=16)await enqueueNewMarkdownBatch(source,catalog,indexFor,journal,content,vault,paths.slice(i,i+16),true);}
+  if(batch){for(let i=0;i<paths.length;i+=maxNewNoteBatch)await enqueueNewMarkdownBatch(source,catalog,indexFor,journal,content,vault,paths.slice(i,i+maxNewNoteBatch),true);}
   else for(const path of paths)await enqueueLocalMarkdown(source,catalog,indexFor,journal,content,vault,path,true);
   const elapsedMs=performance.now()-started;
   if(adapter){

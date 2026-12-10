@@ -60,6 +60,7 @@ Corte: 9 de diciembre de 2026, repositorio `45891c6` antes de esta actualizació
 
 - Medir en las cinco plataformas latencia inicial e incremental, CPU, memoria, batería, red, capacidad de respuesta, adjuntos grandes, colas y bóvedas con muchos archivos y carpetas. Determinar y publicar tamaños soportados basados en resultados repetibles.
 - Reducir crecimiento de escrituras y enumeraciones en descargas y colas grandes, así como el uso de memoria de adjuntos. Las mediciones actuales son sintéticas y no establecen límites móviles ni de producción.
+- La primera subida agrupa hasta 64 notas pequeñas (antes 16), manteniendo el límite habitual de dos millones de caracteres cifrados por grupo y guardando la cola antes del catálogo. En muestras sintéticas en memoria de 800 notas, las escrituras de cada diario bajaron de 50 a 13 y los bytes lógicos acumulados de la cola de 6 326 900 a 1 796 274. La prueba de fallo reabrió la cola y recuperó las 64 operaciones tras fallar el catálogo. Sigue existiendo crecimiento aproximadamente cuadrático, un grupo puede retener más operaciones en memoria y faltan mediciones repetidas y móviles; los valores no establecen capacidad soportada.
 - Validar rendimiento con desconexiones, reconexiones, múltiples usuarios y carga concurrente sin comprometer recuperación o límites de recursos.
 
 ## 7. Validaciones físicas y de aceptación

@@ -36,6 +36,21 @@ test("a note batch persists together and recovers catalog failure from encrypted
   assert.deepEqual((await catalog.list()).map(entry=>entry.path).sort(),paths);assert.deepEqual(await reopened.pending(),[]);
   for(const operation of pending)assert.ok((await (await s.indexFor(operation.fileId)).get()).content.startsWith("synthetic "));
 });
+test("a full 64-note batch survives a catalog failure and reconstructs all identities",async()=>{
+  const s=await setup(),paths=Array.from({length:64},(_,i)=>`synthetic-${i}.md`);s.source.list=async()=>paths;s.source.readText=async path=>`content ${path}`;
+  s.catalogStorage.fail=true;await assert.rejects(enqueueNewMarkdownBatch(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,paths,true),/disk full/);
+  const reopened=await OperationJournal.load(s.queueStorage),pending=await reopened.pending();assert.equal(pending.length,64);s.catalogStorage.fail=false;
+  const catalog=new EncryptedCatalog(s.catalogStorage,s.catalogKey,vault,device),committer=new OutgoingIndexer(vault,device,s.content,s.indexFor,catalog);
+  let cursor=0;await new Uploader(reopened,{submit:async()=>String(++cursor)},committer).flush();
+  assert.deepEqual((await catalog.list()).map(item=>item.path).sort(),[...paths].sort());assert.deepEqual(await reopened.pending(),[]);
+  for(const operation of pending){const entry=await (await s.indexFor(operation.fileId)).get();assert.equal(entry.content,`content ${entry.path}`);}
+});
+test("a batch larger than the bounded limit is rejected before reading or queueing",async()=>{
+  const s=await setup(),paths=Array.from({length:65},(_,i)=>`synthetic-${i}.md`);let reads=0;
+  s.source.readText=async()=>{reads++;return "synthetic";};
+  await assert.rejects(enqueueNewMarkdownBatch(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,paths,true),/Invalid note batch/);
+  assert.equal(reads,0);assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
+});
 test("a lost catalog write acknowledgement replays the entire durable batch",async()=>{
   const s=await setup(),paths=["a.md","b.md","c.md"];s.source.list=async()=>paths;s.source.readText=async path=>`synthetic ${path}`;
   const replace=s.catalogStorage.replace.bind(s.catalogStorage);
