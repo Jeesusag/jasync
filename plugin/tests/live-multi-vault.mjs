@@ -9,8 +9,17 @@ import { importVaultRoot, deriveDeviceKey } from "../src/key-derivation.ts";
 import { seal } from "../src/crypto.ts";
 import { decryptMarkdownRevision } from "../src/apply-revision.ts";
 import { probeNotifications } from "../src/notification-probe.ts";
+import { syncMarkdown } from "../src/sync-engine.ts";
+import { syncWithConflictCopies } from "../src/sync-conflict-cycle.ts";
+import { NetworkError } from "../src/retry.ts";
 
 const url=process.env.JASYNC_MULTI_URL;
+let stage="setup";
+process.on("uncaughtException",error=>{
+  const known=["File changed locally","Queued conflict cannot be resolved safely","Authenticated local base unavailable","Sync session closed","Sync session unavailable","Initial inventory is unavailable","Conflict copy destination exists","Another application is pending","Missing apply intent","No supported authenticated conflict"];
+  const reason=known.indexOf(error?.message)+1;
+  process.stderr.write(`JASYNC_SAFE_STAGE:${stage} REASON:${reason}\n`);process.exitCode=1;
+});
 const inputs=JSON.parse(process.env.JASYNC_MULTI_FIXTURES);
 const requester=async r=>{
   const response=await fetch(r.url,{method:r.method,headers:r.headers,body:r.body,redirect:"error"});
@@ -19,6 +28,12 @@ const requester=async r=>{
 class Secrets{values=new Map();getSecret(id){return this.values.get(id)??null;}setSecret(id,value){this.values.set(id,value);}}
 class Settings{value=null;async get(){return this.value;}async save(value){this.value=value;}}
 class Storage{value=null;async read(){return this.value;}async replace(value){this.value=value;}}
+class Vault{
+  files=new Map();allPaths(){return [...this.files.keys()];}async list(){return this.allPaths();}
+  async readText(path){if(!this.files.has(path))throw new Error("missing synthetic file");return this.files.get(path);}
+  async createText(path,content){if(this.files.has(path))throw new Error("synthetic destination exists");this.files.set(path,content);}
+  async processText(path,fn){this.files.set(path,fn(await this.readText(path)));}
+}
 const b64=bytes=>btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(""));
 const clients=[];
 for(const [index,item] of inputs.entries()){
@@ -85,6 +100,28 @@ for(const [index,item] of inputs.entries()){
   const committed=await secondary.revision("3");assert.deepEqual(await decryptMarkdownRevision(key,item.vault,committed),{path,content:"synthetic concurrent winner"});
   const local={cursor:"3",file_id:losing.fileId,operation_id:losing.operationId,device_id:link.deviceId,base_revision:losing.baseRevision,kind:losing.kind,protocol_version:losing.protocolVersion,nonce:losing.nonce,ciphertext:losing.ciphertext};
   assert.deepEqual(await decryptMarkdownRevision(secondaryKey,item.vault,local),{path,content:"synthetic concurrent queued edit"});
+  // Exercise the actual sync engine and conflict-copy recovery independently
+  // in each vault, using separate local files and durable journals per device.
+  const engine=(deviceId,transport)=>{
+    const vault=new Vault(),stores=new Map();
+    return {vault,options:{vaultId:item.vault,deviceId,configDir:".obsidian",vault,source:vault,transport,
+      storage:prefix=>{if(!stores.has(prefix))stores.set(prefix,new Storage());return stores.get(prefix);},
+      deviceKey:(id,purpose)=>deriveDeviceKey(root,item.vault,id,purpose),isActive:()=>true,approveNew:true}};
+  };
+  const first=engine(item.device,primary),second=engine(link.deviceId,secondary),conflictPath=`conflict-${index}.md`;
+  stage="bootstrap-first";await syncMarkdown(first.options);stage="bootstrap-second";await syncMarkdown(second.options);
+  stage="create-base";first.vault.files.set(conflictPath,"synthetic common base");await syncMarkdown(first.options);stage="download-base";await syncMarkdown(second.options);
+  second.vault.files.set(conflictPath,"synthetic offline edit");
+  const originalCapabilities=secondary.requireSyncCapabilities;secondary.requireSyncCapabilities=async()=>{throw new NetworkError();};
+  stage="offline-edit";await assert.rejects(syncMarkdown(second.options),NetworkError);secondary.requireSyncCapabilities=originalCapabilities;
+  stage="remote-edit";first.vault.files.set(conflictPath,"synthetic remote edit");await syncMarkdown(first.options);
+  stage="resolve-conflict";const copies=[];await syncWithConflictCopies(second.options,copy=>copies.push(copy));
+  stage="check-original";
+  assert.equal(second.vault.files.get(conflictPath),"synthetic remote edit");
+  stage="check-count";assert.equal(copies.length,1);const paths=copies[0].split(", ");
+  stage="check-copy";assert.ok(paths.length>=1);for(const copy of paths)assert.equal(second.vault.files.get(copy),"synthetic offline edit");
+  stage="download-copy";await syncMarkdown(first.options);for(const copy of paths)assert.equal(first.vault.files.get(copy),"synthetic offline edit");
+  assert.equal(first.vault.files.get(conflictPath),"synthetic remote edit");
   await probeNotifications(secondary,address=>new WebSocket(address),()=>true);
   clients.push({item,primary,secondary,recovery,key,revision:changes[0],operation});
 }

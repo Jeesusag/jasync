@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"regexp"
 	"testing"
 	"time"
 
@@ -63,8 +65,11 @@ func TestTwoTypeScriptVaultsWithPostgres(t *testing.T) {
 	cmd.Env = append(os.Environ(), "JASYNC_MULTI_URL="+server.URL, "JASYNC_MULTI_FIXTURES="+string(payload))
 	// Do not print child output: credentials and recovery codes are synthetic
 	// but must not enter test logs if an assertion unexpectedly renders them.
+	var diagnostics bytes.Buffer
+	cmd.Stderr = &diagnostics
 	if err = cmd.Run(); err != nil {
-		t.Fatalf("synthetic multi-vault client failed: %v", err)
+		stage := regexp.MustCompile(`JASYNC_SAFE_STAGE:[a-z-]+ REASON:[0-9]+`).FindString(diagnostics.String())
+		t.Fatalf("synthetic multi-vault client failed: %v; %s", err, stage)
 	}
 	for _, item := range fixtures {
 		var count int
