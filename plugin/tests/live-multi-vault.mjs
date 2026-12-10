@@ -1,7 +1,9 @@
 // Isolated integration fixture: all identities, keys and content are synthetic.
 import assert from "node:assert/strict";
 import { LinkCoordinator } from "../src/link.ts";
-import { Transport } from "../src/transport.ts";
+import { Transport,RevisionConflictError } from "../src/transport.ts";
+import { OperationJournal } from "../src/queue.ts";
+import { Uploader } from "../src/upload.ts";
 import { createRecovery, recoverMasterKey } from "../src/recovery.ts";
 import { importVaultRoot, deriveDeviceKey } from "../src/key-derivation.ts";
 import { seal } from "../src/crypto.ts";
@@ -16,6 +18,7 @@ const requester=async r=>{
 };
 class Secrets{values=new Map();getSecret(id){return this.values.get(id)??null;}setSecret(id,value){this.values.set(id,value);}}
 class Settings{value=null;async get(){return this.value;}async save(value){this.value=value;}}
+class Storage{value=null;async read(){return this.value;}async replace(value){this.value=value;}}
 const b64=bytes=>btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(""));
 const clients=[];
 for(const [index,item] of inputs.entries()){
@@ -68,6 +71,20 @@ for(const [index,item] of inputs.entries()){
     const decoded=await decryptMarkdownRevision(revisionKey,item.vault,revision);
     assert.equal(decoded.content,revision.device_id===item.device?content:edited);
   }
+  // Both devices prepare independently against cursor 2 before either sends.
+  const competing=async(key,content)=>{
+    const context={vaultId:item.vault,fileId:nextContext.fileId,operationId:crypto.randomUUID(),baseRevision:"2",kind:"put"};
+    const sealed=await seal(key,context,new TextEncoder().encode(JSON.stringify({version:1,path,content})));
+    return {operationId:context.operationId,fileId:context.fileId,baseRevision:context.baseRevision,kind:"put",protocolVersion:1,nonce:b64(sealed.nonce),ciphertext:b64(sealed.ciphertext)};
+  };
+  const winning=await competing(key,"synthetic concurrent winner"),losing=await competing(secondaryKey,"synthetic concurrent queued edit");
+  const storage=new Storage(),journal=await OperationJournal.load(storage);await journal.advanceBase(losing.fileId,"2");await journal.enqueue(losing);
+  assert.equal(await primary.submit(winning),"3");
+  await assert.rejects(new Uploader(journal,secondary).flush(),RevisionConflictError);
+  const pending=await (await OperationJournal.load(storage)).pending();assert.deepEqual(pending,[losing]);
+  const committed=await secondary.revision("3");assert.deepEqual(await decryptMarkdownRevision(key,item.vault,committed),{path,content:"synthetic concurrent winner"});
+  const local={cursor:"3",file_id:losing.fileId,operation_id:losing.operationId,device_id:link.deviceId,base_revision:losing.baseRevision,kind:losing.kind,protocol_version:losing.protocolVersion,nonce:losing.nonce,ciphertext:losing.ciphertext};
+  assert.deepEqual(await decryptMarkdownRevision(secondaryKey,item.vault,local),{path,content:"synthetic concurrent queued edit"});
   await probeNotifications(secondary,address=>new WebSocket(address),()=>true);
   clients.push({item,primary,secondary,recovery,key,revision:changes[0],operation});
 }
