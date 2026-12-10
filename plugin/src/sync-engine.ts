@@ -60,7 +60,7 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
   };
   const suffix=deviceId.replace(/-/g,"");
   check();
-  if((await new LockedPathGuard(storage(`locked-${suffix}`)).snapshot()).dirty)throw new Error("Cambios de ruta con clave bloqueada requieren revisión");
+  if((await new LockedPathGuard(storage(`locked-${suffix}`)).snapshot()).dirty)throw new Error("Cambios de ruta requieren revisión");
   const [contentKey,indexKey,intentKey,catalogKey]=await Promise.all((["content","index","intent","catalog"] as const).map(p=>options.deviceKey(deviceId,p)));
   check();
   const observed=await new ObservedPathJournal(storage(`observed-${suffix}`),intentKey,vaultId,deviceId).snapshot();

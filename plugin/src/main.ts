@@ -190,16 +190,16 @@ export default class JasyncPlugin extends Plugin {
     }});
     this.addCommand({id:"retry-observed-path-experimental",name:"Reintentar cambio de ruta observado",callback:()=>{
       if(this.observedFault){new Notice("Jasync: el diario de rutas requiere recuperación; conserva los archivos y revisa el almacenamiento.",12000);return;}
-      if(this.lockedReviewRequired){new Notice("Jasync: primero revisa los cambios de ruta ocurridos mientras la clave estaba bloqueada.",12000);return;}
+      if(this.lockedReviewRequired){new Notice("Jasync: primero revisa los cambios de ruta que no se pudieron registrar con seguridad.",12000);return;}
       if(!this.observedMoves.length){new Notice("Jasync: no hay cambios observados pendientes.");return;}
       this.observedBlocked=false;this.scheduleObservedMoves(0);
       new Notice("Jasync: se reintentará el cambio observado; si requiere revisión, la sincronización permanecerá pausada.",10000);
     }});
-    this.addCommand({id:"review-locked-paths-experimental",name:"Confirmar revisión de rutas con clave bloqueada",callback:()=>{
+    this.addCommand({id:"review-locked-paths-experimental",name:"Confirmar revisión de cambios de ruta",callback:()=>{
       void (async()=>{
         if(!this.alive || !this.keySession.isUnlocked || !this.deviceLink)throw new Error("Desbloquea la clave primero");
         await this.lockedWrites;const guard=this.getLockedPathGuard(),state=await guard.snapshot();
-        if(!state.dirty)throw new Error("No hay cambios marcados durante el bloqueo");
+        if(!state.dirty)throw new Error("No hay cambios de ruta pendientes de revisión");
         const generation=this.observedGeneration,modal=new Modal(this.app);modal.titleEl.setText("Revisar cambios de ruta");
         modal.contentEl.createEl("p",{text:"Se observaron movimientos o borrados mientras la clave estaba bloqueada o no se pudo guardar un cambio de ruta. Es posible que Jasync no haya guardado las rutas. Antes de confirmar, revisa toda la bóveda, conserva las variantes y registra explícitamente los movimientos o borrados que correspondan. La sincronización permanece detenida hasta completar esta revisión."});
         new Setting(modal.contentEl).addButton(button=>button.setButtonText("Ya revisé y concilié las rutas").onClick(()=>{
@@ -721,7 +721,7 @@ export default class JasyncPlugin extends Plugin {
   }
 
   private observedStorageFailure():void{
-    if(!this.observedFault)new Notice("Jasync: no se pudo guardar o recuperar el diario de rutas. Conserva los archivos y revisa el almacenamiento antes de continuar.",15000);
+    if(!this.observedFault)new Notice("Jasync: no se pudo guardar o recuperar el diario de rutas. Conserva los archivos, revisa el almacenamiento y reinicia Obsidian antes de revisar los cambios de ruta.",15000);
     this.observedFault=true;this.observedBlocked=true;this.autoPaused=true;this.statusMessage="Diario de rutas requiere revisión";this.stopNotifications();this.renderStatus();
   }
 
@@ -762,7 +762,7 @@ export default class JasyncPlugin extends Plugin {
       const sessionActive=this.keySession.activeFor(link.vaultId);
       await this.lockedWrites;
       const locked=await this.getLockedPathGuard().snapshot();
-      if(locked.dirty){this.lockedReviewRequired=true;this.autoPaused=true;this.statusMessage="Cambios con clave bloqueada requieren revisión";this.renderStatus();}
+      if(locked.dirty){this.lockedReviewRequired=true;this.autoPaused=true;this.statusMessage="Cambios de ruta requieren revisión";this.renderStatus();}
       const key=await this.keySession.deviceKey(link.deviceId,"intent");
       if(!this.alive || !sessionActive() || this.deviceLink!==link)throw new Error("Observed path session closed");
       const directory=`${this.app.vault.configDir}/plugins/jasync`,suffix=link.deviceId.replace(/-/g,"");

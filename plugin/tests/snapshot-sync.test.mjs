@@ -434,7 +434,7 @@ test("sync protects durable observed paths before their event has been processed
 test("sync stops before reading or writing server data when locked path changes need review",async()=>{
   const {clients,revisions}=await setup(),b=clients[1],suffix=devices[1].replaceAll("-","");
   b.vault.files.set("synthetic.md","local");const guard=new LockedPathGuard(b.options.storage(`locked-${suffix}`));await guard.observe();
-  await assert.rejects(syncMarkdown(b.options),/clave bloqueada requieren revisión/);assert.equal(revisions.length,0);
+  await assert.rejects(syncMarkdown(b.options),/Cambios de ruta requieren revisión/);assert.equal(revisions.length,0);
   assert.equal(b.vault.files.get("synthetic.md"),"local");assert.equal(await b.options.storage(`out-${suffix}`).read(),null);
   await guard.acknowledge((await guard.snapshot()).generation);await syncMarkdown(b.options);assert.equal(revisions.length,1);
 });

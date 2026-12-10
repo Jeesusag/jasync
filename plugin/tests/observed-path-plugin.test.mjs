@@ -314,9 +314,13 @@ test("failed event capture persists a path-free review marker across reopening",
     await assert.rejects(s.plugin.observedWrites,/synthetic journal failure/);
     assert.equal((await s.plugin.getLockedPathGuard().snapshot()).dirty,true);
     for(const value of s.files.values())assert.ok(!value.includes("synthetic-lost.md"));
-    s.plugin.observedWorker=null;s.plugin.observedLoad=null;s.plugin.observedFault=false;s.plugin.lockedReviewRequired=false;
-    adapter.write=write;await s.plugin.loadObservedPaths();
-    assert.equal(s.plugin.lockedReviewRequired,true);assert.equal(s.plugin.autoPaused,true);
+    adapter.write=write;const reopened=new Plugin(s.plugin.app);await reopened.onload();
+    reopened.keySession=s.session;reopened.deviceLink=s.plugin.deviceLink;
+    await reopened.loadObservedPaths();
+    assert.equal(reopened.lockedReviewRequired,true);assert.equal(reopened.autoPaused,true);
+    assert.equal(reopened.statusMessage,"Cambios de ruta requieren revisión");
+    assert.equal((await reopened.getLockedPathGuard().snapshot()).dirty,true);
+    await assert.rejects(reopened.syncTestVault(),/Cambios de ruta requieren revisión/);
   }finally{s.restore();}
 });
 
@@ -348,7 +352,7 @@ test("locked rename persists a nameless guard and blocks synchronization after u
     s.plugin.lockKeySession();s.handlers.get("rename")(new globalThis.__jasyncTestFile("private-new.md"),"private-old.md");
     await s.plugin.lockedWrites;assert.equal((await s.plugin.getLockedPathGuard().snapshot()).dirty,true);
     for(const value of s.files.values()){assert.ok(!value.includes("private-old.md"));assert.ok(!value.includes("private-new.md"));}
-    s.session.isUnlocked=true;await assert.rejects(s.plugin.syncTestVault(),/clave bloqueada requieren revisión/);
+    s.session.isUnlocked=true;await assert.rejects(s.plugin.syncTestVault(),/Cambios de ruta requieren revisión/);
   }finally{s.restore();}
 });
 

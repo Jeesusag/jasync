@@ -66,7 +66,7 @@ async function runSyncV2(options:SyncV2Options):Promise<void>{
     return {read:async()=>{check();const value=await raw.read();check();return value;},replace:async value=>{check();await raw.replace(value);check();}};
   };
   const suffix=deviceId.replace(/-/g,""),locked=new LockedPathGuard(storage(`locked-${suffix}`));
-  if((await locked.snapshot()).dirty)throw new Error("Cambios de ruta con clave bloqueada requieren revisión");
+  if((await locked.snapshot()).dirty)throw new Error("Cambios de ruta requieren revisión");
   const [contentKey,indexKey,intentKey,catalogKey]=await Promise.all((["content","index","intent","catalog"] as const).map(p=>options.deviceKey(deviceId,p)));check();
   const pathJournal=new ObservedPathJournal(storage(`observed-${suffix}`),intentKey,vaultId,deviceId),observed=await pathJournal.snapshot();
   if(observed.overflowed)throw new Error("Observed path overflow requires manual recovery");
