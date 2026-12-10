@@ -9,6 +9,7 @@ import { CoordinatedApplier } from "./coordinated-applier.ts";
 import { OutgoingIndexer } from "./outgoing-indexer.ts";
 import { enqueueLocalMarkdown,enqueueNewMarkdownBatch } from "./local-upload.ts";
 import { scanMarkdown } from "./scan.ts";
+import { filterDeferredScanCollisions } from "./deferred-scan.ts";
 import { LocalScanReviewError } from "./local-scan-review.ts";
 import { Uploader } from "./upload.ts";
 import { SyncCycle } from "./sync-cycle.ts";
@@ -173,9 +174,10 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
       const stagedPaths=new Set(pendingPaths);
       const pendingDestinations=new Set<string>();
       const deferredSources=new Set<string>();
+      const deferredMoves:Array<{from:string;to:string}>=[];
       for(const event of deferredPaths){
         const sources=event.folder?catalogEntries.filter(entry=>entry.path.startsWith(event.from+"/")).map(entry=>entry.path):[event.from];
-        for(const from of sources){deferredSources.add(from);pendingPaths.add(from);if(event.to){const to=event.folder?event.to+from.slice(event.from.length):event.to;pendingDestinations.add(to);pendingPaths.add(to);}}
+        for(const from of sources){deferredSources.add(from);pendingPaths.add(from);if(event.to){const to=event.folder?event.to+from.slice(event.from.length):event.to;pendingDestinations.add(to);pendingPaths.add(to);deferredMoves.push({from,to});}}
       }
       for(const operation of pending){
         check();
@@ -186,13 +188,12 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
       }
       const scanCatalog=binary?{list:async()=> (await catalog.list()).filter(item=>item.path.toLowerCase().endsWith(".md"))}:catalog;
       const plan=await scanMarkdown(source,scanCatalog,indexFor,true,configDir);check();
-      // A pending destination does not prove that a collision is harmless:
-      // another local path or catalog identity may share the same name.
-      const blocked=plan.blocked.filter(item=>!(item.reason==="base-unavailable" && stagedPaths.has(item.path)));
+      const blocked=filterDeferredScanCollisions(plan.blocked,deferredMoves).filter(item=>!(item.reason==="base-unavailable" && stagedPaths.has(item.path)));
       const missing=plan.missing.filter(item=>!pendingIds.has(item.fileId) && !deferredSources.has(item.path)),newPaths=plan.newPaths.filter(path=>!pendingDestinations.has(path));
       if(blocked.length || missing.length || plan.excluded.length)throw new LocalScanReviewError("files",[...blocked,...missing.map(item=>({path:item.path,reason:"missing"})),...plan.excluded.map(item=>({path:item.path,reason:"excluded"}))]);
       if(newPaths.length && !options.approveNew)throw new Error("New notes require approval");
-      const binaryPlan=binary?await scanAttachments(binary.source,catalog,indexFor,configDir,pendingPaths):null;check();
+      const binaryPending=new Set([...pendingPaths].filter(path=>!path.toLowerCase().endsWith(".md")));
+      const binaryPlan=binary?await scanAttachments(binary.source,catalog,indexFor,configDir,binaryPending):null;check();
       if(binaryPlan?.missing.length)throw new LocalScanReviewError("attachments",binaryPlan.missing.map(path=>({path,reason:"missing"})));
       if(binaryPlan?.newPaths.length && !options.approveNew)throw new Error("New attachments require approval");
       for(let i=0;i<newPaths.length;i+=16){check();await enqueueNewMarkdownBatch(source,catalog,indexFor,journal,contentKey,vaultId,newPaths.slice(i,i+16),options.approveNew,configDir,undefined,options.isActive);}

@@ -24,6 +24,7 @@ import { enqueueReviewedFolderOperation } from "./local-folder-operation.ts";
 import { verifyResolvedFolderPath } from "./folder-path-check.ts";
 import { collisionKey } from "./paths.ts";
 import { excludedPath,scanMarkdown } from "./scan.ts";
+import { filterDeferredScanCollisions } from "./deferred-scan.ts";
 import { LocalScanReviewError } from "./local-scan-review.ts";
 import { scanAttachments } from "./scan-attachments.ts";
 import { decryptMarkdownRevision } from "./apply-revision.ts";
@@ -195,16 +196,17 @@ async function runSyncV2(options:SyncV2Options):Promise<void>{
       if(snapshotInProgress)return;
       check();const pending=await journal.pending();for(const op of pending){check();await committer.prepare(op);}
       const pendingIds=new Set(pending.map(item=>item.fileId)),entries=await catalog.list(),pendingPaths=new Set(entries.filter(item=>pendingIds.has(item.fileId)).map(item=>item.path)),stagedPaths=new Set(pendingPaths),destinations=new Set<string>(),deferredSources=new Set<string>();
-      for(const event of deferredPaths){const sources=event.folder?entries.filter(entry=>entry.kind!=="folder" && entry.path.startsWith(event.from+"/")).map(entry=>entry.path):[event.from];for(const from of sources){deferredSources.add(from);pendingPaths.add(from);if(event.to){const to=event.folder?event.to+from.slice(event.from.length):event.to;destinations.add(to);pendingPaths.add(to);}}}
+      const deferredMoves:Array<{from:string;to:string}>=[];
+      for(const event of deferredPaths){const sources=event.folder?entries.filter(entry=>entry.kind!=="folder" && entry.path.startsWith(event.from+"/")).map(entry=>entry.path):[event.from];for(const from of sources){deferredSources.add(from);pendingPaths.add(from);if(event.to){const to=event.folder?event.to+from.slice(event.from.length):event.to;destinations.add(to);pendingPaths.add(to);deferredMoves.push({from,to});}}}
       for(const op of pending){check();try{const change=await openPathOperation(contentKey,vaultId,pendingRevision(op),configDir);if(change.type==="move"){destinations.add(change.path);pendingPaths.add(change.path);stagedPaths.add(change.path);}}catch{check();/* prepare authenticated each queued operation */}}
       const noteCatalog={list:async()=>(await catalog.list()).filter(entry=>entry.kind==="folder" || !binary || entry.path.toLowerCase().endsWith(".md"))};
       const plan=await scanMarkdown(source,noteCatalog,indexFor,true,configDir);check();
-      // Do not hide a real path collision merely because a move targets it.
-      const blocked=plan.blocked.filter(item=>!(item.reason==="base-unavailable" && stagedPaths.has(item.path)));
+      const blocked=filterDeferredScanCollisions(plan.blocked,deferredMoves).filter(item=>!(item.reason==="base-unavailable" && stagedPaths.has(item.path)));
       const missing=plan.missing.filter(item=>!pendingIds.has(item.fileId) && !deferredSources.has(item.path)),newPaths=plan.newPaths.filter(path=>!destinations.has(path));
       if(blocked.length || missing.length || plan.excluded.length)throw new LocalScanReviewError("files",[...blocked,...missing.map(item=>({path:item.path,reason:"missing"})),...plan.excluded.map(item=>({path:item.path,reason:"excluded"}))]);
       if(newPaths.length && !options.approveNew)throw new Error("New notes require approval");
-      const binaryPlan=binary?await scanAttachments(binary.source,catalog,indexFor,configDir,pendingPaths):null;check();
+      const binaryPending=new Set([...pendingPaths].filter(path=>!path.toLowerCase().endsWith(".md")));
+      const binaryPlan=binary?await scanAttachments(binary.source,catalog,indexFor,configDir,binaryPending):null;check();
       if(binaryPlan?.missing.length)throw new LocalScanReviewError("attachments",binaryPlan.missing.map(path=>({path,reason:"missing"})));
       if(binaryPlan?.newPaths.length && !options.approveNew)throw new Error("New attachments require approval");
       // Opt-in only for the experimental v2 engine. Folder application and

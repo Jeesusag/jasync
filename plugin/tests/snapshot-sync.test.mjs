@@ -103,6 +103,24 @@ test("a deferred destination does not hide a collision with another tracked note
   assert.equal(client.vault.files.get("a.md"),"different local content");assert.equal(client.vault.files.get("new.md"),"another change");
 });
 
+test("a deferred case-only rename lets an earlier queued edit commit and is then recorded",async()=>{
+  const {clients,revisions}=await setup(),client=clients[0];
+  client.vault.files.set("Note.md","base");await syncMarkdown(client.options);
+  client.transport.offline=true;client.vault.files.set("Note.md","edited offline");await assert.rejects(syncMarkdown(client.options),TransportError);
+  client.vault.files.delete("Note.md");client.vault.files.set("note.md","edited offline");
+  client.transport.offline=false;await syncMarkdown({...client.options,deferredPaths:[{from:"Note.md",to:"note.md"}]});
+  assert.equal(revisions.length,2);assert.equal(client.vault.files.get("note.md"),"edited offline");
+  assert.equal(await recordObservedMove(client.options,"Note.md","note.md"),"recorded");await syncMarkdown(client.options);
+  assert.equal(revisions.length,3);assert.equal(client.vault.files.get("note.md"),"edited offline");
+});
+
+test("a deferred case-only rename never hides a second local alias",async()=>{
+  const {clients}=await setup(),client=clients[0];client.vault.files.set("Note.md","base");await syncMarkdown(client.options);
+  client.vault.files.delete("Note.md");client.vault.files.set("note.md","one");client.vault.files.set("NOTE.md","two");
+  await assert.rejects(syncMarkdown({...client.options,deferredPaths:[{from:"Note.md",to:"note.md"}]}),error=>error.name==="LocalScanReviewError" && error.issues.some(issue=>issue.reason==="path-collision"));
+  assert.equal(client.vault.files.get("note.md"),"one");assert.equal(client.vault.files.get("NOTE.md"),"two");
+});
+
 test("attachment aliases stop a sync with actionable review and resume after reconciliation",async()=>{
   const {clients,revisions}=await setup(),client=clients[0],suffix=devices[0].replaceAll("-","");
   await syncMarkdown(client.options);

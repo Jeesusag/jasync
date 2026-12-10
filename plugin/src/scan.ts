@@ -14,7 +14,7 @@ export type ScanResult={
   unchanged:Array<{fileId:string;path:string}>;
   missing:Array<{fileId:string;path:string}>;
   excluded:Array<{fileId:string;path:string}>;
-  blocked:Array<{path:string;reason:string}>;
+  blocked:Array<{path:string;reason:string;trackedPath?:string}>;
 };
 
 /** Never turn exclusions, a partial startup or a scan error into a deletion. */
@@ -59,7 +59,7 @@ export async function scanMarkdown(source:ScanSource,catalog:ScanCatalog,indexFo
     if(group.length!==1){for(const path of group)result.blocked.push({path,reason:"path-collision"});continue;}
     if(folderKeys.has(key)){result.blocked.push({path:group[0],reason:"path-collision"});continue;}
     const path=group[0],entry=tracked.get(key);
-    if(entry && entry.path!==path){result.blocked.push({path,reason:"path-collision"});continue;}
+    if(entry && entry.path!==path){result.blocked.push({path,reason:"path-collision",trackedPath:entry.path});continue;}
     if(!entry){
       try{validateNewPortablePath(path,configDir);}catch{result.blocked.push({path,reason:"invalid-path"});continue;}
       try{await checkMarkdownSizeHint(source,path);result.newPaths.push(path);}catch(error){result.blocked.push({path,reason:error instanceof LocalScanReviewError?"too-large":"read-or-index-failure"});}continue;
