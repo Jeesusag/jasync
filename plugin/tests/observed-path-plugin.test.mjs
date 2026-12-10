@@ -14,7 +14,7 @@ globalThis.__jasyncTestFolder=TFolder;
 export class Plugin {
   constructor(app){this.app=app;this.commands=new Map();}
   addStatusBarItem(){return {setText(value){globalThis.__jasyncStatus=value;}};} addSettingTab(){} addCommand(command){this.commands.set(command.id,command);}
-  registerEvent(){} registerDomEvent(){} registerInterval(){} async loadData(){return null;}
+  registerEvent(){} registerDomEvent(_target,name,callback){globalThis.__jasyncDomEvents.set(name,callback);} registerInterval(){} async loadData(){return null;}
 }
 export class App {} export class Modal {
   constructor(){this.lines=[];this.titleEl={setText:value=>{this.title=value;}};this.contentEl={createEl:(_tag,options)=>{this.lines.push(options.text);}};}
@@ -31,6 +31,7 @@ const Plugin=moduleObject.exports.default;
 
 async function setup(){
   const oldWindow=globalThis.window,oldDocument=globalThis.document;
+  globalThis.__jasyncDomEvents=new Map();
   const timers=[];globalThis.window={setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){},setInterval:()=>1};
   globalThis.document={visibilityState:"visible"};
   const files=new Map(),handlers=new Map();let fail=false,writeGate=null,writeStarted=null;
@@ -178,6 +179,28 @@ test("recent edits defer the automatic cycle without reviving an old timer",asyn
     s.plugin.scheduleAutoSync();assert.equal(scheduled.length,2);
     scheduled[1].fn();await new Promise(resolve=>setImmediate(resolve));assert.equal(cycles,1);
   }finally{s.restore();}
+});
+
+test("reconnection replaces a retry delay without reviving its old timer",async()=>{
+  const s=await setup();try{
+    const scheduled=[];let cleared=0,cycles=0;
+    window.setTimeout=(fn,delay)=>{scheduled.push({fn,delay});return 42;};window.clearTimeout=()=>{cleared++;};
+    s.plugin.loadObservedPaths=async()=>{};s.plugin.ensureNotifications=()=>{};s.plugin.syncTestVault=async()=>{cycles++;};s.plugin.autoSync=true;
+    s.plugin.scheduleAutoSync(15000);assert.equal(scheduled[0].delay,15000);
+    globalThis.__jasyncDomEvents.get("online")();assert.equal(cleared,1);assert.equal(scheduled[1].delay,0);
+    scheduled[0].fn();await new Promise(resolve=>setImmediate(resolve));assert.equal(cycles,0);
+    scheduled[1].fn();await new Promise(resolve=>setImmediate(resolve));assert.equal(cycles,1);
+    s.plugin.autoPaused=true;globalThis.__jasyncDomEvents.get("online")();assert.equal(scheduled.length,2);
+  }finally{s.restore();}
+});
+
+test("offline indication does not prevent an automatic local staging cycle",async()=>{
+  const s=await setup(),originalOnline=Object.getOwnPropertyDescriptor(navigator,"onLine");try{
+    let callback,cycles=0;Object.defineProperty(navigator,"onLine",{value:false,configurable:true});
+    window.setTimeout=fn=>{callback=fn;return 42;};s.plugin.loadObservedPaths=async()=>{};
+    s.plugin.syncTestVault=async()=>{cycles++;};s.plugin.autoSync=true;s.plugin.scheduleAutoSync();
+    assert.ok(callback);callback();await new Promise(resolve=>setImmediate(resolve));assert.equal(cycles,1);
+  }finally{if(originalOnline)Object.defineProperty(navigator,"onLine",originalOnline);else delete navigator.onLine;s.restore();}
 });
 
 test("automatic sync setting survives a clean restart and waits for key unlock",async()=>{

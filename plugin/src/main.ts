@@ -223,7 +223,7 @@ export default class JasyncPlugin extends Plugin {
       }
       this.scheduleAutoSync(1500,true);
     }));
-    this.registerDomEvent(window,"online",()=>this.scheduleAutoSync());
+    this.registerDomEvent(window,"online",()=>this.scheduleAutoSync(0,true));
     this.registerDomEvent(window,"offline",()=>this.stopNotifications());
     this.registerDomEvent(window,"focus",()=>this.scheduleAutoSync());
     this.registerDomEvent(document,"visibilitychange",()=>{
@@ -664,7 +664,7 @@ export default class JasyncPlugin extends Plugin {
       !this.keySession.isUnlocked?"Automática en espera: clave bloqueada.":
       !this.layoutReady?"Automática en espera: la bóveda aún no está lista.":
       document.visibilityState!=="visible"?"Automática en espera: Obsidian no está en primer plano.":
-      navigator.onLine===false?"Automática en espera: dispositivo sin conexión detectada.":
+      navigator.onLine===false?"Automática: sin conexión detectada; los cambios pueden quedar en cola y se reintentará.":
       "Automática activada; funciona mientras la aplicación está disponible y la clave desbloqueada.";
     check();const modal=new Modal(this.app);modal.titleEl.setText("Estado de Jasync");
     modal.contentEl.createEl("p",{text:`${pending} operación(es) en cola; puede haber cambios aún no explorados. ${recoveryStatus} ${attachmentStatus} ${emptyFolders} carpeta(s) vacía(s) no se sincronizan. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."} ${automaticStatus}`});modal.open();
