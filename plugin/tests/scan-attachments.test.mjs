@@ -67,6 +67,16 @@ test("a pending move destination does not hide a case collision",async()=>{
   await assert.rejects(scanAttachments(source,{list:async()=>[]},async()=>({get:async()=>null}),".obsidian",new Set(["a.pdf"])),review("path-collision",["a.pdf","A.pdf"]));
 });
 
+test("a deferred attachment rename protects the destination and rejects extra aliases or conflicting moves",async()=>{
+  const file="40000000-0000-4000-8000-000000000002",catalog={list:async()=>[{fileId:file,path:"Photo.bin"}]};
+  const index=async()=>{throw new Error("pending file must not be read");},pending=new Set(["Photo.bin","photo.bin"]),move={from:"Photo.bin",to:"photo.bin"};
+  const source=paths=>({list:async()=>paths,readBinary:async()=>{throw new Error("pending file must not be read");}});
+  assert.deepEqual(await scanAttachments(source(["photo.bin"]),catalog,index,".obsidian",pending,[move]),{newPaths:[],modified:[],missing:[]});
+  await assert.rejects(scanAttachments(source(["photo.bin","PHOTO.bin"]),catalog,index,".obsidian",pending,[move]),review("path-collision",["photo.bin","PHOTO.bin"]));
+  await assert.rejects(scanAttachments(source(["photo.bin"]),catalog,index,".obsidian",pending,[move,{from:"Other.bin",to:"photo.bin"}]),review("path-collision",["Photo.bin","photo.bin"]));
+  await assert.rejects(scanAttachments(source(["Photo.bin"]),catalog,index,".obsidian",pending,[move]),review("path-collision",["photo.bin","Photo.bin"]));
+});
+
 test("attachment scan reports invalid names and aliases for explicit review without reading bytes",async()=>{
   let reads=0,indexReads=0;
   const index=async()=>{indexReads++;throw new Error("unexpected index");};

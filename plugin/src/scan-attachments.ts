@@ -7,7 +7,7 @@ import { equalsBase64 } from "./base64.ts";
 import { LocalScanReviewError } from "./local-scan-review.ts";
 
 /** Missing attachments are reported, never interpreted as deletions. */
-export async function scanAttachments(source:AttachmentSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,configDir=".obsidian",pendingPaths:ReadonlySet<string>=new Set()):Promise<{newPaths:string[];modified:string[];missing:string[]}> {
+export async function scanAttachments(source:AttachmentSource,catalog:EncryptedCatalog,indexFor:(id:string)=>Promise<EncryptedIndex>,configDir=".obsidian",pendingPaths:ReadonlySet<string>=new Set(),deferredMoves:readonly {from:string;to:string}[]=[]):Promise<{newPaths:string[];modified:string[];missing:string[]}> {
   const pendingSnapshot=new Set(pendingPaths),listedPaths=await source.list();if(listedPaths.length>10000)throw new Error("Vault scan limit exceeded");
   const paths=[...listedPaths],listedEntries=await catalog.list();if(listedEntries.length>10000)throw new Error("Vault scan limit exceeded");
   const allEntries=listedEntries.map(entry=>({...entry})),entries=allEntries.filter(e=>e.kind!=="folder" && !e.path.toLowerCase().endsWith(".md") && !pendingSnapshot.has(e.path));
@@ -18,11 +18,16 @@ export async function scanAttachments(source:AttachmentSource,catalog:EncryptedC
     catalogPaths.set(key,entry);
   }
   const folderKeys=new Set(allEntries.filter(entry=>entry.kind==="folder").map(entry=>collisionKey(entry.path,configDir)));
-  const pendingKeys=new Map<string,string>();
+  const pendingKeys=new Map<string,string>(),pendingGroups=new Map<string,string[]>();
   for(const path of pendingSnapshot){
-    const key=collisionKey(path,configDir),previous=pendingKeys.get(key);
-    if(previous!==undefined && previous!==path)throw new LocalScanReviewError("attachments",[{path:previous,reason:"path-collision"},{path,reason:"path-collision"}]);
-    pendingKeys.set(key,path);
+    const key=collisionKey(path,configDir),group=pendingGroups.get(key)??[];group.push(path);pendingGroups.set(key,group);
+  }
+  for(const [key,group] of pendingGroups){
+    if(group.length===1){pendingKeys.set(key,group[0]);continue;}
+    const tracked=catalogPaths.get(key),related=deferredMoves.filter(move=>group.includes(move.from) || group.includes(move.to));
+    const first=related[0],valid=group.length===2 && tracked && first && tracked.path===first.from && group.includes(first.from) && group.includes(first.to) && related.every(move=>move.from===first.from && move.to===first.to);
+    if(!valid)throw new LocalScanReviewError("attachments",group.map(path=>({path,reason:"path-collision"})));
+    pendingKeys.set(key,first.to);
   }
   const groups=new Map<string,string[]>();
   let scanned=0;
@@ -31,15 +36,15 @@ export async function scanAttachments(source:AttachmentSource,catalog:EncryptedC
     if(excludedPath(path,configDir) || path.toLowerCase().endsWith(".md"))continue;
     let key:string;
     try{key=collisionKey(path,configDir);}catch{throw new LocalScanReviewError("attachments",[{path,reason:"invalid-path"}]);}
-    const pending=pendingKeys.get(key);
     if(folderKeys.has(key))throw new LocalScanReviewError("attachments",[{path,reason:"path-collision"}]);
-    if(pending!==undefined){if(path!==pending)throw new LocalScanReviewError("attachments",[{path:pending,reason:"path-collision"},{path,reason:"path-collision"}]);continue;}
     const group=groups.get(key)??[];group.push(path);groups.set(key,group);
   }
   const tracked=new Map(entries.map(entry=>[collisionKey(entry.path,configDir),entry])),newPaths:string[]=[],modified:string[]=[],missing:string[]=[];
   for(const [key,group] of groups){
     if(++scanned%512===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
     if(group.length!==1)throw new LocalScanReviewError("attachments",group.map(path=>({path,reason:"path-collision"})));
+    const pending=pendingKeys.get(key);
+    if(pending!==undefined){if(group[0]!==pending)throw new LocalScanReviewError("attachments",[{path:pending,reason:"path-collision"},{path:group[0],reason:"path-collision"}]);continue;}
     const path=group[0],entry=tracked.get(key);if(entry && entry.path!==path)throw new LocalScanReviewError("attachments",[{path:entry.path,reason:"path-collision"},{path,reason:"path-collision"}]);
     if(!entry){
       try{validateNewPortablePath(path,configDir);}catch{throw new LocalScanReviewError("attachments",[{path,reason:"invalid-path"}]);}

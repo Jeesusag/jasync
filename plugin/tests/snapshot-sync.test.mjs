@@ -121,6 +121,17 @@ test("a deferred case-only rename never hides a second local alias",async()=>{
   assert.equal(client.vault.files.get("note.md"),"one");assert.equal(client.vault.files.get("NOTE.md"),"two");
 });
 
+test("a deferred case-only attachment rename retains the queued edit before recording the move",async()=>{
+  const {clients,revisions}=await setup(),client=clients[0];
+  client.vault.files.set("Photo.bin",Uint8Array.of(1));await syncMarkdown(client.options);
+  client.transport.offline=true;client.vault.files.set("Photo.bin",Uint8Array.of(2,3));await assert.rejects(syncMarkdown(client.options),TransportError);
+  client.vault.files.delete("Photo.bin");client.vault.files.set("photo.bin",Uint8Array.of(2,3));
+  client.transport.offline=false;await syncMarkdown({...client.options,deferredPaths:[{from:"Photo.bin",to:"photo.bin"}]});
+  assert.equal(revisions.length,2);assert.deepEqual(client.vault.files.get("photo.bin"),Uint8Array.of(2,3));
+  assert.equal(await recordObservedMove(client.options,"Photo.bin","photo.bin"),"recorded");await syncMarkdown(client.options);
+  assert.equal(revisions.length,3);assert.deepEqual(client.vault.files.get("photo.bin"),Uint8Array.of(2,3));
+});
+
 test("attachment aliases stop a sync with actionable review and resume after reconciliation",async()=>{
   const {clients,revisions}=await setup(),client=clients[0],suffix=devices[0].replaceAll("-","");
   await syncMarkdown(client.options);

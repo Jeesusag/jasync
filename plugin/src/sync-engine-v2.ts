@@ -206,7 +206,7 @@ async function runSyncV2(options:SyncV2Options):Promise<void>{
       if(blocked.length || missing.length || plan.excluded.length)throw new LocalScanReviewError("files",[...blocked,...missing.map(item=>({path:item.path,reason:"missing"})),...plan.excluded.map(item=>({path:item.path,reason:"excluded"}))]);
       if(newPaths.length && !options.approveNew)throw new Error("New notes require approval");
       const binaryPending=new Set([...pendingPaths].filter(path=>!path.toLowerCase().endsWith(".md")));
-      const binaryPlan=binary?await scanAttachments(binary.source,catalog,indexFor,configDir,binaryPending):null;check();
+      const binaryPlan=binary?await scanAttachments(binary.source,catalog,indexFor,configDir,binaryPending,deferredMoves):null;check();
       if(binaryPlan?.missing.length)throw new LocalScanReviewError("attachments",binaryPlan.missing.map(path=>({path,reason:"missing"})));
       if(binaryPlan?.newPaths.length && !options.approveNew)throw new Error("New attachments require approval");
       // Opt-in only for the experimental v2 engine. Folder application and
