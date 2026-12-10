@@ -50,6 +50,9 @@ func TestRecoveryInitializationRequiresEmptyHistory(t *testing.T) {
 			if _, err = s.GetRecovery(ctx, vault, device); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("unexpected recovery: %v", err)
 			}
+			if _, err = pool.Exec(ctx, `INSERT INTO vault_recovery_envelopes(vault_id,version,kdf,salt,nonce,ciphertext) VALUES($1,1,$2,$3,$4,$5)`, vault, RecoveryKDF, envelope.Salt, envelope.Nonce, envelope.Ciphertext); err == nil {
+				t.Fatal("direct insertion bypassed the recovery guard")
+			}
 			continue
 		}
 		if i == 1 {
@@ -66,6 +69,14 @@ func TestRecoveryInitializationRequiresEmptyHistory(t *testing.T) {
 			changed.Ciphertext = bytes.Repeat([]byte{1}, 48)
 			if err = s.SetRecovery(ctx, vault, device, changed); !errors.Is(err, ErrConflict) {
 				t.Fatalf("replacement accepted: %v", err)
+			}
+			for _, statement := range []string{`UPDATE vault_recovery_envelopes SET ciphertext=ciphertext WHERE vault_id=$1`, `DELETE FROM vault_recovery_envelopes WHERE vault_id=$1`} {
+				if _, err = pool.Exec(ctx, statement, vault); err == nil {
+					t.Fatal("recovery envelope was mutable")
+				}
+			}
+			if _, err = pool.Exec(ctx, `TRUNCATE vault_recovery_envelopes`); err == nil {
+				t.Fatal("recovery envelopes were truncated")
 			}
 			continue
 		}
@@ -90,5 +101,12 @@ func TestRecoveryInitializationRequiresEmptyHistory(t *testing.T) {
 		if errors.Is(recoveryErr, ErrConflict) && !errors.Is(readErr, ErrNotFound) {
 			t.Fatalf("conflicting recovery persisted: %v", readErr)
 		}
+	}
+	if _, err = pool.Exec(ctx, `ALTER TABLE vault_recovery_envelopes DISABLE TRIGGER jasync_initial_recovery_guard`); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Exec(context.Background(), `ALTER TABLE vault_recovery_envelopes ENABLE TRIGGER jasync_initial_recovery_guard`)
+	if err = s.SetRecovery(ctx, "1ed00000-0000-4000-8000-000000000002", "1ed00001-0000-4000-8000-000000000002", envelope); err == nil {
+		t.Fatal("recovery accepted with disabled guard")
 	}
 }

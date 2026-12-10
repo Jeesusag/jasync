@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"jasync/server/migrations"
 )
 
 const RecoveryKDF = "argon2id-v19-m65536-t3-p1"
@@ -69,6 +70,9 @@ func (s Store) SetRecovery(ctx context.Context, vaultID, deviceID string, e Reco
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err = migrations.VerifyForWrite(ctx, tx); err != nil {
+		return err
+	}
 	if err = lockActiveDevice(ctx, tx, vaultID, deviceID); err != nil {
 		return err
 	}

@@ -60,12 +60,15 @@ var v2ContentCursorFence string
 //go:embed 016_vault_access_disables.sql
 var vaultAccessDisables string
 
+//go:embed 017_recovery_integrity.sql
+var recoveryIntegrity string
+
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
 
 func migrationVersions() []string {
-	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence, pairingFolderSupport, authenticatedRevisionFormat, vaultCursorWriteFence, v2ContentCursorFence, vaultAccessDisables}
+	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence, pairingFolderSupport, authenticatedRevisionFormat, vaultCursorWriteFence, v2ContentCursorFence, vaultAccessDisables, recoveryIntegrity}
 }
 
 // The migration text is the source of truth for these functions. PostgreSQL
@@ -111,7 +114,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		return err
 	}
 	if writing {
-		if _, err = tx.Exec(ctx, `LOCK TABLE revisions, cancelled_operations, operation_dispositions, operations IN ROW EXCLUSIVE MODE`); err != nil {
+		if _, err = tx.Exec(ctx, `LOCK TABLE revisions, cancelled_operations, operation_dispositions, operations, vault_recovery_envelopes IN ROW EXCLUSIVE MODE`); err != nil {
 			return err
 		}
 		// A no-row update acquires ROW EXCLUSIVE while using the API role's
@@ -288,6 +291,9 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		 ('operation_dispositions','jasync_no_truncate_dispositions','jasync_reject_history_mutation',34),
 		 ('operations','jasync_immutable_operations','jasync_reject_history_mutation',27),
 		 ('operations','jasync_no_truncate_operations','jasync_reject_history_mutation',34),
+		 ('vault_recovery_envelopes','jasync_initial_recovery_guard','jasync_guard_initial_recovery',7),
+		 ('vault_recovery_envelopes','jasync_immutable_recovery','jasync_reject_history_mutation',27),
+		 ('vault_recovery_envelopes','jasync_no_truncate_recovery','jasync_reject_history_mutation',34),
 		 ('pairing_codes','jasync_immutable_pairing_consumption','jasync_guard_pairing_consumption',19),
 		 ('pairing_codes','jasync_immutable_pairing_binding','jasync_guard_pairing_binding',19),
 		 ('pairing_codes','jasync_immutable_pairing_cancellation','jasync_guard_pairing_cancellation',19),
@@ -305,7 +311,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 	if err != nil {
 		return err
 	}
-	if triggerCount != 19 {
+	if triggerCount != 22 {
 		return errors.New("database integrity triggers are missing or disabled")
 	}
 	var primaryKey bool
@@ -340,6 +346,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		"jasync_guard_folder_activation":      folderCapabilityFence,
 		"jasync_guard_folder_device":          folderCapabilityFence,
 		"jasync_guard_pairing_folder_support": pairingFolderSupport,
+		"jasync_guard_initial_recovery":       recoveryIntegrity,
 	}
 	expected := make(map[string]string, len(definitions))
 	names := make([]string, 0, len(definitions))
