@@ -8,6 +8,15 @@ export class NetworkError extends Error{
   constructor(){super("Network request failed");this.name="NetworkError";}
 }
 
+/** Preserve both failures without treating failed local staging as retryable. */
+export class OfflineStagingError extends Error{
+  readonly networkError:unknown;readonly localError:unknown;
+  constructor(networkError:unknown,localError:unknown){
+    super("El servidor no está disponible y no se pudieron preparar todos los cambios locales; revisa los archivos y el almacenamiento.");
+    this.name="OfflineStagingError";this.networkError=networkError;this.localError=localError;
+  }
+}
+
 /** Retry transient connectivity failures; conflicts and local failures need review. */
 export function retryableSyncError(error:unknown):boolean{
   if(error instanceof QuotaError)return false;
@@ -17,6 +26,7 @@ export function retryableSyncError(error:unknown):boolean{
 
 /** Fetch does not distinguish network, certificate, CORS and redirect errors. */
 export function syncFailureStatus(error:unknown):string{
+  if(error instanceof OfflineStagingError)return "Servidor no disponible; cambios locales requieren revisión";
   if(error instanceof NetworkError)return "Conexión fallida: revisa red, TLS o CORS";
   if(retryableSyncError(error))return "Servidor temporalmente no disponible";
   if(error instanceof LocalScanReviewError)return "Archivos requieren revisión";

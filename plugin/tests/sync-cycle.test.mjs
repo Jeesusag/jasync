@@ -1,4 +1,4 @@
-import { NetworkError } from "../src/retry.ts";
+import { NetworkError,OfflineStagingError,retryableSyncError,syncFailureStatus } from "../src/retry.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SyncCycle } from "../src/sync-cycle.ts";
@@ -17,6 +17,16 @@ test("download conflict stops local changes and allows a later retry",async()=>{
 test("offline changes are queued before reporting the network failure",async()=>{
   const calls=[];const cycle=new SyncCycle({upload:async()=>{calls.push("upload");},download:async()=>{calls.push("download");throw new NetworkError();},queueLocal:async()=>{calls.push("queue");}});
   await assert.rejects(cycle.run(),/Network request failed/);assert.deepEqual(calls,["upload","download","queue"]);
+});
+test("offline staging failure preserves both causes and is not retried automatically",async()=>{
+  const network=new NetworkError(),local=new Error("synthetic private path"),calls=[];
+  const cycle=new SyncCycle({upload:async()=>{calls.push("upload");throw network;},download:async()=>{calls.push("download");},queueLocal:async()=>{calls.push("queue");throw local;}});
+  await assert.rejects(cycle.run(),error=>{
+    assert.ok(error instanceof OfflineStagingError);assert.equal(error.networkError,network);assert.equal(error.localError,local);
+    assert.equal(retryableSyncError(error),false);assert.match(syncFailureStatus(error),/cambios locales requieren revisión/);
+    assert.doesNotMatch(error.message,/synthetic private path/);return true;
+  });
+  assert.deepEqual(calls,["upload","queue"]);
 });
 test("a local TypeError never triggers offline staging",async()=>{
   const calls=[],cycle=new SyncCycle({upload:async()=>{calls.push("upload");throw new TypeError("bad local state");},download:async()=>{calls.push("download");},queueLocal:async()=>{calls.push("queue");}});

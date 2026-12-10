@@ -14,7 +14,7 @@ import { runSyntheticProbe } from "./synthetic-probe";
 import type { SyncEngineOptions } from "./sync-engine";
 import { preserveLocalConflict } from "./resolve-conflict";
 import { syncWithConflictCopies } from "./sync-conflict-cycle";
-import { retryableSyncError,syncFailureStatus } from "./retry";
+import { OfflineStagingError,retryableSyncError,syncFailureStatus } from "./retry";
 import { LocalScanReviewError,localScanIssueLabel,localScanReviewMessage } from "./local-scan-review";
 import { readSyncTime,recordSyncTime } from "./sync-time";
 import { runtimeOriginHint } from "./runtime-origin";
@@ -586,7 +586,7 @@ export default class JasyncPlugin extends Plugin {
       this.lastSyncAt=finishedAt;
       const emptyFolders=this.unsynchronizedEmptyFolders();
       this.statusMessage=this.observedMoves.length?"Cambios de ruta pendientes":emptyFolders?`${emptyFolders} carpeta(s) vacía(s) sin sincronizar`:"Ciclo de prueba completado";
-    }catch(error){this.localScanReview=error instanceof LocalScanReviewError && sessionActive() && this.deviceLink===link?{error,active:()=>this.alive && this.deviceLink===link && sessionActive()}:null;this.statusMessage=syncFailureStatus(error);if(error instanceof AttachmentReviewPrepared && sessionActive() && this.deviceLink===link)new Notice(`Jasync: copia remota ${error.copy} preparada.${error.queuedCopy?` Copia en cola: ${error.queuedCopy}. La edición sigue en cola; usa «Preparar adjunto remoto para revisión».`:""} Compara con ${error.path}; la sincronización permanece detenida.`,20000);throw error;}
+    }catch(error){const localError=error instanceof OfflineStagingError?error.localError:error;this.localScanReview=localError instanceof LocalScanReviewError && sessionActive() && this.deviceLink===link?{error:localError,active:()=>this.alive && this.deviceLink===link && sessionActive()}:null;this.statusMessage=syncFailureStatus(error);if(error instanceof AttachmentReviewPrepared && sessionActive() && this.deviceLink===link)new Notice(`Jasync: copia remota ${error.copy} preparada.${error.queuedCopy?` Copia en cola: ${error.queuedCopy}. La edición sigue en cola; usa «Preparar adjunto remoto para revisión».`:""} Compara con ${error.path}; la sincronización permanece detenida.`,20000);throw error;}
     finally{this.syncRunning=false;this.renderStatus();}
   }
 
@@ -869,7 +869,7 @@ export default class JasyncPlugin extends Plugin {
       if(this.isSyncRunning || this.probeRunning){this.scheduleAutoSync();return;}
       void this.syncTestVault().catch((error:unknown)=>{
         if(retryableSyncError(error)){this.scheduleAutoSync(15000);return;}
-        this.autoPaused=true;this.stopNotifications();this.renderStatus();new Notice(`Jasync: sincronización automática pausada. ${localScanReviewMessage(error)??"Revisa el conflicto o el error y ejecuta una sincronización manual."}`,12000);
+        this.autoPaused=true;this.stopNotifications();this.renderStatus();new Notice(`Jasync: sincronización automática pausada. ${error instanceof OfflineStagingError?error.message:localScanReviewMessage(error)??"Revisa el conflicto o el error y ejecuta una sincronización manual."}`,12000);
       });
     },delay);
     this.autoTimer=timer;

@@ -1,4 +1,4 @@
-import { retryableSyncError } from "./retry.ts";
+import { OfflineStagingError,retryableSyncError } from "./retry.ts";
 import { RevisionConflictError } from "./transport.ts";
 
 /** Serializes all mutations belonging to one vault during an explicit sync cycle. */
@@ -30,7 +30,9 @@ export class SyncCycle {
     }catch(error){
       // Preserve new work locally while the service is temporarily unavailable.
       // Conflict and data errors never trigger this path.
-      if(retryableSyncError(error))await this.stages.queueLocal();
+      if(retryableSyncError(error)){
+        try{await this.stages.queueLocal();}catch(localError){throw new OfflineStagingError(error,localError);}
+      }
       throw error;
     }
     await this.stages.queueLocal();
