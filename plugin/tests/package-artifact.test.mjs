@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 const execute=promisify(execFile),script=fileURLToPath(new URL("../package-artifact.mjs",import.meta.url));
+const recovery=fileURLToPath(new URL("../recover-artifact.mjs",import.meta.url));
 async function fixture(){
   const dir=await mkdtemp(join(tmpdir(),"jasync-package-test-"));
   await writeFile(join(dir,"manifest.json"),JSON.stringify({id:"jasync",version:"1.2.3"}));
@@ -72,4 +73,30 @@ test("packaging refuses an existing lock or a symlinked candidate",async()=>{
     await mkdir(join(dir,"unrelated"));await writeFile(join(dir,"unrelated/keep"),"safe");await symlink(join(dir,"unrelated"),join(dir,"dist/jasync"),"dir");
     await assert.rejects(run(dir),/not a real directory/);assert.equal(await readFile(join(dir,"unrelated/keep"),"utf8"),"safe");
   }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test("explicit recovery copies a verified previous candidate without replacing or removing it",async()=>{
+  const dir=await fixture();try{
+    await run(dir);const root=join(dir,"dist"),previous=join(root,"jasync-previous-abcdef");await mkdir(previous);
+    await rename(join(root,"jasync"),join(previous,"jasync"));await mkdir(join(root,".jasync-stage-incomplete"));
+    await execute(process.execPath,[recovery,"jasync-previous-abcdef"],{cwd:dir});
+    assert.equal(await readFile(join(root,"jasync/main.js"),"utf8"),"synthetic first build");
+    assert.equal(await readFile(join(previous,"jasync/main.js"),"utf8"),"synthetic first build");
+    await assert.rejects(execute(process.execPath,[recovery,"jasync-previous-abcdef"],{cwd:dir}),/destination exists/);
+    assert.ok((await readdir(root)).includes(".jasync-stage-incomplete"));
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test("recovery refuses changed, extra or linked files before creating a destination",async()=>{
+  for(const defect of ["changed","extra","symlink"]){
+    const dir=await fixture();try{
+      await run(dir);const root=join(dir,"dist"),previous=join(root,"jasync-previous-abcdef");await mkdir(previous);
+      await rename(join(root,"jasync"),join(previous,"jasync"));const source=join(previous,"jasync");
+      if(defect==="changed")await writeFile(join(source,"main.js"),"changed");
+      if(defect==="extra")await writeFile(join(source,"unknown"),"retain");
+      if(defect==="symlink"){await rm(join(source,"main.js"));await symlink(join(dir,"main.js"),join(source,"main.js"));}
+      await assert.rejects(execute(process.execPath,[recovery,"jasync-previous-abcdef"],{cwd:dir}));
+      assert.ok(!(await readdir(root)).includes("jasync"));assert.ok((await readdir(root)).includes("jasync-previous-abcdef"));
+    }finally{await rm(dir,{recursive:true,force:true});}
+  }
 });
