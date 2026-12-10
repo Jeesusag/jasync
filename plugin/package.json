@@ -6,7 +6,8 @@
     "build": "node esbuild.config.mjs production",
     "package": "npm run build && node package-artifact.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "benchmark:stage": "node benchmarks/stage-notes.mjs"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
