@@ -8,12 +8,12 @@ export class Plugin {constructor(app){this.app=app;} addStatusBarItem(){return {
 export class App {} export class Modal {} export class Notice {constructor(text){globalThis.syncReviewNotice=text;}}
 export class Setting {} export class PluginSettingTab {constructor(app,plugin){this.app=app;this.plugin=plugin;}}
 `;
-const bundled=await build({entryPoints:[new URL("../src/main.ts",import.meta.url).pathname],bundle:true,write:false,platform:"node",format:"cjs",plugins:[{name:"stubs",setup(b){
+const bundled=await build({stdin:{contents:'export {default} from "./src/main.ts"; export {NetworkError} from "./src/retry.ts";',resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,platform:"node",format:"cjs",plugins:[{name:"stubs",setup(b){
   b.onResolve({filter:/^obsidian$/},()=>({path:"obsidian",namespace:"test"}));
   b.onResolve({filter:/^\.\/sync-conflict-cycle$/},()=>({path:"sync",namespace:"test"}));
-  b.onLoad({filter:/.*/,namespace:"test"},args=>({contents:args.path==="obsidian"?obsidian:"export async function syncWithConflictCopies(){if(globalThis.syncReviewFailure)throw globalThis.syncReviewFailure;}",loader:"js"}));
+  b.onLoad({filter:/.*/,namespace:"test"},args=>({contents:args.path==="obsidian"?obsidian:"export async function syncWithConflictCopies(){globalThis.syncReviewEntered?.();if(globalThis.syncReviewGate)await globalThis.syncReviewGate;if(globalThis.syncReviewFailure)throw globalThis.syncReviewFailure;}",loader:"js"}));
 }}]});
-const mod={exports:{}};new Function("module","exports",bundled.outputFiles[0].text)(mod,mod.exports);const Plugin=mod.exports.default;
+const mod={exports:{}};new Function("module","exports",bundled.outputFiles[0].text)(mod,mod.exports);const {default:Plugin,NetworkError}=mod.exports;
 
 test("review pause survives restart and clears only after a successful manual cycle",async()=>{
   const oldWindow=globalThis.window,oldDocument=globalThis.document;globalThis.window={setTimeout:()=>1,clearTimeout(){},setInterval:()=>1};globalThis.document={visibilityState:"visible"};
@@ -30,10 +30,20 @@ test("review pause survives restart and clears only after a successful manual cy
     await reopened.setAutoSync(false);await reopened.setAutoSync(true);assert.equal(reopened.autoPaused,true);
     globalThis.syncReviewFailure=null;await reopened.syncTestVault();assert.equal(reopened.autoPaused,false);assert.equal(reopened.syncReviewRequired,false);
     const again=await open();assert.equal(again.autoPaused,false);assert.equal(again.syncReviewRequired,false);
+    globalThis.syncReviewFailure=new NetworkError();await assert.rejects(again.syncTestVault(),NetworkError);
+    assert.equal(again.autoPaused,false);assert.equal((await open()).syncReviewRequired,false);
+    globalThis.syncReviewFailure=null;let release,entered;globalThis.syncReviewGate=new Promise(resolve=>{release=resolve;});
+    const started=new Promise(resolve=>{entered=resolve;});globalThis.syncReviewEntered=entered;
+    const running=again.syncTestVault();await started;const interrupted=await open();assert.equal(interrupted.syncReviewRequired,true);assert.equal(interrupted.autoPaused,true);
+    release();await running;delete globalThis.syncReviewGate;delete globalThis.syncReviewEntered;
+    globalThis.syncReviewEntered=()=>{failMarker=true;};globalThis.syncReviewFailure=new NetworkError();
+    await assert.rejects(again.syncTestVault(),error=>error.name==="SyncCheckpointError" && error.networkError instanceof NetworkError && error.storageError.message==="disk failure");
+    assert.equal(again.autoPaused,true);failMarker=false;delete globalThis.syncReviewEntered;globalThis.syncReviewFailure=null;
+    const recovered=await open();assert.equal(recovered.autoPaused,true);await recovered.syncTestVault();assert.equal(recovered.syncReviewRequired,false);
     failMarker=true;globalThis.syncReviewFailure=new Error("synthetic local failure");globalThis.syncReviewNotice=null;
-    await assert.rejects(again.syncTestVault(),/synthetic local failure/);assert.equal(again.autoPaused,true);
+    await assert.rejects(recovered.syncTestVault(),/disk failure/);assert.equal(recovered.autoPaused,true);
     assert.match(globalThis.syncReviewNotice,/no se pudo guardar la pausa/);failMarker=false;
     const slot=[...files.keys()].find(path=>path.includes("sync-review"));files.set(slot,"damaged");
     const damaged=await open();assert.equal(damaged.autoPaused,true);assert.equal(damaged.syncReviewRequired,true);
-  }finally{delete globalThis.syncReviewFailure;globalThis.window=oldWindow;globalThis.document=oldDocument;}
+  }finally{delete globalThis.syncReviewFailure;delete globalThis.syncReviewGate;delete globalThis.syncReviewEntered;globalThis.window=oldWindow;globalThis.document=oldDocument;}
 });

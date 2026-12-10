@@ -14,7 +14,7 @@ import { runSyntheticProbe } from "./synthetic-probe";
 import type { SyncEngineOptions } from "./sync-engine";
 import { preserveLocalConflict } from "./resolve-conflict";
 import { syncWithConflictCopies } from "./sync-conflict-cycle";
-import { OfflineStagingError,retryableSyncError,syncFailureStatus } from "./retry";
+import { OfflineStagingError,SyncCheckpointError,retryableSyncError,syncFailureStatus } from "./retry";
 import { LocalScanReviewError,localScanIssueLabel,localScanReviewMessage } from "./local-scan-review";
 import { readSyncTime,recordSyncTime } from "./sync-time";
 import { runtimeOriginHint } from "./runtime-origin";
@@ -570,9 +570,13 @@ export default class JasyncPlugin extends Plugin {
     if(this.isSyncRunning || this.probeRunning)throw new Error("Ya hay una prueba en curso");
     if(!this.layoutReady || !this.alive)throw new Error("La bóveda aún no está lista");
     if(!this.keySession.isUnlocked || !this.deviceLink)throw new Error("Vincula el dispositivo y desbloquea la clave primero");
-    const link=this.deviceLink,sessionActive=this.keySession.activeFor(link.vaultId);
+    const link=this.deviceLink,sessionActive=this.keySession.activeFor(link.vaultId),previousReview=this.syncReviewRequired;
+    let markerStarted=false;
     this.localScanReview=null;this.syncRunning=true;this.statusMessage="Sincronizando";this.renderStatus();
     try{
+      if(!this.syncReviewGuard)throw new Error("Sync review guard unavailable");
+      await this.syncReviewGuard.observe();markerStarted=true;this.syncReviewRequired=true;
+      if(!this.alive || !sessionActive() || this.deviceLink!==link || this.settingsFault)throw new Error("Sync session closed");
       await this.lockedWrites;await this.loadObservedPaths();await this.observedWrites;
       if(this.observedFault)throw new Error("El diario de rutas requiere recuperación");
       await syncWithConflictCopies(this.syncOptions(),copies=>{new Notice(`Jasync: conflicto conservado en ${copies}. Revisa las versiones.`,20000);});
@@ -603,9 +607,22 @@ export default class JasyncPlugin extends Plugin {
       const current=sessionActive() && this.deviceLink===link,localError=error instanceof OfflineStagingError?error.localError:error;
       this.localScanReview=localError instanceof LocalScanReviewError && current?{error:localError,active:()=>this.alive && this.deviceLink===link && sessionActive()}:null;
       this.statusMessage=syncFailureStatus(error);
+      if(!current && markerStarted){this.autoPaused=true;this.stopNotifications();}
+      if(current && retryableSyncError(error) && markerStarted && !previousReview){
+        try{
+          const guard=this.syncReviewGuard!;const marker=await guard.snapshot();
+          const check=()=>{if(!this.alive || !sessionActive() || this.deviceLink!==link || this.settingsFault)throw new Error("Sync session closed");};
+          check();if(!marker.dirty)throw new Error("Sync review marker unavailable");
+          await guard.acknowledge(marker.generation,check);check();this.syncReviewRequired=false;
+        }catch(markerError){
+          this.autoPaused=true;this.syncReviewRequired=true;this.stopNotifications();this.statusMessage="Revisión del almacenamiento requerida";
+          new Notice("Jasync: no se pudo confirmar el estado del ciclo. Conserva los archivos y revisa el almacenamiento.",15000);
+          throw new SyncCheckpointError(error,markerError);
+        }
+      }
       if(current && !retryableSyncError(error)){
         this.autoPaused=true;this.syncReviewRequired=true;this.stopNotifications();
-        try{if(!this.syncReviewGuard)throw new Error("Sync review guard unavailable");await this.syncReviewGuard.observe();}
+        try{if(!this.syncReviewGuard)throw new Error("Sync review guard unavailable");if(!markerStarted)await this.syncReviewGuard.observe();}
         catch{new Notice("Jasync: no se pudo guardar la pausa de revisión. Conserva los archivos y revisa el almacenamiento antes de reiniciar.",15000);}
       }
       if(error instanceof AttachmentReviewPrepared && current)new Notice(`Jasync: copia remota ${error.copy} preparada.${error.queuedCopy?` Copia en cola: ${error.queuedCopy}. La edición sigue en cola; usa «Preparar adjunto remoto para revisión».`:""} Compara con ${error.path}; la sincronización permanece detenida.`,20000);

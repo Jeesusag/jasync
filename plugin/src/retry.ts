@@ -17,6 +17,14 @@ export class OfflineStagingError extends Error{
   }
 }
 
+export class SyncCheckpointError extends Error{
+  readonly networkError:unknown;readonly storageError:unknown;
+  constructor(networkError:unknown,storageError:unknown){
+    super("No se pudo confirmar el estado local del ciclo");
+    this.name="SyncCheckpointError";this.networkError=networkError;this.storageError=storageError;
+  }
+}
+
 /** Retry transient connectivity failures; conflicts and local failures need review. */
 export function retryableSyncError(error:unknown):boolean{
   if(error instanceof QuotaError)return false;
