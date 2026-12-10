@@ -3,7 +3,7 @@ import { validatePath } from "./paths.ts";
 import { open,openV2 } from "./crypto.ts";
 import { validCompatibleRevision } from "./transport-v2.ts";
 import type { CompatibleRevision } from "./transport-v2";
-import { decodeBase64,encodeBase64,isCanonicalBase64 } from "./base64.ts";
+import { decodeBase64,decodeBase64Async,encodeBase64,isCanonicalBase64 } from "./base64.ts";
 import { parseFlatJson } from "./flat-json.ts";
 
 // The API limits the complete encrypted plaintext to 25 MiB. Base64 expands
@@ -175,10 +175,11 @@ export function decodeAttachment(plain: Uint8Array, configDir = ".obsidian"): {p
 
 /** Authenticate the entire revision and its context before exposing any bytes. */
 export async function decryptAttachment(key: CryptoKey, vaultId: string, revision: CompatibleRevision, configDir = ".obsidian"): Promise<{path: string; bytes: Uint8Array<ArrayBuffer>}> {
-  if (revision.kind !== "put" || (revision.protocol_version!==1 && revision.protocol_version!==2) || (revision.protocol_version===2 && (!validCompatibleRevision(revision) || revision.payload_format!==2))) throw new Error("Unsupported attachment revision");
+  const captured={...revision};
+  if (captured.kind !== "put" || (captured.protocol_version!==1 && captured.protocol_version!==2) || (captured.protocol_version===2 && (!validCompatibleRevision(captured) || captured.payload_format!==2))) throw new Error("Unsupported attachment revision");
   let nonce:Uint8Array<ArrayBuffer>,ciphertext:Uint8Array<ArrayBuffer>;
-  try{nonce=decodeBase64(revision.nonce,12);ciphertext=decodeBase64(revision.ciphertext,maxPlaintextBytes+16);}catch{throw new Error("Invalid encrypted payload");}
-  const context={vaultId,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind};
-  const plain=revision.protocol_version===2?await openV2(key,{...context,deviceId:revision.device_id,payloadFormat:2},{version:2,nonce,ciphertext}):await open(key,context,{version:1,nonce,ciphertext});
+  try{nonce=decodeBase64(captured.nonce,12);ciphertext=await decodeBase64Async(captured.ciphertext,maxPlaintextBytes+16);}catch{throw new Error("Invalid encrypted payload");}
+  const context={vaultId,fileId:captured.file_id,operationId:captured.operation_id,baseRevision:captured.base_revision,kind:captured.kind};
+  const plain=captured.protocol_version===2?await openV2(key,{...context,deviceId:captured.device_id,payloadFormat:2},{version:2,nonce,ciphertext}):await open(key,context,{version:1,nonce,ciphertext});
   try { return await decodeAuthenticatedAttachment(plain, configDir); } finally { plain.fill(0); }
 }

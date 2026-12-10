@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { seal } from "../src/crypto.ts";
-import { MarkdownRevisionApplier } from "../src/apply-revision.ts";
+import { MarkdownRevisionApplier,decryptMarkdownRevision } from "../src/apply-revision.ts";
 import { Downloader,DownloadJournal } from "../src/download.ts";
 
 const context={vaultId:"10000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",operationId:"30000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put"};
@@ -12,6 +12,13 @@ async function makeRevision(key,payload){
   const e=await seal(key,context,new TextEncoder().encode(JSON.stringify(payload)));
   return {cursor:"1",file_id:context.fileId,operation_id:context.operationId,device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:b64(e.nonce),ciphertext:b64(e.ciphertext)};
 }
+test("large downloaded notes retain their captured context while decoding yields",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),content="x".repeat(2*1024*1024);
+  const envelope=await seal(key,context,new TextEncoder().encode(JSON.stringify({version:1,path:"synthetic.md",content})));
+  const revision={cursor:"1",file_id:context.fileId,operation_id:context.operationId,device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:Buffer.from(envelope.nonce).toString("base64"),ciphertext:Buffer.from(envelope.ciphertext).toString("base64")};
+  let yielded=false;setTimeout(()=>{yielded=true;revision.file_id=crypto.randomUUID();revision.ciphertext="invalid";},0);
+  assert.deepEqual(await decryptMarkdownRevision(key,context.vaultId,revision),{path:"synthetic.md",content});assert.equal(yielded,true);
+});
 test("authenticates revision before creating a Markdown file and committing cursor",async()=>{
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
   const revision=await makeRevision(key,{version:1,path:"synthetic.md",content:"synthetic content"});

@@ -58,6 +58,16 @@ test("v2 grouped preparation authenticates each file before adopting the group",
   assert.deepEqual(await s.journal.pending(),pending);
   const wrong=new MixedOutgoingCommitter(s.keys.content,vault,files,folders,crypto.randomUUID());await assert.rejects(wrong.prepareAll(pending));
 });
+test("v2 downloaded file context is captured before large ciphertext decoding yields",async()=>{
+  const s=await setup(),text="x".repeat(2*1024*1024),bytes=new Uint8Array(2*1024*1024).fill(7);
+  const note=await enqueueLocalMarkdown({list:async()=>["note.md"],readText:async()=>text},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"note.md",true,".obsidian",{deviceId:device});
+  const attachment=await enqueueAttachment({list:async()=>["file.bin"],readBinary:async()=>bytes},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"file.bin",true,".obsidian",{deviceId:device});
+  for(const op of [note,attachment]){
+    const current=revision(op,"1");let yielded=false;setTimeout(()=>{yielded=true;current.device_id=crypto.randomUUID();current.ciphertext="invalid";},0);
+    const result=op===note?await decryptMarkdownRevision(s.keys.content,vault,current):await decryptAttachment(s.keys.content,vault,current);
+    assert.equal(yielded,true);if(op===note)assert.deepEqual(result,{path:"note.md",content:text});else assert.deepEqual(result,{path:"file.bin",bytes});
+  }
+});
 test("v2 writers capture device identity before asynchronous reads and never downgrade",async()=>{
   const s=await setup(),other=crypto.randomUUID(),noteOptions={deviceId:device},attachmentOptions={deviceId:device};
   const note=await enqueueLocalMarkdown({list:async()=>{noteOptions.deviceId=other;return ["note.md"];},readText:async()=>"synthetic"},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"note.md",true,".obsidian",noteOptions);

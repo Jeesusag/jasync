@@ -95,6 +95,13 @@ test("authenticated attachment decoding yields while preserving exact bytes",asy
     assert.equal(yielded,true);assert.equal(result.path,"synthetic.bin");assert.deepEqual(result.bytes,bytes);
   }finally{crypto.subtle.decrypt=original;}
 });
+test("downloaded attachment captures its context before ciphertext decoding yields",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),bytes=Uint8Array.from({length:2*1024*1024},(_,i)=>i%251);
+  const envelope=await seal(key,context,encodeAttachment("synthetic.bin",bytes));
+  const revision={cursor:"1",file_id:context.fileId,operation_id:context.operationId,device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:Buffer.from(envelope.nonce).toString("base64"),ciphertext:Buffer.from(envelope.ciphertext).toString("base64")};
+  let yielded=false;setTimeout(()=>{yielded=true;revision.file_id=crypto.randomUUID();revision.ciphertext="invalid";},0);
+  assert.deepEqual(await decryptAttachment(key,context.vaultId,revision),{path:"synthetic.bin",bytes});assert.equal(yielded,true);
+});
 test("authenticated attachment decoding retains historical JSON compatibility and rejects ambiguous content",async()=>{
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
   const revisionFor=async text=>{const envelope=await seal(key,context,new TextEncoder().encode(text));return {cursor:"1",file_id:context.fileId,operation_id:context.operationId,device_id:"20000000-0000-4000-8000-000000000001",base_revision:"0",kind:"put",protocol_version:1,nonce:Buffer.from(envelope.nonce).toString("base64"),ciphertext:Buffer.from(envelope.ciphertext).toString("base64")};};
