@@ -124,6 +124,38 @@ class MultiVaultTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), saved)
                 self.assertEqual(command.call_count, 1)
 
+    def test_resume_creation_only_verifies_existing_credential(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            private = Path(tmp)
+            (private / "admin-output").mkdir(mode=0o700)
+            path = private / "admin-output/vault-uncertain.jasync-secret.json"
+            path.write_text(json.dumps(OWNER)); path.chmod(0o600)
+            original = path.read_bytes()
+            deployment = {**OWNER, "vault_id": "10000000-0000-4000-8000-000000000002"}
+            argv = ["tool", "--private-dir", str(private), "--name", "uncertain", "--resume"]
+            with mock.patch.object(create.sys, "platform", "linux"), mock.patch.object(create.sys, "argv", argv), mock.patch.object(create.deploy, "deployment_lock", return_value=nullcontext()), mock.patch.object(create.deploy, "verify_local_docker"), mock.patch.object(create.deploy, "prepare", return_value={}), mock.patch.object(create.deploy, "verify_project_owner"), mock.patch.object(create.deploy, "verify_existing_volume"), mock.patch.object(create.deploy, "read_owner", return_value=deployment), mock.patch.object(create.deploy, "verify_owner") as verify, mock.patch.object(create.deploy, "command") as command, mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                create.main()
+                self.assertEqual(verify.call_args_list, [mock.call(deployment, {}), mock.call(OWNER, {})])
+                command.assert_not_called(); self.assertEqual(path.read_bytes(), original)
+                self.assertIn("Vault access verified", output.getvalue()); self.assertIn("device identifier has not been independently verified", output.getvalue()); self.assertNotIn(TOKEN, output.getvalue())
+                verify.side_effect = [None, RuntimeError("synthetic auth failure")]
+                with self.assertRaisesRegex(RuntimeError, "auth failure"):
+                    create.main()
+                self.assertEqual(path.read_bytes(), original); command.assert_not_called()
+                verify.side_effect = None
+                with mock.patch.object(create.deploy, "read_owner", return_value=OWNER):
+                    with self.assertRaisesRegex(RuntimeError, "existing deployment vault"):
+                        create.main()
+                self.assertEqual(path.read_bytes(), original); command.assert_not_called()
+                path.write_text("{"); path.chmod(0o600)
+                with self.assertRaises(json.JSONDecodeError):
+                    create.main()
+                command.assert_not_called()
+                path.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    create.main()
+                command.assert_not_called()
+
     def test_access_retry_and_recovery_preserve_separate_credentials(self):
         with tempfile.TemporaryDirectory() as tmp:
             private = Path(tmp)

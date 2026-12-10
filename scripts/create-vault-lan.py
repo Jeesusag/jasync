@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--host", default=deploy.HOST)
     parser.add_argument("--deployment-recovery-id", help="select a recovered initial administrative credential")
     parser.add_argument("--name", required=True, help="non-sensitive operator label for the new vault")
+    parser.add_argument("--resume", action="store_true", help="verify an existing credential after an uncertain creation; never create or replace it")
     args = parser.parse_args()
     if sys.platform != "linux" or os.getuid() == 0:
         raise ValueError("run as the non-root deployment owner on Linux")
@@ -38,15 +39,18 @@ def main():
             owner = deploy.read_initial_recovery_owner(private, args.deployment_recovery_id)
         deploy.verify_owner(owner, state)
         path = deploy.additional_owner_path(private, args.name)
-        if path.exists() or path.is_symlink():
-            raise RuntimeError("vault label already exists; preserve and inspect its credential before retrying")
-        compose = ["docker", "compose", "--env-file", str(private / "compose.env"), "-p", deploy.PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(private / "compose.override.yaml")]
-        deploy.command(compose + ["run", "--rm", "--no-deps", "--entrypoint", "/jasync-admin", "--volume", str(path.parent) + ":/output", "migrate", "init", "-out", "/output/" + path.name], env=env)
+        if not args.resume:
+            if path.exists() or path.is_symlink():
+                raise RuntimeError("vault label already exists; preserve and inspect its credential before retrying")
+            compose = ["docker", "compose", "--env-file", str(private / "compose.env"), "-p", deploy.PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(private / "compose.override.yaml")]
+            deploy.command(compose + ["run", "--rm", "--no-deps", "--entrypoint", "/jasync-admin", "--volume", str(path.parent) + ":/output", "migrate", "init", "-out", "/output/" + path.name], env=env)
         created = deploy.read_additional_owner(private, args.name)
         if created["vault_id"] == owner["vault_id"]:
             raise RuntimeError("created credential points to the existing deployment vault")
         deploy.verify_owner(created, state)
-        print(f"Vault created. Label: {args.name}; vault identifier: {created['vault_id']}")
+        print(f"Vault {'access verified' if args.resume else 'created'}. Label: {args.name}; vault identifier: {created['vault_id']}")
+        if args.resume:
+            print("The credential's device identifier has not been independently verified; inspect it before issuing invitations.")
         print(f"Administrative credential saved privately: {path}")
         print("Create the person's recovery key on their own device; do not share credentials in chat.")
 
