@@ -47,6 +47,17 @@ test("v2 notes and attachments authenticate and commit their own formats",async(
   assert.equal((await (await s.indexFor(note.fileId)).get()).content,"synthetic note");
   assert.equal((await (await s.indexFor(attachment.fileId)).get()).content,"AAH/");
 });
+test("v2 grouped preparation authenticates each file before adopting the group",async()=>{
+  const s=await setup(),note=await enqueueLocalMarkdown({list:async()=>["note.md"],readText:async()=>"synthetic"},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"note.md",true,".obsidian",{deviceId:device});
+  const attachment=await enqueueAttachment({list:async()=>["file.bin"],readBinary:async()=>Uint8Array.of(1,2)},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"file.bin",true,".obsidian",{deviceId:device});
+  const storage=new Storage(),catalog=new EncryptedCatalog(storage,s.keys.catalog,vault,device),files=new OutgoingIndexer(vault,device,s.keys.content,s.indexFor,catalog),folders={prepare:async()=>{throw new Error("wrong delegate");},commit:async()=>{throw new Error("wrong delegate");}};
+  const mixed=new MixedOutgoingCommitter(s.keys.content,vault,files,folders,device),pending=await s.journal.pending();
+  await assert.rejects(mixed.prepareAll([note,{...attachment,payloadFormat:1}]));assert.deepEqual(await catalog.list(),[]);assert.deepEqual(await s.journal.pending(),pending);
+  let reads=0;const read=storage.read.bind(storage);storage.read=async()=>{reads++;return read();};
+  await mixed.prepareAll(pending);assert.equal(reads,1);assert.deepEqual((await catalog.list()).map(item=>item.path).sort(),["file.bin","note.md"]);
+  assert.deepEqual(await s.journal.pending(),pending);
+  const wrong=new MixedOutgoingCommitter(s.keys.content,vault,files,folders,crypto.randomUUID());await assert.rejects(wrong.prepareAll(pending));
+});
 test("v2 writers capture device identity before asynchronous reads and never downgrade",async()=>{
   const s=await setup(),other=crypto.randomUUID(),noteOptions={deviceId:device},attachmentOptions={deviceId:device};
   const note=await enqueueLocalMarkdown({list:async()=>{noteOptions.deviceId=other;return ["note.md"];},readText:async()=>"synthetic"},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"note.md",true,".obsidian",noteOptions);

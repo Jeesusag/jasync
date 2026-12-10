@@ -28,7 +28,7 @@ export class MixedOutgoingCommitter implements UploadCommitter {
     };
     for(const op of operations){
       check();const version=await pendingOperationVersion(this.key,this.vaultId,op,this.deviceId),delegate=version===4?this.folders:this.files;check();
-      if(version!==4 && op.protocolVersion===1 && op.kind==="put" && op.baseRevision==="0"){
+      if((version===1 || version===2) && op.kind==="put" && op.baseRevision==="0"){
         group.push(op);if(group.length===maxNewNoteBatch)await flush();
       }else{
         await flush();check();if(!delegate.prepare)throw new Error("Operation validation unavailable");await delegate.prepare(op);check();

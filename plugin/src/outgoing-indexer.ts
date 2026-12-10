@@ -29,7 +29,7 @@ export class OutgoingIndexer {
       }
     }
   }
-  /** Rebuild missing mappings for bounded groups of queued legacy creations.
+  /** Rebuild missing mappings for bounded groups of queued file creations.
    * Each encrypted operation and base is authenticated before catalog writes;
    * uploads still run their own per-operation preparation. */
   async prepareAll(operations:readonly PendingOperation[],check:()=>void=()=>{}):Promise<void>{
@@ -51,7 +51,7 @@ export class OutgoingIndexer {
     };
     for(const operation of captured){
       check();
-      if(operation.protocolVersion===1 && operation.kind==="put" && operation.baseRevision==="0"){
+      if((operation.protocolVersion===1 || (operation.protocolVersion===2 && (operation.payloadFormat===1 || operation.payloadFormat===2))) && operation.kind==="put" && operation.baseRevision==="0"){
         group.push(operation);if(group.length===maxNewNoteBatch)await flush();
       }else{await flush();check();await this.prepare(operation);}
     }

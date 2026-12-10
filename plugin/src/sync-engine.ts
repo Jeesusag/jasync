@@ -155,6 +155,7 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
       // but an incompatible server must never receive or apply revisions.
       await transport.requireSyncCapabilities();check();
       const pending=await journal.pending();
+      for(const op of pending)requireLegacyOperation(op);
       if(snapshotInProgress && pending.length)throw new Error("Snapshot must be recovered before upload");
       if(pending.some(op=>op.baseRevision==="0")){
         if(typeof transport.snapshot!=="function")throw new Error("Initial inventory is unavailable");
@@ -168,7 +169,7 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
       // durable. Keep the filesystem untouched and propagate the original
       // retryable network error instead of scanning a partial catalog.
       if(snapshotInProgress)return;
-      check();const pending=await journal.pending();
+      check();const pending=await journal.pending();for(const op of pending)requireLegacyOperation(op);
       await committer.prepareAll(pending,check);
       const pendingIds=new Set(pending.map(item=>item.fileId)),catalogEntries=await catalog.list();
       const pendingPaths=new Set(catalogEntries.filter(item=>pendingIds.has(item.fileId)).map(item=>item.path));
