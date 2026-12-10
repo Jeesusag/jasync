@@ -22,6 +22,14 @@ test("move and delete payloads authenticate file identity and base revision",asy
     await assert.rejects(openPathOperation(key,vault,{...revision(op),kind:op.kind==="put"?"delete":"put"}));
   }
 });
+test("large path revisions retain captured context while decoding yields",async()=>{
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]),payload={version:3,type:"move",from:"a.md",path:"b.md",format:"markdown",content:"x".repeat(2*1024*1024)};
+  for(const v2 of [false,true]){
+    const operation=await sealPathOperation(key,vault,file,"1",payload,".obsidian",v2?{deviceId:device}:undefined),current={...revision(operation),...(v2?{payload_format:3}:{})};
+    let yielded=false;setTimeout(()=>{yielded=true;current.file_id=crypto.randomUUID();current.kind="delete";current.ciphertext="invalid";},0);
+    assert.deepEqual(await openPathOperation(key,vault,current),payload);assert.equal(yielded,true);
+  }
+});
 test("path operations reject traversal, excluded paths, ambiguous type changes and missing bases",async()=>{
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
   const create=payload=>sealPathOperation(key,vault,file,"1",payload);

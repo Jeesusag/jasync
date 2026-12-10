@@ -3,7 +3,7 @@ import { sealPendingEnvelope } from "./pending-envelope.ts";
 import { parseFlatJson } from "./flat-json.ts";
 import { excludedPath } from "./scan.ts";
 import { validatePath } from "./paths.ts";
-import { decodeBase64,isCanonicalBase64 } from "./base64.ts";
+import { decodeBase64,decodeBase64Async,isCanonicalBase64 } from "./base64.ts";
 import { maxAttachmentBytes } from "./attachment-payload.ts";
 import type { PendingOperation } from "./queue";
 import { validCompatibleRevision } from "./transport-v2.ts";
@@ -53,23 +53,29 @@ export async function sealPathOperation(key:CryptoKey,vaultId:string,fileId:stri
 }
 
 export async function openPathOperation(key:CryptoKey,vaultId:string,revision:CompatibleRevision,configDir=".obsidian"):Promise<PathOperation>{
-  if(revision.protocol_version===2)return openPathOperationV2(key,vaultId,revision,configDir);
-  if(revision.protocol_version!==1 || !base.test(revision.base_revision) || BigInt(revision.base_revision)>9223372036854775807n)throw new Error("Invalid path operation base");
-  const plain=await open(key,{vaultId,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind},{version:1,nonce:decode(revision.nonce,12),ciphertext:decode(revision.ciphertext,maxPlain+16)});
+  const captured={...revision};
+  if(captured.protocol_version===2)return openPathOperationV2(key,vaultId,captured,configDir);
+  if(captured.protocol_version!==1 || !base.test(captured.base_revision) || BigInt(captured.base_revision)>9223372036854775807n)throw new Error("Invalid path operation base");
+  const nonce=decode(captured.nonce,12);let ciphertext:Uint8Array<ArrayBuffer>;
+  try{ciphertext=await decodeBase64Async(captured.ciphertext,maxPlain+16);}catch{throw new Error("Invalid encrypted path operation");}
+  const plain=await open(key,{vaultId,fileId:captured.file_id,operationId:captured.operation_id,baseRevision:captured.base_revision,kind:captured.kind},{version:1,nonce,ciphertext});
   try{
     const value:unknown=parseFlatJson(new TextDecoder("utf-8",{fatal:true}).decode(plain));validatePathOperation(value,configDir);
-    if((value.type==="delete"?"delete":"put")!==revision.kind)throw new Error("Path operation kind mismatch");
+    if((value.type==="delete"?"delete":"put")!==captured.kind)throw new Error("Path operation kind mismatch");
     return value;
   }finally{plain.fill(0);}
 }
 
 /** Version 2 requires the authenticated format label to agree with the body. */
 export async function openPathOperationV2(key:CryptoKey,vaultId:string,revision:RemoteRevisionV2,configDir=".obsidian"):Promise<PathOperation>{
-  if(!validCompatibleRevision(revision) || revision.protocol_version!==2 || revision.payload_format!==3 || !base.test(revision.base_revision) || BigInt(revision.base_revision)>9223372036854775807n)throw new Error("Invalid path operation base");
-  const plain=await openV2(key,{vaultId,deviceId:revision.device_id,fileId:revision.file_id,operationId:revision.operation_id,baseRevision:revision.base_revision,kind:revision.kind,payloadFormat:3},{version:2,nonce:decode(revision.nonce,12),ciphertext:decode(revision.ciphertext,maxPlain+16)});
+  const captured={...revision};
+  if(!validCompatibleRevision(captured) || captured.protocol_version!==2 || captured.payload_format!==3 || !base.test(captured.base_revision) || BigInt(captured.base_revision)>9223372036854775807n)throw new Error("Invalid path operation base");
+  const nonce=decode(captured.nonce,12);let ciphertext:Uint8Array<ArrayBuffer>;
+  try{ciphertext=await decodeBase64Async(captured.ciphertext,maxPlain+16);}catch{throw new Error("Invalid encrypted path operation");}
+  const plain=await openV2(key,{vaultId,deviceId:captured.device_id,fileId:captured.file_id,operationId:captured.operation_id,baseRevision:captured.base_revision,kind:captured.kind,payloadFormat:3},{version:2,nonce,ciphertext});
   try{
     const value:unknown=parseFlatJson(new TextDecoder("utf-8",{fatal:true}).decode(plain));validatePathOperation(value,configDir);
-    if((value.type==="delete"?"delete":"put")!==revision.kind)throw new Error("Path operation kind mismatch");
+    if((value.type==="delete"?"delete":"put")!==captured.kind)throw new Error("Path operation kind mismatch");
     return value;
   }finally{plain.fill(0);}
 }
