@@ -39,6 +39,14 @@ test("Obsidian adapter rejects a binary moved while reading",async()=>{
   const api={getAbstractFileByPath:()=>file,readBinary:async()=>{file.path="moved.pdf";return Uint8Array.of(1).buffer;}};
   await assert.rejects(new ObsidianMarkdownVault(api).readBinary("a.pdf"),/moved/);
 });
+test("Obsidian adapter refuses incomplete or inconsistent binary reads",async()=>{
+  for(const [size,actual] of [[4,3],[3,4],[-1,0],[NaN,0]]){
+    const file=new TFile("synthetic.pdf",size);let reads=0;
+    const api={getAbstractFileByPath:()=>file,readBinary:async()=>{reads++;return new ArrayBuffer(actual);}};
+    await assert.rejects(new ObsidianMarkdownVault(api).readBinary(file.path),/size (differs|metadata)/);
+    assert.equal(reads,Number.isSafeInteger(size) && size>=0?1:0);
+  }
+});
 test("Obsidian adapter captures binary bytes before preparing parent folders",async()=>{
   let release,entered,saved;const gate=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{entered=resolve;}),files=new Map();
   const api={getAbstractFileByPath:path=>files.get(path)??null,createFolder:async path=>{entered();await gate;files.set(path,new TFolder(path));},createBinary:async(_path,bytes)=>{saved=new Uint8Array(bytes);}};
