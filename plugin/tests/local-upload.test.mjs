@@ -66,6 +66,13 @@ test("failure during batch preparation leaves every note out of the queue",async
   await assert.rejects(enqueueNewMarkdownBatch(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,paths,true),/read failure/);
   assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
 });
+test("a note growing after scanning is rejected before reading and keeps the batch unqueued",async()=>{
+  const s=await setup(),paths=["a.md","b.md"],reads=[];s.source.list=async()=>paths;
+  s.source.textSizeHint=async path=>path==="b.md"?25*1024*1024+1:1;
+  s.source.readText=async path=>{reads.push(path);return "synthetic";};
+  await assert.rejects(enqueueNewMarkdownBatch(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,paths,true),error=>error.issues?.[0]?.reason==="too-large" && error.issues[0].path==="b.md");
+  assert.deepEqual(reads,["a.md"]);assert.deepEqual(await s.journal.pending(),[]);assert.deepEqual(await s.catalog.list(),[]);
+});
 test("a path removed or colliding during batch preparation prevents the group from being queued",async()=>{
   for(const change of ["removed","collision"]){
     const s=await setup();let paths=["a.md","b.md"],reads=0,listings=0;

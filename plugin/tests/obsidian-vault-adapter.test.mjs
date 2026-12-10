@@ -9,6 +9,13 @@ const compiled=await build({stdin:{contents:'export {ObsidianMarkdownVault,Obsid
 }}]});
 const {ObsidianMarkdownVault,ObsidianFolderPathSource,readAttachmentForSync,scanAttachments,LocalScanReviewError,TFile,TFolder}=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].contents).toString("base64")}`);
 
+test("Obsidian note size metadata is read without loading its contents",async()=>{
+  const file=new TFile("synthetic.md",25*1024*1024+1);let reads=0;
+  const vault=new ObsidianMarkdownVault({getAbstractFileByPath:path=>path===file.path?file:null,read:async()=>{reads++;return "";}});
+  assert.equal(await vault.textSizeHint(file.path),25*1024*1024+1);assert.equal(reads,0);
+  await assert.rejects(vault.textSizeHint("missing.md"),/unavailable/);
+});
+
 test("Obsidian adapter creates nested binary files and reads their exact bytes",async()=>{
   const files=new Map(),contents=new Map();
   const api={getAllLoadedFiles:()=>[...files.values()],getFiles:()=>[...files.values()].filter(f=>f instanceof TFile),getMarkdownFiles:()=>[],getAbstractFileByPath:p=>files.get(p)??null,

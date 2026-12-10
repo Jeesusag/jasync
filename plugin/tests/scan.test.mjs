@@ -16,6 +16,21 @@ test("large scans yield while retaining their captured path lists",async()=>{
 });
 
 const id="40000000-0000-4000-8000-000000000001",id2="40000000-0000-4000-8000-000000000002";
+test("note size metadata rejects oversized new and tracked files before reading",async()=>{
+  for(const tracked of [false,true]){
+    let reads=0;const path="synthetic.md",source={list:async()=>[path],textSizeHint:async()=>25*1024*1024+1,readText:async()=>{reads++;return "synthetic";}};
+    const catalog={list:async()=>tracked?[{fileId:id,path}]:[]},index=async()=>({get:async()=>({fileId:id,path,content:"base",revision:"1"})});
+    const result=await scanMarkdown(source,catalog,index,true);
+    assert.deepEqual(result.blocked,[{path,reason:"too-large"}]);assert.deepEqual(result.newPaths,[]);assert.equal(reads,0);
+  }
+});
+test("small or absent note size hints do not bypass content size validation",async()=>{
+  const path="synthetic.md",catalog={list:async()=>[{fileId:id,path}]},index=async()=>({get:async()=>({fileId:id,path,content:"base",revision:"1"})});
+  for(const hint of [undefined,async()=>1]){
+    const result=await scanMarkdown({list:async()=>[path],readText:async()=>"x".repeat(25*1024*1024+1),textSizeHint:hint},catalog,index,true);
+    assert.deepEqual(result.blocked,[{path,reason:"too-large"}]);
+  }
+});
 test("new oversized names require review while historical tracked names remain readable",async()=>{
   const long="界".repeat(85)+".md",source={list:async()=>[long],readText:async()=>"synthetic"},index=async fileId=>({get:async()=>({fileId,revision:"1",path:long,content:"synthetic"})});
   const fresh=await scanMarkdown(source,{list:async()=>[]},index,true);

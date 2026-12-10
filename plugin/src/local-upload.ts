@@ -2,11 +2,13 @@ import { sealPendingEnvelope } from "./pending-envelope.ts";
 import { collisionKey,validatePath,validateNewPortablePath } from "./paths.ts";
 import { excludedPath } from "./scan.ts";
 import { exceedsUtf8Limit } from "./utf8-limit.ts";
+import { checkMarkdownSizeHint,maxMarkdownBytes } from "./markdown-size.ts";
+import { LocalScanReviewError } from "./local-scan-review.ts";
 import type { EncryptedCatalog,CatalogEntry } from "./catalog";
 import type { EncryptedIndex } from "./encrypted-index";
 import type { OperationJournal,PendingOperation } from "./queue";
 
-export interface LocalSource { list():Promise<string[]>; readText(path:string):Promise<string> }
+export interface LocalSource { list():Promise<string[]>; readText(path:string):Promise<string>; textSizeHint?(path:string):Promise<number> }
 
 /**
  * Prepare one local note. New notes require explicit initial-upload approval.
@@ -55,7 +57,7 @@ export async function enqueueNewMarkdownBatch(source:LocalSource,catalog:Encrypt
   };
   for(const path of paths){
     if(!isActive())throw new Error("Sync session closed");
-    const selected:LocalSource={list:async()=>[...(initial.get(collisionKey(path,configDir))??[])],readText:name=>source.readText(name)};
+    const selected:LocalSource={list:async()=>[...(initial.get(collisionKey(path,configDir))??[])],readText:name=>source.readText(name),...(source.textSizeHint?{textSizeHint:(name:string)=>source.textSizeHint!(name)}:{})};
     const item=await prepareLocalMarkdown(selected,catalog,indexFor,journal,key,vaultId,path,approveNew,configDir,v2,{entries,pendingIds});
     if(!item || item.operation.baseRevision!=="0")throw new Error("New note changed during batch preparation");
     if(ciphertextChars && ciphertextChars+item.operation.ciphertext.length>2_000_000)await flush();
@@ -84,11 +86,12 @@ async function prepareLocalMarkdown(source:LocalSource,catalog:EncryptedCatalog,
   if(!entry && current)throw new Error("Unexpected existing index");
   if(current?.deleted)throw new Error("Deleted file requires explicit restoration");
   if(current && current.path!==path)throw new Error("Move requires reconciliation");
-  const content=await source.readText(path);if(exceedsUtf8Limit(content,25*1024*1024))throw new Error("File exceeds size limit");
+  await checkMarkdownSizeHint(source,path);
+  const content=await source.readText(path);if(exceedsUtf8Limit(content,maxMarkdownBytes))throw new LocalScanReviewError("files",[{path,reason:"too-large"}]);
   if(current && current.content===content)return null;
   const base=current?.revision??"0",operationId=crypto.randomUUID();
   const plain=new TextEncoder().encode(JSON.stringify({version:1,path,content}));
-  if(plain.byteLength>25*1024*1024){plain.fill(0);throw new Error("Encoded file exceeds size limit");}
+  if(plain.byteLength>maxMarkdownBytes){plain.fill(0);throw new LocalScanReviewError("files",[{path,reason:"too-large"}]);}
   let op:PendingOperation;
   try{
     op=await sealPendingEnvelope(key,{vaultId,fileId,operationId,baseRevision:base,kind:"put"},plain,v2Options?{deviceId:v2Options.deviceId,payloadFormat:1}:undefined);

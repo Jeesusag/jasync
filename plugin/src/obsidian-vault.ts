@@ -54,6 +54,10 @@ export class ObsidianMarkdownVault implements MarkdownVault {
     return new Uint8Array(data);
   }
   async list():Promise<string[]>{return this.vault.getMarkdownFiles().map(file=>file.path);}
+  async textSizeHint(path:string):Promise<number>{
+    const file=this.vault.getAbstractFileByPath(path);if(!(file instanceof TFile) || file.path!==path)throw new Error("File is unavailable");
+    return file.stat.size;
+  }
   async readText(path:string):Promise<string>{
     const file=this.vault.getAbstractFileByPath(path);
     if(!(file instanceof TFile))throw new Error("File is unavailable");
