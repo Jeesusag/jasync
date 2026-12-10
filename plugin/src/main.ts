@@ -745,7 +745,7 @@ export default class JasyncPlugin extends Plugin {
     return this.updateSettings(async()=>{
       const link=this.deviceLink;if(!link || this.isSyncRunning || this.probeRunning)throw new Error("Sync session unavailable");
       await this.persistSettings(link,this.autoSync,enabled);
-      this.attachmentsEnabled=enabled;this.autoPaused=false;if(enabled)this.scheduleAutoSync();
+      this.attachmentsEnabled=enabled;if(enabled)this.scheduleAutoSync();
     });
   }
 

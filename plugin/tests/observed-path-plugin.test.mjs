@@ -232,6 +232,20 @@ test("automatic sync setting survives a clean restart and waits for key unlock",
   }finally{s.restore();}
 });
 
+test("changing attachment settings preserves an unresolved automatic pause",async()=>{
+  const s=await setup();try{
+    if(s.plugin.observedLoad)await s.plugin.observedLoad;
+    let disk=null,scheduled=0;
+    s.plugin.loadData=async()=>disk;s.plugin.saveData=async value=>{disk=structuredClone(value);};
+    s.plugin.loadObservedPaths=async()=>{};s.plugin.autoSync=true;s.plugin.autoPaused=true;s.plugin.statusMessage="Conflicto requiere revisión";
+    window.setTimeout=()=>{scheduled++;return 42;};
+    await s.plugin.setAttachmentsEnabled(true);
+    assert.equal(disk.attachmentsEnabled,true);assert.equal(s.plugin.autoPaused,true);assert.equal(scheduled,0);
+    await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastModal.lines[0],/Automática pausada: Conflicto requiere revisión/);
+    await s.plugin.setAttachmentsEnabled(false);assert.equal(s.plugin.autoPaused,true);assert.equal(scheduled,0);
+  }finally{s.restore();}
+});
+
 test("device capability report distinguishes declarations and does not enable folders",async()=>{
   const s=await setup();try{
     const device=s.plugin.deviceLink.deviceId,other="30000000-0000-4000-8000-000000000001",third="40000000-0000-4000-8000-000000000001";
