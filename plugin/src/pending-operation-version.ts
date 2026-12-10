@@ -1,6 +1,7 @@
 import { open,openV2 } from "./crypto.ts";
 import { decodeBase64 } from "./base64.ts";
 import { parseFlatJson } from "./flat-json.ts";
+import { isCanonicalAttachmentPayload } from "./attachment-payload.ts";
 import type { PendingOperation } from "./queue";
 
 /** Authenticate the discriminator only. The caller must still validate the
@@ -13,7 +14,8 @@ export async function inspectPendingPayload<T>(key:CryptoKey,vaultId:string,inpu
   if(op.protocolVersion===2 && !deviceId)throw new Error("Device identity required for version 2 operation");
   const plain=op.protocolVersion===2?await openV2(key,{...context,deviceId:deviceId!,payloadFormat:op.payloadFormat},{version:2,nonce,ciphertext}):await open(key,context,{version:1,nonce,ciphertext});
   try{
-    const value=parseFlatJson(new TextDecoder("utf-8",{fatal:true}).decode(plain)) as Record<string,unknown>,version=value.version;
+    const canonicalAttachment=await isCanonicalAttachmentPayload(plain);
+    const version=canonicalAttachment?2:(parseFlatJson(new TextDecoder("utf-8",{fatal:true}).decode(plain)) as Record<string,unknown>).version;
     if((version===1 || version===2 || version===3 || version===4) && (op.protocolVersion===1 || version===op.payloadFormat))return inspect(version,plain);
     throw new Error("Unsupported encrypted operation");
   }finally{plain.fill(0);}

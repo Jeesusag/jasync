@@ -94,7 +94,7 @@ export function inspectAttachmentPath(plain:Uint8Array,configDir=".obsidian"):st
 // Fast path for the exact wire layout written by encodeAttachment. Other valid
 // JSON layouts still use the compatibility parser below. The decrypted input
 // must already be authenticated; no full-size JSON or Base64 string is built.
-function* decodeCanonicalSteps(plain:Uint8Array,configDir:string,includeBytes=true):Generator<void,{path:string;bytes:Uint8Array<ArrayBuffer>}|null,void>{
+function* decodeCanonicalSteps(plain:Uint8Array,configDir:string,includeBytes=true,validatePaths=true):Generator<void,{path:string;bytes:Uint8Array<ArrayBuffer>}|null,void>{
   const prefix=encoder.encode('{"version":2,"type":"attachment","path":');
   if(plain.length<prefix.length+15 || prefix.some((byte,i)=>plain[i]!==byte) || plain[prefix.length]!==0x22)return null;
   const start=prefix.length;let end=start+1;
@@ -107,7 +107,7 @@ function* decodeCanonicalSteps(plain:Uint8Array,configDir:string,includeBytes=tr
   if(marker.some((byte,i)=>plain[end+i]!==byte) || plain.length<end+marker.length+2 || plain[plain.length-2]!==0x22 || plain[plain.length-1]!==0x7d)return null;
   let path:unknown;
   try{path=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain.subarray(start,end)));}catch{throw new Error("Invalid attachment payload");}
-  if(typeof path!=="string")throw new Error("Invalid attachment payload");validateAttachmentPath(path,configDir);
+  if(typeof path!=="string")throw new Error("Invalid attachment payload");if(validatePaths)validateAttachmentPath(path,configDir);
   const contentStart=end+marker.length,contentLength=plain.length-contentStart-2;
   // JSON escapes are accepted by the historical parser, even though our
   // encoder never emits them in Base64 content.
@@ -135,6 +135,16 @@ function* decodeCanonicalSteps(plain:Uint8Array,configDir:string,includeBytes=tr
 function decodeCanonicalAttachment(plain:Uint8Array,configDir:string,includeBytes=true):{path:string;bytes:Uint8Array<ArrayBuffer>}|null{
   const steps=decodeCanonicalSteps(plain,configDir,includeBytes);
   for(;;){const result=steps.next();if(result.done)return result.value;}
+}
+
+/** Classify our exact authenticated wire layout without materializing the
+ * Base64 body. Path policy remains the responsibility of the format reader. */
+export async function isCanonicalAttachmentPayload(plain:Uint8Array):Promise<boolean>{
+  if(plain.byteLength>maxPlaintextBytes)throw new Error("Encoded attachment exceeds size limit");
+  const steps=decodeCanonicalSteps(plain,"",false,false);let chunks=0;
+  try{
+    for(;;){const result=steps.next();if(result.done)return result.value!==null;if(++chunks%32===0)await new Promise<void>(resolve=>setTimeout(resolve,0));}
+  }finally{steps.return(null);}
 }
 
 // The authenticated plaintext is owned by decryptAttachment, so it cannot be
