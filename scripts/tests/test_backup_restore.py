@@ -24,6 +24,25 @@ restore = load("jasync_restore", "restore-new-database.py")
 
 
 class BackupRestoreTests(unittest.TestCase):
+    def test_failed_directory_sync_keeps_published_backup_and_reports_uncertainty(self):
+        with tempfile.TemporaryDirectory() as folder:
+            destination = Path(folder) / "backup.dump"
+            def dump(command, **kwargs):
+                if "pg_dump" in command:
+                    kwargs["stdout"].write(b"PGDMPsynthetic")
+                return mock.Mock(returncode=0)
+            real_fsync = os.fsync
+            def sync(fd):
+                if stat.S_ISDIR(os.fstat(fd).st_mode):
+                    raise OSError("synthetic directory sync failure")
+                real_fsync(fd)
+            with mock.patch.object(sys, "argv", ["backup", "--output", str(destination)]), mock.patch.object(backup.subprocess, "run", side_effect=dump), mock.patch.object(backup.os, "fsync", side_effect=sync), contextlib.redirect_stdout(io.StringIO()) as output:
+                with self.assertRaisesRegex(RuntimeError, "published but directory synchronization failed"):
+                    backup.main()
+            self.assertEqual(output.getvalue(), "")
+            self.assertEqual(destination.read_bytes(), b"PGDMPsynthetic")
+            self.assertEqual(list(Path(folder).iterdir()), [destination])
+
     def test_backup_is_private_and_never_replaces_existing_file(self):
         with tempfile.TemporaryDirectory() as folder:
             destination = Path(folder) / "backup.dump"

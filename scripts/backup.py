@@ -76,11 +76,21 @@ def main() -> None:
             os.link(temporary, destination)
             if not same_file(destination) or not same_file(temporary) or archive_hash(check) != expected_hash:
                 raise RuntimeError("published archive could not be verified; preserve it for inspection and do not use it")
-        print(f"Backup created: {destination}")
     finally:
         # Do not remove a different file substituted at the temporary path.
         if same_file(temporary):
             os.unlink(temporary)
+    # Persist the new directory entry after removing the temporary name. If
+    # this cannot be confirmed, retain the published archive for inspection.
+    try:
+        directory_fd = os.open(destination.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except OSError as error:
+        raise RuntimeError("backup was published but directory synchronization failed; preserve it for inspection") from error
+    print(f"Backup created: {destination}")
 
 
 if __name__ == "__main__":
