@@ -43,9 +43,19 @@ test("Obsidian adapter refuses incomplete or inconsistent binary reads",async()=
   for(const [size,actual] of [[4,3],[3,4],[-1,0],[NaN,0]]){
     const file=new TFile("synthetic.pdf",size);let reads=0;
     const api={getAbstractFileByPath:()=>file,readBinary:async()=>{reads++;return new ArrayBuffer(actual);}};
-    await assert.rejects(new ObsidianMarkdownVault(api).readBinary(file.path),/size (differs|metadata)/);
+    await assert.rejects(new ObsidianMarkdownVault(api).readBinary(file.path),/read is inconsistent/);
     assert.equal(reads,Number.isSafeInteger(size) && size>=0?1:0);
   }
+});
+test("inconsistent attachment reads are available for review without exposing paths in notices",async()=>{
+  const path="synthetic-private.pdf",file=new TFile(path,3),api={getAbstractFileByPath:()=>file,readBinary:async()=>new ArrayBuffer(2)};
+  const vault=new ObsidianMarkdownVault(api),source={list:async()=>[path],readBinary:path=>vault.readBinary(path),sizeHint:path=>vault.binarySizeHint(path)};
+  const review=error=>error instanceof LocalScanReviewError && error.issues[0].path===path && error.issues[0].reason==="inconsistent-read" && !error.message.includes(path);
+  await assert.rejects(readAttachmentForSync(source,path),review);
+  const catalog={list:async()=>[{fileId:"40000000-0000-4000-8000-000000000001",path}]};
+  const index=async()=>({get:async()=>({fileId:"40000000-0000-4000-8000-000000000001",path,content:""})});
+  await assert.rejects(scanAttachments(source,catalog,index),review);
+  file.stat.size=NaN;await assert.rejects(scanAttachments(source,catalog,index),review);
 });
 test("Obsidian adapter captures binary bytes before preparing parent folders",async()=>{
   let release,entered,saved;const gate=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{entered=resolve;}),files=new Map();

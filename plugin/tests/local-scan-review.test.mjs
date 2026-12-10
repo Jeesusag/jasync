@@ -25,5 +25,6 @@ test("review labels distinguish missing files, collisions and unreadable bases",
   assert.match(localScanIssueLabel("missing"),/no encontrado/);
   assert.match(localScanIssueLabel("path-collision"),/colisión/);
   assert.match(localScanIssueLabel("read-or-index-failure"),/leer/);
+  assert.match(localScanIssueLabel("inconsistent-read"),/Lectura incompleta.*revisa.*vuelve a intentar/);
   assert.equal(localScanIssueLabel("constructor"),"Revisión necesaria");
 });

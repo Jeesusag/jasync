@@ -11,6 +11,7 @@ export function localScanIssueLabel(reason:string):string{
     "base-unavailable":"Base local ausente o incompatible",
     "deleted-local-file":"El archivo reapareció después de registrarse como borrado",
     "too-large":"Archivo superior al límite permitido",
+    "inconsistent-read":"Lectura incompleta o tamaño no confirmado; revisa el archivo y vuelve a intentar",
     "read-or-index-failure":"No se pudo leer el archivo o su estado local",
     "unsupported-type":"Tipo de archivo no admitido en este ciclo"
   };

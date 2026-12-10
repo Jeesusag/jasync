@@ -6,7 +6,7 @@ import type { EncryptedIndex } from "./encrypted-index";
 import type { OperationJournal, PendingOperation } from "./queue";
 import { equalsBase64 } from "./base64.ts";
 import { LocalScanReviewError } from "./local-scan-review.ts";
-import { AttachmentTooLargeError } from "./attachment-size-error.ts";
+import { AttachmentReadInconsistentError,AttachmentTooLargeError } from "./attachment-size-error.ts";
 
 export interface AttachmentSource {
   list(): Promise<string[]>;
@@ -18,11 +18,11 @@ export interface AttachmentSource {
 export async function checkAttachmentSizeHint(source:AttachmentSource,path:string):Promise<void>{
   if(!source.sizeHint)return;
   const size=await source.sizeHint(path);
-  if(!Number.isSafeInteger(size) || size<0)throw new Error("Invalid attachment size metadata");
+  if(!Number.isSafeInteger(size) || size<0)throw new LocalScanReviewError("attachments",[{path,reason:"inconsistent-read"}]);
   if(size>maxAttachmentBytes)throw new LocalScanReviewError("attachments",[{path,reason:"too-large"}]);
 }
 
-/** Preserve unexpected source errors; translate only the explicit size signal. */
+/** Preserve unexpected source errors; translate only explicit review signals. */
 export async function readAttachmentForSync(source:AttachmentSource,path:string):Promise<Uint8Array<ArrayBuffer>>{
   try{
     const bytes=await source.readBinary(path);
@@ -30,6 +30,7 @@ export async function readAttachmentForSync(source:AttachmentSource,path:string)
     return bytes;
   }catch(error){
     if(error instanceof AttachmentTooLargeError)throw new LocalScanReviewError("attachments",[{path,reason:"too-large"}]);
+    if(error instanceof AttachmentReadInconsistentError)throw new LocalScanReviewError("attachments",[{path,reason:"inconsistent-read"}]);
     throw error;
   }
 }

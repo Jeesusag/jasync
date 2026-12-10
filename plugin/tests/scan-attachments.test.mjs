@@ -58,7 +58,7 @@ test("size hints reject oversized new files before reading, and do not trust sma
   let reads=0,size=maxAttachmentBytes+1;
   const source={list:async()=>[path],sizeHint:async()=>size,readBinary:async()=>{reads++;return new Uint8Array(maxAttachmentBytes+1);}};
   await assert.rejects(scanAttachments(source,catalog,index),review("too-large",[path]));assert.equal(reads,0);
-  size=NaN;await assert.rejects(scanAttachments(source,catalog,index),/Invalid attachment size metadata/);assert.equal(reads,0);
+  size=NaN;await assert.rejects(scanAttachments(source,catalog,index),error=>error instanceof LocalScanReviewError && error.issues[0].reason==="inconsistent-read");assert.equal(reads,0);
   size=1;assert.deepEqual((await scanAttachments(source,catalog,index)).newPaths,[path]);assert.equal(reads,0);
 });
 
