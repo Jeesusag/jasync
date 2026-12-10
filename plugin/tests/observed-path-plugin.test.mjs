@@ -69,6 +69,18 @@ test("detailed status reports whether automatic sync is paused",async()=>{
   }finally{s.restore();}
 });
 
+test("detailed status explains when automatic sync cannot start",async()=>{
+  const s=await setup(),originalOnline=Object.getOwnPropertyDescriptor(navigator,"onLine");try{
+    s.plugin.autoSync=true;s.plugin.autoPaused=false;
+    s.session.isUnlocked=false;await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastModal.lines[0],/espera: clave bloqueada/);
+    s.session.isUnlocked=true;document.visibilityState="hidden";await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastModal.lines[0],/no está en primer plano/);
+    document.visibilityState="visible";Object.defineProperty(navigator,"onLine",{value:false,configurable:true});await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastModal.lines[0],/sin conexión detectada/);
+    Object.defineProperty(navigator,"onLine",{value:true,configurable:true});s.plugin.lockedReviewRequired=true;await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastModal.lines[0],/cambios de ruta requieren revisión/i);
+    s.plugin.lockedReviewRequired=false;s.plugin.observedMoves=[{type:"delete",path:"synthetic.md"}];await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastModal.lines[0],/1 cambio\(s\) de ruta pendiente/);
+    assert.doesNotMatch(globalThis.__jasyncLastModal.lines[0],/synthetic.md/);
+  }finally{if(originalOnline)Object.defineProperty(navigator,"onLine",originalOnline);else delete navigator.onLine;s.restore();}
+});
+
 test("status command keeps a safe error visible when local storage fails",async()=>{
   const s=await setup();try{
     s.plugin.showSyncStatus=async()=>{throw new Error("private journal contents");};

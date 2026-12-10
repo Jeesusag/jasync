@@ -653,8 +653,19 @@ export default class JasyncPlugin extends Plugin {
     }
     if(this.syncTimeFault)when+="; revisar almacenamiento de hora";
     const attachmentStatus=this.attachmentsEnabled?`${unsupported} adjunto(s) detectado(s); los reemplazos remotos requieren revisión.`:`${unsupported} archivo(s) no Markdown no se sincronizan.`;
-    const recoveryStatus=[cancellation?"Cancelación requiere recuperación.":"",staged?"Revisión remota preparada pendiente.":"",initialPending?"Descarga inicial pendiente.":""].filter(Boolean).join(" ");
-    const automaticStatus=!this.autoSync?"Automática desactivada.":this.autoPaused?`Automática pausada: ${this.statusMessage}.`:"Automática activada; funciona mientras la aplicación está disponible y la clave desbloqueada.";
+    const recoveryStatus=[cancellation?"Cancelación requiere recuperación.":"",staged?"Revisión remota preparada pendiente.":"",initialPending?"Descarga inicial pendiente.":"",this.observedMoves.length?`${this.observedMoves.length} cambio(s) de ruta pendiente(s).`:"",this.lockedReviewRequired?"Cambios de ruta requieren revisión.":"",this.observedFault?"Diario de rutas requiere recuperación.":""].filter(Boolean).join(" ");
+    const automaticStatus=!this.autoSync?"Automática desactivada.":
+      this.autoPaused?`Automática pausada: ${this.statusMessage}.`:
+      this.settingsFault?"Automática detenida: la configuración requiere revisión.":
+      !this.settingsReady?"Automática en espera: la configuración aún no está lista.":
+      this.observedFault?"Automática detenida: el diario de rutas requiere recuperación.":
+      this.lockedReviewRequired?"Automática detenida: los cambios de ruta requieren revisión.":
+      this.observedBlocked?"Automática detenida: un cambio de ruta requiere revisión.":
+      !this.keySession.isUnlocked?"Automática en espera: clave bloqueada.":
+      !this.layoutReady?"Automática en espera: la bóveda aún no está lista.":
+      document.visibilityState!=="visible"?"Automática en espera: Obsidian no está en primer plano.":
+      navigator.onLine===false?"Automática en espera: dispositivo sin conexión detectada.":
+      "Automática activada; funciona mientras la aplicación está disponible y la clave desbloqueada.";
     check();const modal=new Modal(this.app);modal.titleEl.setText("Estado de Jasync");
     modal.contentEl.createEl("p",{text:`${pending} operación(es) en cola; puede haber cambios aún no explorados. ${recoveryStatus} ${attachmentStatus} ${emptyFolders} carpeta(s) vacía(s) no se sincronizan. Último ciclo: ${when}. ${this.keySession.isUnlocked?"Clave desbloqueada.":"Clave bloqueada."} ${automaticStatus}`});modal.open();
   }
