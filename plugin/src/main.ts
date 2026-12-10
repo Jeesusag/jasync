@@ -152,6 +152,16 @@ export default class JasyncPlugin extends Plugin {
     this.addCommand({id:"show-sync-status",name:"Mostrar estado de sincronización",callback:()=>{
       void this.showSyncStatus().catch(()=>this.showStatusReadError());
     }});
+    this.addCommand({id:"show-local-device-identity",name:"Mostrar identidad de este dispositivo",callback:()=>{
+      const link=this.deviceLink;
+      if(!this.alive || !this.settingsReady || this.settingsFault || this.linkCorrupt || !validLink(link)){
+        new Notice("Jasync: no hay una identidad local disponible y confirmada. Revisa la vinculación y la configuración.",12000);return;
+      }
+      const modal=new Modal(this.app);modal.titleEl.setText("Identidad de este dispositivo");
+      modal.contentEl.createEl("p",{text:"Identificadores de la configuración local, sin consultar el servidor. Compara ambos con el inventario antes de administrar un dispositivo. Esto no confirma que siga autorizado."});
+      modal.contentEl.createEl("p",{text:`Bóveda: ${link.vaultId}`});
+      modal.contentEl.createEl("p",{text:`Este dispositivo: ${link.deviceId}`});modal.open();
+    }});
     this.addCommand({id:"show-runtime-origin",name:"Mostrar diagnóstico de origen de conexión",callback:()=>{
       const modal=new Modal(this.app);modal.titleEl.setText("Diagnóstico de origen");
       modal.contentEl.createEl("p",{text:"Pista local de este entorno, sin contactar al servidor. La cabecera Origin real puede ser distinta, especialmente en móviles; confírmala antes de cambiar CORS o WebSocket."});

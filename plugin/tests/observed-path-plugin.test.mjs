@@ -228,6 +228,19 @@ test("device capability report distinguishes declarations and does not enable fo
   }finally{s.restore();}
 });
 
+test("local device identity is available while locked without contacting server or secrets",async()=>{
+  const s=await setup();try{
+    s.session.isUnlocked=false;s.plugin.recoveryTransport=()=>{throw new Error("network forbidden");};
+    s.plugin.app.secretStorage.getSecret=()=>{throw new Error("secret access forbidden");};
+    const link=s.plugin.deviceLink;globalThis.__jasyncLastModal=null;s.plugin.commands.get("show-local-device-identity").callback();
+    const modal=globalThis.__jasyncLastModal;assert.equal(modal.title,"Identidad de este dispositivo");
+    assert.match(modal.lines[0],/no confirma que siga autorizado/);assert.equal(modal.lines[1],`Bóveda: ${link.vaultId}`);assert.equal(modal.lines[2],`Este dispositivo: ${link.deviceId}`);
+    assert.ok(!modal.lines.join(" ").includes(link.secretId));
+    globalThis.__jasyncLastModal=null;s.plugin.settingsFault=true;s.plugin.commands.get("show-local-device-identity").callback();assert.equal(globalThis.__jasyncLastModal,null);
+    assert.match(globalThis.__jasyncLastNotice,/configuración/);
+  }finally{s.restore();}
+});
+
 test("device capability report is not shown after the linked device changes",async()=>{
   const s=await setup();try{
     let release;const result=new Promise(resolve=>{release=resolve;});s.plugin.recoveryTransport=()=>({deviceCapabilityInventory:()=>result});
