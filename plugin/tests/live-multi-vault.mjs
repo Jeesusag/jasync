@@ -127,6 +127,22 @@ for(const [index,item] of inputs.entries()){
 }
 for(const [i,client] of clients.entries()){
   const other=clients[1-i];
+  // A valid credential remains scoped to its own vault even when identifiers
+  // from a different vault are known. Cancellation reserves the ID locally;
+  // it cannot cancel or modify the other vault's committed operation.
+  stage="foreign-file-history";
+  assert.deepEqual(await client.primary.history(other.revision.file_id),[]);
+  const ownRevision=await client.primary.revision("1");
+  assert.equal(ownRevision.file_id,client.revision.file_id);
+  assert.notEqual(ownRevision.file_id,other.revision.file_id);
+  stage="foreign-operation-cancel";
+  await client.primary.cancelOperation(other.operation.operationId);
+  await client.primary.cancelOperation(other.operation.operationId);
+  assert.equal(await other.primary.submit(other.operation),"1");
+  const otherRevision=await other.primary.revision("1");
+  assert.equal(otherRevision.operation_id,other.operation.operationId);
+  assert.deepEqual(await decryptMarkdownRevision(other.key,other.item.vault,otherRevision),await decryptMarkdownRevision(other.key,other.item.vault,other.revision));
+  stage="cross-vault-credentials";
   const forbidden=new Transport(url,client.item.vault,other.item.token,requester,true,other.item.device);
   await assert.rejects(forbidden.changes("0"),error=>error.status===401);
   await assert.rejects(forbidden.snapshot(),error=>error.status===401);
