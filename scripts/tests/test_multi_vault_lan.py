@@ -76,7 +76,7 @@ class MultiVaultTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             private = Path(tmp)
             (private / "deployment.json").write_text("{}")
-            (private / "admin-output").mkdir()
+            (private / "admin-output").mkdir(mode=0o700)
             other = {"vault_id": "10000000-0000-4000-8000-000000000002", "device_id": "20000000-0000-4000-8000-000000000002", "token": TOKEN}
             for module, command_name in ((invite, "invite"), (devices, "devices")):
                 argv = ["tool", "--private-dir", str(private), "--vault-name", "synthetic"]
@@ -116,6 +116,9 @@ class MultiVaultTests(unittest.TestCase):
             directory.chmod(0o755)
             with self.assertRaisesRegex(RuntimeError,"permissions"):
                 invite.invitation_directory(admin)
+            directory.chmod(0o700);directory.rename(admin/"preserved");directory.mkdir(mode=0o700)
+            with self.assertRaisesRegex(RuntimeError,"directory changed"):
+                invite.sync_directory(directory,original)
             directory.rmdir();directory.symlink_to(Path(tmp),target_is_directory=True)
             with self.assertRaisesRegex(RuntimeError,"permissions"):
                 invite.invitation_directory(admin)
@@ -155,6 +158,29 @@ class MultiVaultTests(unittest.TestCase):
                 with mock.patch.object(invite.sys,"argv",argv+["--new"]):
                     with self.assertRaisesRegex(RuntimeError,"directory changed"):invite.main()
                 self.assertEqual((output.with_name("invitations-preserved")/pending[0].parent.name/pending[0].name).read_text(),"synthetic pending")
+
+    def test_invitation_directory_sync_failures_never_report_success(self):
+        for failed_call in (1,2,3):
+            with self.subTest(failed_call=failed_call), tempfile.TemporaryDirectory() as tmp:
+                private=Path(tmp);(private/"deployment.json").write_text("{}");(private/"admin-output").mkdir(mode=0o700)
+                argv=["tool","--private-dir",str(private)];real_sync=invite.sync_directory;calls=0
+                def failing_sync(path,expected):
+                    nonlocal calls
+                    calls+=1
+                    if calls==failed_call:raise OSError("synthetic directory sync failure")
+                    return real_sync(path,expected)
+                def create_file(args,**_kwargs):
+                    attempt=Path(args[args.index("--volume")+1].removesuffix(":/output"))
+                    (attempt/"invitation.jasync-secret.json").write_text("synthetic pending")
+                with mock.patch.object(invite.sys,"platform","linux"), mock.patch.object(invite.sys,"argv",argv), mock.patch.object(invite.deploy,"deployment_lock",return_value=nullcontext()), mock.patch.object(invite.deploy,"verify_local_docker"), mock.patch.object(invite.deploy,"prepare",return_value={}), mock.patch.object(invite.deploy,"verify_project_owner"), mock.patch.object(invite.deploy,"verify_existing_volume"), mock.patch.object(invite.deploy,"read_owner",return_value=OWNER), mock.patch.object(invite.deploy,"verify_owner"), mock.patch.object(invite.deploy,"verify_owner_identity"), mock.patch.object(invite,"sync_directory",side_effect=failing_sync), mock.patch.object(invite,"check_invitation"), mock.patch.object(invite.deploy,"command",side_effect=create_file) as command, mock.patch("sys.stdout",new_callable=io.StringIO) as output:
+                    with self.assertRaisesRegex(OSError,"sync failure"):invite.main()
+                    self.assertNotIn("Invitation saved",output.getvalue())
+                    self.assertEqual(command.call_count,1 if failed_call==3 else 0)
+                    if failed_call>=2:
+                        pending=list((private/"admin-output"/"invitations").glob("invite-*") );self.assertEqual(len(pending),1)
+                        if failed_call==3:self.assertEqual((pending[0]/"invitation.jasync-secret.json").read_text(),"synthetic pending")
+                        with self.assertRaisesRegex(RuntimeError,"previous invitation files"):invite.main()
+                        self.assertEqual(command.call_count,1 if failed_call==3 else 0)
 
     def test_selected_admin_cannot_be_revoked_as_a_device(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -358,7 +384,7 @@ class MultiVaultTests(unittest.TestCase):
 
     def test_initial_recovery_is_selected_for_invites_and_devices(self):
         with tempfile.TemporaryDirectory() as tmp:
-            private=Path(tmp);(private/"deployment.json").write_text("{}");(private/"admin-output").mkdir()
+            private=Path(tmp);(private/"deployment.json").write_text("{}");(private/"admin-output").mkdir(mode=0o700)
             rid="30000000-0000-4000-8000-000000000001";recovered={**OWNER,"device_id":"20000000-0000-4000-8000-000000000003"}
             for module in (invite,devices):
                 argv=["tool","--private-dir",str(private),"--deployment-recovery-id",rid]
@@ -407,7 +433,7 @@ class MultiVaultTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             private = Path(tmp)
             (private / "deployment.json").write_text("{}")
-            (private / "admin-output").mkdir()
+            (private / "admin-output").mkdir(mode=0o700)
             other = {"vault_id":"10000000-0000-4000-8000-000000000002", "device_id":"20000000-0000-4000-8000-000000000002", "token":TOKEN}
             recovered = {**other,"device_id":"20000000-0000-4000-8000-000000000003"}
             rid = "30000000-0000-4000-8000-000000000001"

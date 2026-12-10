@@ -46,6 +46,21 @@ def invitation_directory(admin_output: Path):
     return directory, info
 
 
+def sync_directory(path: Path, expected) -> None:
+    """Confirm a directory entry without accepting a changed or linked path."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(fd)
+        if not os.path.samestat(expected, opened) or not stat.S_ISDIR(opened.st_mode) or opened.st_uid != os.getuid() or opened.st_mode & 0o077:
+            raise RuntimeError("invitation directory changed; preserve and inspect the result")
+        os.fsync(fd)
+        current = path.lstat()
+        if not os.path.samestat(opened, current) or not stat.S_ISDIR(current.st_mode) or current.st_uid != os.getuid() or current.st_mode & 0o077:
+            raise RuntimeError("invitation directory changed; preserve and inspect the result")
+    finally:
+        os.close(fd)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--private-dir", type=Path, default=Path.home() / ".jasync-lan")
@@ -84,7 +99,9 @@ def main() -> None:
             deploy.verify_owner(owner, state)
         deploy.verify_owner_identity(owner, state)
         admin_output = private / "admin-output"
+        admin_info = admin_output.lstat()
         output, output_info = invitation_directory(admin_output)
+        sync_directory(admin_output, admin_info)
         pattern = f"invite-vault-{args.vault_name}-*.jasync-secret.json" if args.vault_name is not None else "invite-*.jasync-secret.json"
         prefix = f"invite-vault-{args.vault_name}-" if args.vault_name is not None else "invite-"
         if not args.new and (any(admin_output.glob(pattern)) or any(output.glob(prefix + "*"))):
@@ -100,6 +117,7 @@ def main() -> None:
         attempt_info = attempt.lstat()
         if not stat.S_ISDIR(attempt_info.st_mode) or attempt_info.st_uid != os.getuid() or attempt_info.st_mode & 0o077:
             raise RuntimeError("invitation attempt directory requires review")
+        sync_directory(output, output_info)
         compose = ["docker", "compose", "--env-file", str(private / "compose.env"), "-p", deploy.PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(private / "compose.override.yaml")]
         deploy.command(compose + ["run", "--rm", "--no-deps", "--entrypoint", "/jasync-admin", "--volume", str(attempt) + ":/output", "--volume", str(credential_path) + ":/credential.json:ro", "migrate", "invite", "-out", "/output/invitation.jasync-secret.json", "-vault", owner["vault_id"], "-issuer", owner["device_id"], "-credential", "/credential.json"], env=env)
         current = output.lstat()
@@ -110,6 +128,7 @@ def main() -> None:
             raise RuntimeError("invitation attempt directory changed; preserve and inspect the result")
         path = attempt / "invitation.jasync-secret.json"
         check_invitation(path)
+        sync_directory(attempt, attempt_info)
         print(f"Invitation saved privately: {path}")
         print(f"Expected vault identifier: {owner['vault_id']}")
         print("The code expires in 10 minutes. Do not share it in chat or delete pending pairing records.")
