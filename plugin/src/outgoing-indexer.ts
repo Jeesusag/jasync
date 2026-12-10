@@ -7,6 +7,7 @@ import type { CompatibleRevision } from "./transport-v2";
 import type { EncryptedIndex } from "./encrypted-index";
 import type { EncryptedCatalog } from "./catalog";
 import { encodeBase64 } from "./base64.ts";
+import { maxNewNoteBatch } from "./batch-limits.ts";
 
 /** Persist the confirmed encrypted base before removing the queued operation. */
 export class OutgoingIndexer {
@@ -27,6 +28,34 @@ export class OutgoingIndexer {
         catch{throw markdownError;}
       }
     }
+  }
+  /** Rebuild missing mappings for bounded groups of queued legacy creations.
+   * Each encrypted operation and base is authenticated before catalog writes;
+   * uploads still run their own per-operation preparation. */
+  async prepareAll(operations:readonly PendingOperation[],check:()=>void=()=>{}):Promise<void>{
+    const captured=operations.map(operation=>({...operation}));let group:PendingOperation[]=[];
+    const flush=async()=>{
+      if(!group.length)return;
+      const mappings:Array<{fileId:string;path:string}>=[];
+      for(const operation of group){
+        check();const payload=await this.payload(operation,"1");check();
+        if(payload.type!=="put"){
+          for(const item of group){check();await this.prepare(item);}group=[];return;
+        }
+        const base=await (await this.indexFor(operation.fileId)).get();check();
+        if(base?.deleted)throw new Error("Deleted file requires explicit restoration");
+        if(base && (base.path!==payload.path || !(BigInt(base.revision)>0n && base.content===payload.content)))throw new Error("Local base changed");
+        mappings.push({fileId:operation.fileId,path:payload.path});
+      }
+      check();await this.catalog.adoptBatch(mappings);check();group=[];
+    };
+    for(const operation of captured){
+      check();
+      if(operation.protocolVersion===1 && operation.kind==="put" && operation.baseRevision==="0"){
+        group.push(operation);if(group.length===maxNewNoteBatch)await flush();
+      }else{await flush();check();await this.prepare(operation);}
+    }
+    await flush();
   }
   async prepare(operation:PendingOperation):Promise<void>{
     // A pending operation is durable before a new local file enters the catalog.

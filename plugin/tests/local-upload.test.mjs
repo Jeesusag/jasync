@@ -45,6 +45,32 @@ test("a full 64-note batch survives a catalog failure and reconstructs all ident
   assert.deepEqual((await catalog.list()).map(item=>item.path).sort(),[...paths].sort());assert.deepEqual(await reopened.pending(),[]);
   for(const operation of pending){const entry=await (await s.indexFor(operation.fileId)).get();assert.equal(entry.content,`content ${entry.path}`);}
 });
+test("grouped queue preparation recovers orphaned creations and preserves them when interrupted",async()=>{
+  const s=await setup(),paths=Array.from({length:64},(_,i)=>`synthetic-${i}.md`);s.source.list=async()=>paths;s.source.readText=async path=>`content ${path}`;
+  s.catalogStorage.fail=true;await assert.rejects(enqueueNewMarkdownBatch(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,paths,true),/disk full/);s.catalogStorage.fail=false;
+  const catalog=new EncryptedCatalog(s.catalogStorage,s.catalogKey,vault,device),committer=new OutgoingIndexer(vault,device,s.content,s.indexFor,catalog),pending=await (await OperationJournal.load(s.queueStorage)).pending();
+  let checks=0;await assert.rejects(committer.prepareAll(pending,()=>{if(++checks===30)throw new Error("session closed");}),/session closed/);
+  assert.deepEqual(await catalog.list(),[]);assert.equal((await (await OperationJournal.load(s.queueStorage)).pending()).length,64);
+  await committer.prepareAll(pending);assert.deepEqual((await catalog.list()).map(entry=>entry.path).sort(),[...paths].sort());
+  assert.deepEqual(await (await OperationJournal.load(s.queueStorage)).pending(),pending);
+});
+test("grouped queue preparation refuses a catalog collision without partially adopting creations",async()=>{
+  const s=await setup(),paths=["one.md","two.md","three.md"];s.source.list=async()=>paths;s.source.readText=async()=>"synthetic";
+  s.catalogStorage.fail=true;await assert.rejects(enqueueNewMarkdownBatch(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,paths,true),/disk full/);s.catalogStorage.fail=false;
+  const catalog=new EncryptedCatalog(s.catalogStorage,s.catalogKey,vault,device),other={fileId:crypto.randomUUID(),path:"two.md"};await catalog.adopt(other.fileId,other.path);
+  const pending=await (await OperationJournal.load(s.queueStorage)).pending(),committer=new OutgoingIndexer(vault,device,s.content,s.indexFor,catalog);
+  await assert.rejects(committer.prepareAll(pending),/collision/);assert.deepEqual(await catalog.list(),[other]);assert.deepEqual(await (await OperationJournal.load(s.queueStorage)).pending(),pending);
+});
+test("a session closing during grouped adoption leaves the durable queue recoverable",async()=>{
+  const s=await setup(),paths=["one.md","two.md","three.md"];s.source.list=async()=>paths;s.source.readText=async()=>"synthetic";
+  s.catalogStorage.fail=true;await assert.rejects(enqueueNewMarkdownBatch(s.source,s.catalog,s.indexFor,s.journal,s.content,vault,paths,true),/disk full/);s.catalogStorage.fail=false;
+  const pending=await (await OperationJournal.load(s.queueStorage)).pending(),catalog=new EncryptedCatalog(s.catalogStorage,s.catalogKey,vault,device),committer=new OutgoingIndexer(vault,device,s.content,s.indexFor,catalog);
+  const replace=s.catalogStorage.replace.bind(s.catalogStorage);let active=true;
+  s.catalogStorage.replace=async value=>{await replace(value);active=false;};
+  await assert.rejects(committer.prepareAll(pending,()=>{if(!active)throw new Error("session closed");}),/session closed/);
+  assert.deepEqual(await (await OperationJournal.load(s.queueStorage)).pending(),pending);
+  assert.deepEqual((await new EncryptedCatalog(s.catalogStorage,s.catalogKey,vault,device).list()).map(entry=>entry.path).sort(),[...paths].sort());
+});
 test("a batch larger than the bounded limit is rejected before reading or queueing",async()=>{
   const s=await setup(),paths=Array.from({length:65},(_,i)=>`synthetic-${i}.md`);let reads=0;
   s.source.readText=async()=>{reads++;return "synthetic";};

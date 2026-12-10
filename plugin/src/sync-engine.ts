@@ -158,7 +158,7 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
       if(snapshotInProgress && pending.length)throw new Error("Snapshot must be recovered before upload");
       if(pending.some(op=>op.baseRevision==="0")){
         if(typeof transport.snapshot!=="function")throw new Error("Initial inventory is unavailable");
-        for(const op of pending)await committer.prepare(op);
+        await committer.prepareAll(pending,check);
         await checkInitialQueuedPaths(vaultId,configDir,pending,catalog,transport,id=>options.deviceKey(id,"content"),check);
       }
       let remaining:number;do{check();remaining=(await uploader.flush(1000)).remaining;}while(remaining>0);
@@ -169,7 +169,7 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
       // retryable network error instead of scanning a partial catalog.
       if(snapshotInProgress)return;
       check();const pending=await journal.pending();
-      for(const operation of pending){check();await committer.prepare(operation);}
+      await committer.prepareAll(pending,check);
       const pendingIds=new Set(pending.map(item=>item.fileId)),catalogEntries=await catalog.list();
       const pendingPaths=new Set(catalogEntries.filter(item=>pendingIds.has(item.fileId)).map(item=>item.path));
       const stagedPaths=new Set(pendingPaths);

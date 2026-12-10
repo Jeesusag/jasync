@@ -15,7 +15,7 @@ import { OutgoingIndexer } from "./src/outgoing-indexer.ts";
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001";
 class Storage {data=null;reads=0;writes=0;bytes=0;async read(){this.reads++;return this.data;}async replace(value){this.writes++;this.bytes+=new TextEncoder().encode(value).byteLength;this.data=value;}}
 class CountedStorage {reads=0;writes=0;bytes=0;constructor(inner){this.inner=inner;}async read(){this.reads++;return this.inner.read();}async replace(value){this.writes++;this.bytes+=new TextEncoder().encode(value).byteLength;return this.inner.replace(value);}}
-const batch=process.argv.includes("--batch"),disk=process.argv.includes("--disk"),prepare=process.argv.includes("--prepare"),requested=process.argv.slice(2).filter(value=>value!=="--batch" && value!=="--disk" && value!=="--prepare").map(Number),sizes=requested.length?requested:[50,100,200];
+const batch=process.argv.includes("--batch"),disk=process.argv.includes("--disk"),prepare=process.argv.includes("--prepare"),prepareBatch=process.argv.includes("--prepare-batch"),requested=process.argv.slice(2).filter(value=>!["--batch","--disk","--prepare","--prepare-batch"].includes(value)).map(Number),sizes=requested.length?requested:[50,100,200];
 if(sizes.some(n=>!Number.isSafeInteger(n)||n<1||n>1000) || new Set(sizes).size!==sizes.length)throw new Error("Use distinct sizes between 1 and 1000");
 const temp=disk?await mkdtemp(join(tmpdir(),"jasync-benchmark-")):null;
 try{
@@ -35,9 +35,9 @@ for(const count of sizes){
   else for(const path of paths)await enqueueLocalMarkdown(source,catalog,indexFor,journal,content,vault,path,true);
   const elapsedMs=performance.now()-started;
   let prepareStats={};
-  if(prepare){
+  if(prepare || prepareBatch){
     const indexer=new OutgoingIndexer(vault,device,content,indexFor,catalog),beforeReads=catalogStore.reads,start=performance.now();
-    for(const operation of await journal.pending())await indexer.prepare(operation);
+    const operations=await journal.pending();if(prepareBatch)await indexer.prepareAll(operations);else for(const operation of operations)await indexer.prepare(operation);
     prepareStats={prepareElapsedMs:Math.round(performance.now()-start),prepareCatalogReads:catalogStore.reads-beforeReads};
   }
   if(adapter){
