@@ -66,6 +66,7 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/vaults/{vault}/operations/{operation}/cancel", cancellations.wrap(a.cancelOperation))
 	mux.HandleFunc("GET /v1/vaults/{vault}/operations/{operation}/cancel", cancellations.wrap(a.verifyCancellation))
 	mux.HandleFunc("GET /v1/vaults/{vault}/capabilities", a.capabilities)
+	mux.HandleFunc("GET /v1/vaults/{vault}/device-identity", deviceCapabilities.wrap(a.deviceIdentity))
 	mux.HandleFunc("PUT /v1/vaults/{vault}/device-capabilities", deviceCapabilities.wrap(a.setDeviceCapability))
 	mux.HandleFunc("GET /v1/vaults/{vault}/device-capabilities", deviceCapabilities.wrap(a.deviceCapabilities))
 	mux.HandleFunc("GET /v1/vaults/{vault}/device-capabilities/self", deviceCapabilities.wrap(a.ownDeviceCapability))
@@ -97,6 +98,21 @@ func (a API) Handler() http.Handler {
 	mux.HandleFunc("GET /v2/vaults/{vault}/revisions/{cursor}/digest", bulk.wrap(folderAPI.revisionDigest))
 	mux.HandleFunc("GET /v2/vaults/{vault}/files/{file}/revisions", bulk.wrap(folderAPI.history))
 	return mux
+}
+
+// deviceIdentity reports the identity resolved from the presented credential.
+// It is a point-in-time observation, not an attestation of the client or server.
+func (a API) deviceIdentity(w http.ResponseWriter, r *http.Request) {
+	device, ok := a.device(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(struct {
+		VaultID  string `json:"vault_id"`
+		DeviceID string `json:"device_id"`
+	}{r.PathValue("vault"), device})
 }
 
 // This advertises only guarantees implemented by this server process. It

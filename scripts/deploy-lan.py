@@ -14,7 +14,7 @@ import stat
 import subprocess
 import sys
 from datetime import datetime, timezone
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parent.parent
 PROJECT = "jasync-lan"
@@ -199,11 +199,29 @@ def read_initial_recovery_owner(private: Path, recovery_id: str):
     return recovered
 
 
+class RejectCredentialRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def verify_owner(owner, state):
     request = Request(f"http://127.0.0.1:{state['api_port']}/v1/vaults/{owner['vault_id']}/capabilities", headers={"Authorization": "Bearer " + owner["token"]})
-    with build_opener(ProxyHandler({})).open(request, timeout=5) as response:
+    with build_opener(ProxyHandler({}), RejectCredentialRedirect()).open(request, timeout=5) as response:
         if response.status != 200:
             raise RuntimeError("owner credential verification failed")
+
+
+def verify_owner_identity(owner, state):
+    request = Request(f"http://127.0.0.1:{state['api_port']}/v1/vaults/{owner['vault_id']}/device-identity", headers={"Authorization": "Bearer " + owner["token"]})
+    with build_opener(ProxyHandler({}), RejectCredentialRedirect()).open(request, timeout=5) as response:
+        if response.status != 200:
+            raise RuntimeError("credential identity verification failed")
+        body = response.read(1025)
+    if len(body) > 1024:
+        raise RuntimeError("credential identity response too large")
+    value = json.loads(body, object_pairs_hook=origin_config.strict_object)
+    if not isinstance(value, dict) or set(value) != {"vault_id", "device_id"} or value["vault_id"] != owner["vault_id"] or value["device_id"] != owner["device_id"]:
+        raise RuntimeError("credential identity does not match the server")
 
 
 def prepare(private: Path, env, host=HOST, *, allow_create=True):

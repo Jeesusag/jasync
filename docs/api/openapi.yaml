@@ -288,6 +288,27 @@ paths:
         '401': {description: Credencial inválida o revocada}
         '429': {description: Límite de autenticación}
         '503': {description: Servicio no disponible}
+  /v1/vaults/{vault}/device-identity:
+    parameters:
+      - $ref: '#/components/parameters/Vault'
+    get:
+      description: Identificadores de bóveda y dispositivo resueltos para la credencial autenticada; no acredita la identidad de una persona ni un servidor confiable.
+      responses:
+        '200':
+          description: Identidad observada en ese momento, sin caché.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [vault_id, device_id]
+                properties:
+                  vault_id: {$ref: '#/components/schemas/UUID'}
+                  device_id: {$ref: '#/components/schemas/UUID'}
+        '400': {description: Bóveda inválida}
+        '401': {description: Credencial inválida o revocada}
+        '429': {description: Límite de autenticación o concurrencia}
+        '503': {description: Servicio no disponible}
   /v1/vaults/{vault}/device-capabilities:
     parameters:
       - $ref: '#/components/parameters/Vault'

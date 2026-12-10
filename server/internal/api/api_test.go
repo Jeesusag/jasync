@@ -239,6 +239,36 @@ func TestCancellationCapabilityRequiresAuthenticationAndBackendSupport(t *testin
 	}
 }
 
+func TestDeviceIdentityRequiresScopedActiveCredential(t *testing.T) {
+	token := make([]byte, 32)
+	token[0] = 42
+	backend := &fakeBackend{}
+	h := (API{Backend: backend}).Handler()
+	request := func(target string, auth bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+target+"/device-identity", nil)
+		if auth {
+			r.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(token))
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if got := request(vault, false).Code; got != http.StatusUnauthorized {
+		t.Fatalf("missing credential: %d", got)
+	}
+	if got := request("10000000-0000-4000-8000-000000000002", true).Code; got != http.StatusUnauthorized {
+		t.Fatalf("foreign vault: %d", got)
+	}
+	w := request(vault, true)
+	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || strings.TrimSpace(w.Body.String()) != `{"vault_id":"`+vault+`","device_id":"`+device+`"}` {
+		t.Fatalf("identity response: %d %s", w.Code, w.Body.String())
+	}
+	backend.revoked = true
+	if got := request(vault, true).Code; got != http.StatusUnauthorized {
+		t.Fatalf("revoked: %d", got)
+	}
+}
+
 func (f *fakeBackend) Authenticate(_ context.Context, v string, token []byte) (string, error) {
 	if v != vault || len(token) != 32 || token[0] != 42 || f.revoked {
 		return "", store.ErrUnauthorized

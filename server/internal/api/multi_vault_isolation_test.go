@@ -80,6 +80,17 @@ func TestTwoVaultCredentialIsolationPostgres(t *testing.T) {
 	if got, err := db.Authenticate(ctx, vaults[0], newToken); err != nil || got != newDevice {
 		t.Fatalf("paired device authentication: %v", err)
 	}
+	identityRequest := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vaults[0]+"/device-identity", nil)
+	identityRequest.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString(newToken))
+	identityResponse := httptest.NewRecorder()
+	h.ServeHTTP(identityResponse, identityRequest)
+	var identity struct {
+		VaultID  string `json:"vault_id"`
+		DeviceID string `json:"device_id"`
+	}
+	if identityResponse.Code != http.StatusOK || json.Unmarshal(identityResponse.Body.Bytes(), &identity) != nil || identity.VaultID != vaults[0] || identity.DeviceID != newDevice {
+		t.Fatalf("paired identity response: status %d", identityResponse.Code)
+	}
 	otherCode, err := db.IssuePairing(ctx, vaults[1], devices[1])
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +133,7 @@ func TestTwoVaultCredentialIsolationPostgres(t *testing.T) {
 			{"GET", "/recovery"}, {"PUT", "/recovery"}, {"POST", "/operations"},
 			{"GET", "/revisions/1"}, {"GET", "/revisions/1/digest"},
 			{"GET", "/files/fc000000-0000-4000-8000-000000000001/revisions"},
-			{"POST", "/ws-ticket"}, {"GET", "/device-capabilities"},
+			{"POST", "/ws-ticket"}, {"GET", "/device-capabilities"}, {"GET", "/device-identity"},
 		} {
 			if got := request(route.method, base+route.path, tokens[1-i]); got != http.StatusUnauthorized {
 				t.Errorf("cross-vault %s %s: %d", route.method, route.path, got)

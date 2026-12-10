@@ -133,16 +133,21 @@ class MultiVaultTests(unittest.TestCase):
             original = path.read_bytes()
             deployment = {**OWNER, "vault_id": "10000000-0000-4000-8000-000000000002"}
             argv = ["tool", "--private-dir", str(private), "--name", "uncertain", "--resume"]
-            with mock.patch.object(create.sys, "platform", "linux"), mock.patch.object(create.sys, "argv", argv), mock.patch.object(create.deploy, "deployment_lock", return_value=nullcontext()), mock.patch.object(create.deploy, "verify_local_docker"), mock.patch.object(create.deploy, "prepare", return_value={}), mock.patch.object(create.deploy, "verify_project_owner"), mock.patch.object(create.deploy, "verify_existing_volume"), mock.patch.object(create.deploy, "read_owner", return_value=deployment), mock.patch.object(create.deploy, "verify_owner") as verify, mock.patch.object(create.deploy, "command") as command, mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+            with mock.patch.object(create.sys, "platform", "linux"), mock.patch.object(create.sys, "argv", argv), mock.patch.object(create.deploy, "deployment_lock", return_value=nullcontext()), mock.patch.object(create.deploy, "verify_local_docker"), mock.patch.object(create.deploy, "prepare", return_value={}), mock.patch.object(create.deploy, "verify_project_owner"), mock.patch.object(create.deploy, "verify_existing_volume"), mock.patch.object(create.deploy, "read_owner", return_value=deployment), mock.patch.object(create.deploy, "verify_owner") as verify, mock.patch.object(create.deploy, "verify_owner_identity") as identity, mock.patch.object(create.deploy, "command") as command, mock.patch("sys.stdout", new_callable=io.StringIO) as output:
                 create.main()
                 self.assertEqual(verify.call_args_list, [mock.call(deployment, {}), mock.call(OWNER, {})])
                 command.assert_not_called(); self.assertEqual(path.read_bytes(), original)
-                self.assertIn("Vault access verified", output.getvalue()); self.assertIn("device identifier has not been independently verified", output.getvalue()); self.assertNotIn(TOKEN, output.getvalue())
+                self.assertIn("Vault access verified", output.getvalue()); self.assertNotIn(TOKEN, output.getvalue())
+                identity.assert_called_once_with(OWNER, {})
                 verify.side_effect = [None, RuntimeError("synthetic auth failure")]
                 with self.assertRaisesRegex(RuntimeError, "auth failure"):
                     create.main()
                 self.assertEqual(path.read_bytes(), original); command.assert_not_called()
                 verify.side_effect = None
+                identity.side_effect = RuntimeError("synthetic identity mismatch")
+                with self.assertRaisesRegex(RuntimeError, "identity mismatch"):
+                    create.main()
+                self.assertEqual(path.read_bytes(), original); command.assert_not_called(); identity.side_effect = None
                 with mock.patch.object(create.deploy, "read_owner", return_value=OWNER):
                     with self.assertRaisesRegex(RuntimeError, "existing deployment vault"):
                         create.main()
@@ -155,6 +160,22 @@ class MultiVaultTests(unittest.TestCase):
                 with self.assertRaises(FileNotFoundError):
                     create.main()
                 command.assert_not_called()
+
+    def test_identity_response_must_match_both_identifiers_exactly(self):
+        owner=OWNER;state={"api_port":12345};response=mock.MagicMock();response.status=200
+        opener=mock.MagicMock();opener.open.return_value.__enter__.return_value=response
+        with mock.patch.object(create.deploy, "build_opener", return_value=opener) as builder:
+            response.read.return_value=json.dumps({"vault_id":VAULT,"device_id":DEVICE}).encode()
+            create.deploy.verify_owner_identity(owner,state)
+            request=opener.open.call_args.args[0]
+            self.assertIsInstance(builder.call_args.args[1],create.deploy.RejectCredentialRedirect)
+            self.assertIsNone(builder.call_args.args[1].redirect_request(None,None,302,"",{},"http://other.example/"))
+            self.assertEqual(request.full_url, f"http://127.0.0.1:12345/v1/vaults/{VAULT}/device-identity")
+            self.assertEqual(request.get_header("Authorization"), "Bearer "+TOKEN)
+            for body in (json.dumps({"vault_id":VAULT,"device_id":"20000000-0000-4000-8000-000000000099"}).encode(), b'{}', b'{"vault_id":"x","vault_id":"y"}', b'x'*1025):
+                response.read.return_value=body
+                with self.subTest(body=body[:20]), self.assertRaises((RuntimeError,ValueError)):
+                    create.deploy.verify_owner_identity(owner,state)
 
     def test_access_retry_and_recovery_preserve_separate_credentials(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -52,6 +52,9 @@ for(const [index,item] of inputs.entries()){
   const link=await coordinator.recoverPending(coordinator.pendingLink());
   assert.equal(link.vaultId,item.vault);
   const secondary=new Transport(url,item.vault,secrets.getSecret(link.secretId),requester,true,link.deviceId);
+  stage="device-identity";
+  const identityResponse=await requester({url:`${url}/v1/vaults/${item.vault}/device-identity`,method:"GET",headers:{Authorization:`Bearer ${secrets.getSecret(link.secretId)}`}});
+  assert.equal(identityResponse.status,200);assert.deepEqual(JSON.parse(identityResponse.text),{vault_id:item.vault,device_id:link.deviceId});
   const recovered=await recoverMasterKey(recovery.code,await secondary.recovery(),item.vault);
   assert.ok(recovered.every((value,i)=>value===recovery.masterKey[i]));
   const root=await importVaultRoot(recovered);

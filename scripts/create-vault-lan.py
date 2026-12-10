@@ -48,9 +48,9 @@ def main():
         if created["vault_id"] == owner["vault_id"]:
             raise RuntimeError("created credential points to the existing deployment vault")
         deploy.verify_owner(created, state)
-        print(f"Vault {'access verified' if args.resume else 'created'}. Label: {args.name}; vault identifier: {created['vault_id']}")
         if args.resume:
-            print("The credential's device identifier has not been independently verified; inspect it before issuing invitations.")
+            deploy.verify_owner_identity(created, state)
+        print(f"Vault {'access verified' if args.resume else 'created'}. Label: {args.name}; vault identifier: {created['vault_id']}")
         print(f"Administrative credential saved privately: {path}")
         print("Create the person's recovery key on their own device; do not share credentials in chat.")
 
