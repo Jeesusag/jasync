@@ -4,6 +4,17 @@ import { strictRequester } from "../src/network-request.ts";
 import { NetworkError,retryableSyncError } from "../src/retry.ts";
 
 const request={url:"https://example.test/v1",method:"GET",headers:{Authorization:"synthetic"},throw:false};
+test("rate-limit wait is bounded and read only from a visible response header",async()=>{
+  const original=globalThis.fetch;
+  try{
+    for(const [header,expected] of [["60",60],["1",1],["3600",3600],["0",undefined],["3601",undefined],["tomorrow",undefined],["999999999",undefined],[null,undefined]]){
+      globalThis.fetch=async()=>({status:429,headers:{get:()=>header},body:null});
+      const response=await strictRequester(request);assert.equal(response.retryAfterSeconds,expected);
+    }
+    globalThis.fetch=async()=>({status:200,headers:{get:()=>"60"},body:null});
+    assert.equal((await strictRequester(request)).retryAfterSeconds,undefined);
+  }finally{globalThis.fetch=original;}
+});
 test("a shorter request timeout aborts the in-flight fetch",async()=>{
   const original=globalThis.fetch;let aborted=false;
   try{

@@ -21,7 +21,10 @@ export const strictRequester:Requester=async request=>{
     try{response=await fetch(request.url,{method:request.method,headers:request.headers,body:request.body,redirect:"error",credentials:"omit",cache:"no-store",signal:controller.signal});}
     catch(error){networkFailure(error);}
     if(expired){if(response.body)cancel(response.body);throw new NetworkError();}
-    if(!response.body)return {status:response.status,text:""};
+    const header=response.status===429?response.headers?.get("Retry-After"):null;
+    const parsed=typeof header==="string" && /^[0-9]{1,4}$/.test(header)?Number(header):0;
+    const retryAfterSeconds=parsed>=1 && parsed<=3600?parsed:undefined;
+    if(!response.body)return {status:response.status,text:"",...(retryAfterSeconds?{retryAfterSeconds}:{})};
     const reader=response.body.getReader(),decoder=new TextDecoder(),parts:string[]=[],segments:string[]=[];let size=0;
     activeReader=reader;
     const append=(value:string)=>{
@@ -44,7 +47,7 @@ export const strictRequester:Requester=async request=>{
       }
     }finally{activeReader=null;reader.releaseLock();}
     append(decoder.decode());if(parts.length)segments.push(parts.join(""));
-    return {status:response.status,text:segments.join("")};
+    return {status:response.status,text:segments.join(""),...(retryAfterSeconds?{retryAfterSeconds}:{})};
   };
   try{return await Promise.race([perform(),deadline]);}finally{globalThis.clearTimeout(timer!);}
 };

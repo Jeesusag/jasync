@@ -55,6 +55,7 @@ func CORS(next http.Handler, config string) http.Handler {
 			return
 		}
 		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Access-Control-Expose-Headers", "Retry-After")
 		if r.Method == http.MethodOptions {
 			method := r.Header.Get("Access-Control-Request-Method")
 			if method != "GET" && method != "POST" && method != "PUT" {

@@ -14,9 +14,9 @@ export class Modal {constructor(){this.titleEl={setText(){}};this.contentEl={cre
 export class Notice {constructor(text){globalThis.__pairNotices.push(text);}}
 export class App {}
 `;
-const result=await build({entryPoints:[new URL("../src/pairing-settings.ts",import.meta.url).pathname],bundle:true,write:false,platform:"node",format:"cjs",plugins:[{name:"mock-obsidian",setup(builder){builder.onResolve({filter:/^obsidian$/},()=>({path:"mock",namespace:"mock"}));builder.onLoad({filter:/.*/,namespace:"mock"},()=>({contents:stub,loader:"js"}));}}]});
+const result=await build({stdin:{contents:'export {PairingSettings,pairingFailureMessage} from "./src/pairing-settings.ts"; export {TransportError} from "./src/transport.ts";',resolveDir:new URL("..",import.meta.url).pathname,loader:"ts"},bundle:true,write:false,platform:"node",format:"cjs",plugins:[{name:"mock-obsidian",setup(builder){builder.onResolve({filter:/^obsidian$/},()=>({path:"mock",namespace:"mock"}));builder.onLoad({filter:/.*/,namespace:"mock"},()=>({contents:stub,loader:"js"}));}}]});
 const moduleObject={exports:{}};new Function("module","exports",result.outputFiles[0].text)(moduleObject,moduleObject.exports);
-const {PairingSettings}=moduleObject.exports;
+const {PairingSettings,pairingFailureMessage,TransportError}=moduleObject.exports;
 
 test("recovery setup displays derivation progress",async()=>{
   globalThis.__pairButtons=[];globalThis.__pairProgress=[];
@@ -80,4 +80,13 @@ test("pairing failure suggests connection checks without exposing error details"
   const settings=new PairingSettings({},plugin);settings.display();
   globalThis.__pairButtons.find(item=>item.label==="Vincular dispositivo de prueba").callback();await new Promise(resolve=>setImmediate(resolve));
   const notice=globalThis.__pairNotices.at(-1);assert.match(notice,/conexión, el certificado y el origen/);assert.match(notice,/vinculación pendiente/);assert.doesNotMatch(notice,/synthetic secret detail/);
+});
+test("rate limited pairing shows the wait and preserves the pending attempt",async()=>{
+  globalThis.__pairButtons=[];globalThis.__pairNotices=[];
+  const pending={serverUrl:"https://example.test",vaultId:null,deviceId:"synthetic-device",secretId:"synthetic-secret"};
+  const plugin={deviceLink:null,linkCorrupt:false,pendingPairing:()=>pending,recoverPendingPairing:async()=>{throw new TransportError(429,60);}};
+  new PairingSettings({},plugin).display();globalThis.__pairButtons.find(item=>item.label==="Reintentar vinculación").callback();await new Promise(resolve=>setImmediate(resolve));
+  assert.match(globalThis.__pairNotices.at(-1),/60 segundos/);assert.match(globalThis.__pairNotices.at(-1),/conserva el intento/i);assert.equal(plugin.pendingPairing(),pending);
+  assert.match(pairingFailureMessage(new TransportError(429,3601),"fallback"),/Espera antes de reintentar/);
+  assert.equal(pairingFailureMessage(new Error("synthetic secret"),"fallback"),"fallback");
 });

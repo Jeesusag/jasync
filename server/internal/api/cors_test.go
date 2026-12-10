@@ -37,6 +37,29 @@ func TestCORSRequiresExplicitOrigin(t *testing.T) {
 	}
 }
 
+func TestCORSExposesRetryAfterOnlyToAllowedOrigins(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	for _, test := range []struct {
+		origin  string
+		status  int
+		exposed string
+	}{
+		{"app://obsidian.md", http.StatusTooManyRequests, "Retry-After"},
+		{"https://untrusted.example", http.StatusForbidden, ""},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r.Header.Set("Origin", test.origin)
+		w := httptest.NewRecorder()
+		CORS(next, "app://obsidian.md").ServeHTTP(w, r)
+		if w.Code != test.status || w.Header().Get("Access-Control-Expose-Headers") != test.exposed {
+			t.Fatalf("origin response: %d, %q", w.Code, w.Header().Get("Access-Control-Expose-Headers"))
+		}
+	}
+}
+
 func TestMultipleExactOriginsAndInvalidConfiguration(t *testing.T) {
 	const config = "app://obsidian.md, http://localhost,capacitor://localhost,https://[::1]:4321"
 	origins, err := ParseAllowedOrigins(config)

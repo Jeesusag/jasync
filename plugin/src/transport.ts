@@ -8,7 +8,7 @@ import { parseUniqueJson } from "./unique-json.ts";
 import { sameEncryptedRevision } from "./revision-identity.ts";
 
 type Request = {url: string; method: "GET" | "POST" | "PUT"; headers: Record<string,string>; body?: string; throw: false; timeoutMs?:number};
-type Response = {status: number; text: string};
+type Response = {status: number; text: string; retryAfterSeconds?:number};
 export type Requester = (request: Request) => Promise<Response>;
 export type RemoteRevision = {cursor: string; file_id: string; operation_id: string; device_id: string; base_revision: string; kind: "put" | "delete"; protocol_version: 1; nonce: string; ciphertext: string};
 export type SnapshotPage={cut:string;items:RemoteRevision[];nextAfter:string};
@@ -100,7 +100,7 @@ export async function redeemPairingRetryable(base:string,code:string,deviceId:st
   let response:Awaited<ReturnType<Requester>>;
   try{response=await request({url:expectedVaultId?`${root}/v1/vaults/${expectedVaultId}/pair/redeem-retryable`:`${root}/v1/pair/redeem-retryable`,method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({code,device_id:deviceId,token}),throw:false});}
   catch{throw new Error("Pairing request failed; its result is unknown");}
-  if(response.status<200 || response.status>=300)throw new TransportError(response.status);
+  if(response.status<200 || response.status>=300)throw new TransportError(response.status,response.retryAfterSeconds);
   if(response.status!==200 || response.text.length>4096)throw new Error("Invalid server response");
   let value:unknown;try{value=parseFlatJson(response.text);}catch{throw new Error("Invalid server response");}
   if(!value || typeof value!=="object" || Array.isArray(value) || Object.keys(value).sort().join(",")!=="device_id,vault_id")throw new Error("Invalid server response");
@@ -116,13 +116,17 @@ export async function cancelPairingRetryable(base:string,code:string,deviceId:st
   let response:Awaited<ReturnType<Requester>>;
   try{response=await request({url:expectedVaultId?`${root}/v1/vaults/${expectedVaultId}/pair/cancel-retryable`:`${root}/v1/pair/cancel-retryable`,method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({code,device_id:deviceId,token}),throw:false});}
   catch{throw new Error("Pairing cancellation failed; its result is unknown");}
-  if(response.status<200 || response.status>=300)throw new TransportError(response.status);
+  if(response.status<200 || response.status>=300)throw new TransportError(response.status,response.retryAfterSeconds);
   if(response.status!==204 || response.text!=="")throw new Error("Invalid server response");
 }
 
 export class TransportError extends Error {
   readonly status: number;
-  constructor(status: number) { super(`Jasync server returned HTTP ${status}`); this.status = status; }
+  readonly retryAfterSeconds:number|undefined;
+  constructor(status: number,retryAfterSeconds?:number) {
+    super(`Jasync server returned HTTP ${status}`);this.status=status;
+    this.retryAfterSeconds=status===429 && typeof retryAfterSeconds==="number" && Number.isSafeInteger(retryAfterSeconds) && retryAfterSeconds>=1 && retryAfterSeconds<=3600?retryAfterSeconds:undefined;
+  }
 }
 
 /** A 409 from the cancellation POST itself, not its capability preflight. */

@@ -331,6 +331,12 @@ test("pairing cancellation accepts only an exact empty acknowledgement",async()=
   await assert.rejects(cancelPairingRetryable("https://example.test",code,device,credential,async()=>({status:409,text:""})),error=>error.status===409);
   await assert.rejects(cancelPairingRetryable("https://example.test",code,device,credential,async()=>{throw new Error(code+credential);}),error=>!error.message.includes(code) && !error.message.includes(credential) && /unknown/.test(error.message));
 });
+test("pairing rate limits retain only a safe retry interval",async()=>{
+  const code="B".repeat(42)+"A",credential="C".repeat(42)+"A";
+  for(const action of [redeemPairingRetryable,cancelPairingRetryable])for(const [status,wait,expected] of [[429,60,60],[429,0,undefined],[429,3601,undefined],[429,1.5,undefined],[401,60,undefined]]){
+    await assert.rejects(action("https://example.test",code,device,credential,async()=>({status,text:code+credential,retryAfterSeconds:wait})),error=>error instanceof TransportError && error.status===status && error.retryAfterSeconds===expected && !error.message.includes(code) && !error.message.includes(credential));
+  }
+});
 test("stores and fetches only an encrypted recovery envelope",async()=>{
   const envelope={version:1,vaultId:vault,kdf:"argon2id-v19-m65536-t3-p1",salt:"A".repeat(22),nonce:"A".repeat(16),ciphertext:"A".repeat(64)};
   let saved;

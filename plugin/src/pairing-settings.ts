@@ -1,6 +1,14 @@
 import { App,Modal,Notice,PluginSettingTab,Setting } from "obsidian";
 import type JasyncPlugin from "./main";
 import { SyntheticProbeReview } from "./synthetic-probe-readiness";
+import { TransportError } from "./transport";
+
+/** Never include server response text, codes or credentials in a notice. */
+export function pairingFailureMessage(error:unknown,fallback:string):string{
+  if(!(error instanceof TransportError) || error.status!==429)return fallback;
+  const wait=error.retryAfterSeconds?`Espera al menos ${error.retryAfterSeconds} segundos`:`Espera antes de reintentar`;
+  return `El servidor limitó las solicitudes. ${wait} y conserva el intento pendiente.`;
+}
 
 /** Device linking, recovery and experimental synchronization settings. */
 export class PairingSettings extends PluginSettingTab {
@@ -26,7 +34,7 @@ export class PairingSettings extends PluginSettingTab {
       new Setting(containerEl).setName("Vinculación pendiente").setDesc(`Servidor: ${pending.serverUrl}. Bóveda: ${pending.vaultId??"por confirmar"}.${pending.expectedVaultId?` Destino esperado: ${pending.expectedVaultId}.`:" Intento anterior sin destino fijado; verifica la bóveda antes de finalizar."} Dispositivo: ${pending.deviceId}.${pending.cancelPending?" Hay una cancelación pendiente.":""}`).addButton(button=>button.setButtonText(pending.cancelPending?"Intentar recuperar vínculo":pending.vaultId===null?"Reintentar vinculación":"Finalizar vinculación").onClick(()=>{
         button.setDisabled(true);
         void this.plugin.recoverPendingPairing(pending!).then(done=>{new Notice(done?"Jasync: vinculación recuperada.":"Jasync: revisa el destino y finaliza la vinculación.");this.display();})
-        .catch(()=>{new Notice("Jasync: no se pudo completar la vinculación pendiente. Verifica el destino y la versión del servidor; conserva el almacén de secretos y el intento para revisión.",12000);button.setDisabled(false);});
+        .catch((error:unknown)=>{new Notice(`Jasync: ${pairingFailureMessage(error,"No se pudo completar la vinculación pendiente. Verifica el destino y la versión del servidor; conserva el almacén de secretos y el intento para revisión.")}`,12000);button.setDisabled(false);});
       }));
       if(pending.vaultId===null){
         new Setting(containerEl).setName("Cancelar intento").setDesc("La invitación quedará inutilizada si el servidor confirma la cancelación. Si ya se creó el dispositivo, conserva la vinculación pendiente.").addButton(button=>button.setButtonText(pending!.cancelPending?"Reintentar cancelación":"Cancelar vinculación").onClick(()=>{
@@ -35,7 +43,7 @@ export class PairingSettings extends PluginSettingTab {
           new Setting(confirm.contentEl).addButton(action=>action.setButtonText("Confirmar cancelación").setCta().onClick(()=>{
             action.setDisabled(true);
             void this.plugin.cancelPendingPairing(pending!).then(()=>{confirm.close();new Notice("Jasync: vinculación cancelada.");this.display();})
-              .catch(()=>{confirm.close();new Notice("Jasync: no se confirmó la cancelación. Conserva el registro pendiente; puedes reintentar o intentar recuperar el vínculo.",12000);this.display();});
+              .catch((error:unknown)=>{confirm.close();new Notice(`Jasync: ${pairingFailureMessage(error,"No se confirmó la cancelación. Conserva el registro pendiente; puedes reintentar o intentar recuperar el vínculo.")}`,12000);this.display();});
           }));confirm.open();
         }));
       }
@@ -54,7 +62,7 @@ export class PairingSettings extends PluginSettingTab {
     new Setting(containerEl).addButton(button=>button.setButtonText("Vincular dispositivo de prueba").onClick(()=>{
       button.setDisabled(true);
       void this.plugin.linkDevice(server,code,server.startsWith("http://"),expectedVault).then(()=>{code="";new Notice("Jasync: revisa el destino y finaliza la vinculación.");this.display();})
-        .catch(()=>{new Notice("Jasync: no se pudo completar la vinculación. Verifica el identificador, la versión del servidor, la conexión, el certificado y el origen permitido; revisa la vinculación pendiente y conserva el almacén de secretos.",15000);this.display();});
+        .catch((error:unknown)=>{new Notice(`Jasync: ${pairingFailureMessage(error,"No se pudo completar la vinculación. Verifica el identificador, la versión del servidor, la conexión, el certificado y el origen permitido; revisa la vinculación pendiente y conserva el almacén de secretos.")}`,15000);this.display();});
     }));
   }
 

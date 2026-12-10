@@ -17,6 +17,15 @@ test("scoped pairing preserves its destination across lost responses and never f
   assert.deepEqual(paths,[`https://example.test/v1/vaults/${vault}/pair/redeem-retryable`,`https://example.test/v1/vaults/${vault}/pair/redeem-retryable`]);
   assert.equal(coordinator.pendingLink().vaultId,vault);
 });
+test("rate limited pairing keeps the same pending request for explicit recovery",async()=>{
+  const secrets=new Secrets(),settings=new Settings(),requests=[];
+  const request=async r=>{requests.push(r);if(requests.length===1)return {status:429,text:"",retryAfterSeconds:60};return {status:200,text:JSON.stringify({vault_id:vault,device_id:JSON.parse(r.body).device_id})};};
+  const coordinator=new LinkCoordinator(secrets,settings,request);
+  await assert.rejects(coordinator.link("https://example.test",code,false,vault),error=>error.status===429 && error.retryAfterSeconds===60);
+  const pending=coordinator.pendingLink(),saved=secrets.getSecret("jasync-pairing-pending");assert.ok(saved);assert.equal(settings.value,null);
+  assert.equal(await new LinkCoordinator(secrets,settings,request).recoverPending(pending),null);
+  assert.equal(requests[0].body,requests[1].body);assert.equal(requests[0].url,requests[1].url);assert.equal(coordinator.pendingLink().vaultId,vault);
+});
 
 test("scoped pairing rejects a mismatched server response and retains recovery state",async()=>{
   const secrets=new Secrets(),settings=new Settings(),other="10000000-0000-4000-8000-000000000002";
