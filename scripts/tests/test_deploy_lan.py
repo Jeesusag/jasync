@@ -50,16 +50,23 @@ class DeployLanTests(unittest.TestCase):
             target = "20000000-0000-4000-8000-000000000002"
             base = ["devices-lan.py", "--private-dir", str(private)]
             result = subprocess.CompletedProcess([], 0, stdout=json.dumps([{"device_id": target, "revoked_at": None}]))
-            with mock.patch.object(devices.sys, "platform", "linux"), mock.patch.object(devices.os, "getuid", return_value=1000), mock.patch.object(devices.deploy, "deployment_lock", return_value=nullcontext()), mock.patch.object(devices.deploy, "verify_local_docker"), mock.patch.object(devices.deploy, "prepare", return_value={}), mock.patch.object(devices.deploy, "verify_project_owner"), mock.patch.object(devices.deploy, "verify_existing_volume"), mock.patch.object(devices.deploy, "read_owner", return_value=owner), mock.patch.object(devices.deploy, "verify_owner"), mock.patch.object(devices.deploy, "command", return_value=result) as command, mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+            with mock.patch.object(devices.sys, "platform", "linux"), mock.patch.object(devices.os, "getuid", return_value=1000), mock.patch.object(devices.deploy, "deployment_lock", return_value=nullcontext()), mock.patch.object(devices.deploy, "verify_local_docker"), mock.patch.object(devices.deploy, "prepare", return_value={}), mock.patch.object(devices.deploy, "verify_project_owner"), mock.patch.object(devices.deploy, "verify_existing_volume"), mock.patch.object(devices.deploy, "read_owner", return_value=owner), mock.patch.object(devices.deploy, "verify_owner"), mock.patch.object(devices.deploy, "verify_owner_identity") as identity, mock.patch.object(devices.deploy, "command", return_value=result) as command, mock.patch("sys.stdout", new_callable=io.StringIO) as output:
                 with mock.patch.object(devices.sys, "argv", base):
                     devices.main()
+                identity.assert_not_called()
                 self.assertEqual(json.loads(output.getvalue())[0]["device_id"], target)
                 self.assertIn("devices", command.call_args.args[0])
                 command.reset_mock()
                 with mock.patch.object(devices.sys, "argv", base + ["--revoke", target, "--confirm-device", target]):
                     devices.main()
+                identity.assert_called_once_with(owner, {})
                 self.assertEqual(command.call_args.args[0][-5:], ["revoke", "-vault", owner["vault_id"], "-device", target])
                 command.reset_mock()
+                identity.side_effect=RuntimeError("credential identity mismatch")
+                with mock.patch.object(devices.sys, "argv", base + ["--revoke", target, "--confirm-device", target]):
+                    with self.assertRaisesRegex(RuntimeError, "identity mismatch"):
+                        devices.main()
+                command.assert_not_called();identity.side_effect=None
                 with mock.patch.object(devices.sys, "argv", base + ["--revoke", owner["device_id"], "--confirm-device", owner["device_id"]]):
                     with self.assertRaisesRegex(RuntimeError, "identidad administrativa"):
                         devices.main()

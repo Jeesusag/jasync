@@ -81,6 +81,10 @@ def main() -> None:
         if args.revoke is not None:
             if args.revoke == owner["device_id"]:
                 raise RuntimeError("la identidad administrativa inicial requiere un procedimiento de recuperación separado")
+            # The token may be valid even if the device UUID in the local
+            # credential was altered. Do not trust it for self-protection until
+            # the server confirms which device the token actually identifies.
+            deploy.verify_owner_identity(owner, state)
             deploy.command(admin + ["revoke", "-vault", owner["vault_id"], "-device", args.revoke], env=env)
             print("Revocación confirmada. El dispositivo puede conservar claves y copias anteriores; esto no rota la clave.")
             return
