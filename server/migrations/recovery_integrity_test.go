@@ -98,6 +98,12 @@ func TestRecoveryIntegrityMigrationPreservesExistingHistory(t *testing.T) {
 	if _, err = conn.Exec(ctx, insertEnvelope, vault1); err == nil {
 		t.Fatal("new envelope accepted after historical revision")
 	}
+	if _, err = conn.Exec(ctx, `UPDATE vaults SET cursor=0 WHERE id=$1`, vault1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(ctx, insertEnvelope, vault1); err == nil {
+		t.Fatal("new envelope accepted after cursor rollback")
+	}
 	if _, err = conn.Exec(ctx, `UPDATE vault_recovery_envelopes SET ciphertext=ciphertext WHERE vault_id=$1`, vault2); err == nil {
 		t.Fatal("existing envelope was mutable")
 	}

@@ -66,6 +66,12 @@ func TestRecoveryInitializationAfterHistoryPostgres(t *testing.T) {
 			if got := request(http.MethodGet, nil); got != http.StatusNotFound {
 				t.Fatalf("unexpected recovery: %d", got)
 			}
+			if _, err = pool.Exec(ctx, `UPDATE vaults SET cursor=0 WHERE id=$1`, vault); err != nil {
+				t.Fatal(err)
+			}
+			if got := request(http.MethodPut, body); got != http.StatusConflict {
+				t.Fatalf("history with rolled-back cursor: %d", got)
+			}
 		} else if got := request(http.MethodPut, body); got != http.StatusNoContent {
 			t.Fatalf("identical retry: %d", got)
 		}

@@ -63,12 +63,15 @@ var vaultAccessDisables string
 //go:embed 017_recovery_integrity.sql
 var recoveryIntegrity string
 
+//go:embed 018_recovery_history_guard.sql
+var recoveryHistoryGuard string
+
 type DB interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
 
 func migrationVersions() []string {
-	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence, pairingFolderSupport, authenticatedRevisionFormat, vaultCursorWriteFence, v2ContentCursorFence, vaultAccessDisables, recoveryIntegrity}
+	return []string{initial, recovery, ciphertextQuota, cancelledOperations, operationDispositions, immutableOperationHistory, deviceFolderCapability, pairingConsumptionGuard, pairingRetryBinding, pairingCancellation, folderCapabilityFence, pairingFolderSupport, authenticatedRevisionFormat, vaultCursorWriteFence, v2ContentCursorFence, vaultAccessDisables, recoveryIntegrity, recoveryHistoryGuard}
 }
 
 // The migration text is the source of truth for these functions. PostgreSQL
@@ -291,7 +294,7 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		 ('operation_dispositions','jasync_no_truncate_dispositions','jasync_reject_history_mutation',34),
 		 ('operations','jasync_immutable_operations','jasync_reject_history_mutation',27),
 		 ('operations','jasync_no_truncate_operations','jasync_reject_history_mutation',34),
-		 ('vault_recovery_envelopes','jasync_initial_recovery_guard','jasync_guard_initial_recovery',7),
+		 ('vault_recovery_envelopes','jasync_initial_recovery_guard','jasync_guard_initial_recovery_with_history',7),
 		 ('vault_recovery_envelopes','jasync_immutable_recovery','jasync_reject_history_mutation',27),
 		 ('vault_recovery_envelopes','jasync_no_truncate_recovery','jasync_reject_history_mutation',34),
 		 ('pairing_codes','jasync_immutable_pairing_consumption','jasync_guard_pairing_consumption',19),
@@ -334,19 +337,19 @@ func verifyInTransaction(ctx context.Context, tx pgx.Tx, writing bool) error {
 		return errors.New("database operation uniqueness guard is missing")
 	}
 	definitions := map[string]string{
-		"jasync_account_ciphertext":           ciphertextQuota,
-		"jasync_reserve_revision_operation":   operationDispositions,
-		"jasync_reserve_cancelled_operation":  operationDispositions,
-		"jasync_reject_history_mutation":      immutableOperationHistory,
-		"jasync_guard_pairing_consumption":    pairingConsumptionGuard,
-		"jasync_guard_revision_cursor":        vaultCursorWriteFence,
-		"jasync_guard_v2_content_cursor":      v2ContentCursorFence,
-		"jasync_guard_pairing_binding":        pairingRetryBinding,
-		"jasync_guard_pairing_cancellation":   pairingCancellation,
-		"jasync_guard_folder_activation":      folderCapabilityFence,
-		"jasync_guard_folder_device":          folderCapabilityFence,
-		"jasync_guard_pairing_folder_support": pairingFolderSupport,
-		"jasync_guard_initial_recovery":       recoveryIntegrity,
+		"jasync_account_ciphertext":                  ciphertextQuota,
+		"jasync_reserve_revision_operation":          operationDispositions,
+		"jasync_reserve_cancelled_operation":         operationDispositions,
+		"jasync_reject_history_mutation":             immutableOperationHistory,
+		"jasync_guard_pairing_consumption":           pairingConsumptionGuard,
+		"jasync_guard_revision_cursor":               vaultCursorWriteFence,
+		"jasync_guard_v2_content_cursor":             v2ContentCursorFence,
+		"jasync_guard_pairing_binding":               pairingRetryBinding,
+		"jasync_guard_pairing_cancellation":          pairingCancellation,
+		"jasync_guard_folder_activation":             folderCapabilityFence,
+		"jasync_guard_folder_device":                 folderCapabilityFence,
+		"jasync_guard_pairing_folder_support":        pairingFolderSupport,
+		"jasync_guard_initial_recovery_with_history": recoveryHistoryGuard,
 	}
 	expected := make(map[string]string, len(definitions))
 	names := make([]string, 0, len(definitions))

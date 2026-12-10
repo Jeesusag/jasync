@@ -91,10 +91,11 @@ func (s Store) SetRecovery(ctx context.Context, vaultID, deviceID string, e Reco
 	// different key and make existing history unrecoverable. The vault row is
 	// already locked, so a concurrent revision cannot pass this check midway.
 	var cursor int64
-	if err = tx.QueryRow(ctx, `SELECT cursor FROM vaults WHERE id=$1`, vaultID).Scan(&cursor); err != nil {
+	var hasRevisions bool
+	if err = tx.QueryRow(ctx, `SELECT cursor, EXISTS(SELECT 1 FROM revisions WHERE vault_id=$1) FROM vaults WHERE id=$1`, vaultID).Scan(&cursor, &hasRevisions); err != nil {
 		return err
 	}
-	if cursor != 0 {
+	if cursor != 0 || hasRevisions {
 		return ErrConflict
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO vault_recovery_envelopes(vault_id,version,kdf,salt,nonce,ciphertext) VALUES($1,$2,$3,$4,$5,$6)`, vaultID, e.Version, e.KDF, e.Salt, e.Nonce, e.Ciphertext); err != nil {

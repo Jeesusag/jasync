@@ -53,6 +53,20 @@ func TestRecoveryInitializationRequiresEmptyHistory(t *testing.T) {
 			if _, err = pool.Exec(ctx, `INSERT INTO vault_recovery_envelopes(vault_id,version,kdf,salt,nonce,ciphertext) VALUES($1,1,$2,$3,$4,$5)`, vault, RecoveryKDF, envelope.Salt, envelope.Nonce, envelope.Ciphertext); err == nil {
 				t.Fatal("direct insertion bypassed the recovery guard")
 			}
+			// Simulate an inconsistent cursor while retaining the immutable revision.
+			if _, err = pool.Exec(ctx, `UPDATE vaults SET cursor=0 WHERE id=$1`, vault); err != nil {
+				t.Fatal(err)
+			}
+			if err = s.SetRecovery(ctx, vault, device, envelope); !errors.Is(err, ErrConflict) {
+				t.Fatalf("recovery accepted after cursor rollback: %v", err)
+			}
+			if _, err = pool.Exec(ctx, `INSERT INTO vault_recovery_envelopes(vault_id,version,kdf,salt,nonce,ciphertext) VALUES($1,1,$2,$3,$4,$5)`, vault, RecoveryKDF, envelope.Salt, envelope.Nonce, envelope.Ciphertext); err == nil {
+				t.Fatal("direct insertion accepted after cursor rollback")
+			}
+			var count int
+			if err = pool.QueryRow(ctx, `SELECT count(*) FROM revisions WHERE vault_id=$1`, vault).Scan(&count); err != nil || count != 1 {
+				t.Fatalf("historical revision changed: %d %v", count, err)
+			}
 			continue
 		}
 		if i == 1 {
