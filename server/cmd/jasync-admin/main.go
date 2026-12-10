@@ -207,7 +207,7 @@ func readRecoveryCredential(path, vault string) (string, []byte, error) {
 	return values["device_id"], token, nil
 }
 
-func invite(ctx context.Context, db store.Store, output, vault, device string) error {
+func invite(ctx context.Context, db store.Store, output, vault, device string, token []byte) error {
 	if !strings.HasSuffix(output, ".jasync-secret.json") || vault == "" || device == "" {
 		return errors.New("output must end in .jasync-secret.json; vault and issuer are required")
 	}
@@ -217,7 +217,12 @@ func invite(ctx context.Context, db store.Store, output, vault, device string) e
 		return errors.New("cannot create invitation file")
 	}
 	defer f.Close()
-	code, err := db.IssuePairing(ctx, vault, device)
+	var code []byte
+	if token == nil {
+		code, err = db.IssuePairing(ctx, vault, device)
+	} else {
+		code, err = db.IssuePairingWithCredential(ctx, vault, device, token)
+	}
 	if err != nil {
 		return errors.New("cannot issue invitation; empty output file remains")
 	}
@@ -250,7 +255,7 @@ func run(args []string) error {
 	resume := flags.Bool("resume", false, "resume recovery using the existing credential file")
 	device := flags.String("issuer", "", "authorized issuer UUID")
 	target := flags.String("device", "", "device UUID to revoke")
-	credential := flags.String("credential", "", "existing private administrator credential file for guarded revocation")
+	credential := flags.String("credential", "", "existing private administrator credential file for guarded operations")
 	role := flags.String("role", "", "existing API database login role")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -273,8 +278,8 @@ func run(args []string) error {
 	if args[0] != "disable-vault" && *operation != "" {
 		return errors.New("operation is only accepted for disabling vault access")
 	}
-	if args[0] != "revoke" && *credential != "" {
-		return errors.New("credential is only accepted for revocation")
+	if args[0] != "revoke" && args[0] != "invite" && *credential != "" {
+		return errors.New("credential is only accepted for invitation or revocation")
 	}
 	switch args[0] {
 	case "grant-api":
@@ -373,7 +378,16 @@ func run(args []string) error {
 		}
 		return nil
 	}
-	return invite(ctx, db, *output, *vault, *device)
+	if *credential != "" {
+		owner, token, err := readRecoveryCredential(*credential, *vault)
+		if err != nil || owner != *device {
+			clear(token)
+			return errors.New("credential identity mismatch or unavailable")
+		}
+		defer clear(token)
+		return invite(ctx, db, *output, *vault, *device, token)
+	}
+	return invite(ctx, db, *output, *vault, *device, nil)
 }
 
 func main() {

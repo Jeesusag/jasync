@@ -81,7 +81,7 @@ class MultiVaultTests(unittest.TestCase):
             for module, command_name in ((invite, "invite"), (devices, "devices")):
                 argv = ["tool", "--private-dir", str(private), "--vault-name", "synthetic"]
                 result = mock.Mock(stdout="[]")
-                with self.subTest(command=command_name), mock.patch.object(module.sys, "platform", "linux"), mock.patch.object(module.sys, "argv", argv), mock.patch.object(module.deploy, "deployment_lock", return_value=nullcontext()), mock.patch.object(module.deploy, "verify_local_docker"), mock.patch.object(module.deploy, "prepare", return_value={}), mock.patch.object(module.deploy, "verify_project_owner"), mock.patch.object(module.deploy, "verify_existing_volume"), mock.patch.object(module.deploy, "read_owner", return_value=OWNER), mock.patch.object(module.deploy, "read_additional_owner", return_value=other), mock.patch.object(module.deploy, "verify_owner"), mock.patch.object(module.deploy, "command", return_value=result) as command, mock.patch("sys.stdout", new_callable=io.StringIO):
+                with self.subTest(command=command_name), mock.patch.object(module.sys, "platform", "linux"), mock.patch.object(module.sys, "argv", argv), mock.patch.object(module.deploy, "deployment_lock", return_value=nullcontext()), mock.patch.object(module.deploy, "verify_local_docker"), mock.patch.object(module.deploy, "prepare", return_value={}), mock.patch.object(module.deploy, "verify_project_owner"), mock.patch.object(module.deploy, "verify_existing_volume"), mock.patch.object(module.deploy, "read_owner", return_value=OWNER), mock.patch.object(module.deploy, "read_additional_owner", return_value=other), mock.patch.object(module.deploy, "verify_owner"), mock.patch.object(module.deploy, "verify_owner_identity") as identity, mock.patch.object(module.deploy, "command", return_value=result) as command, mock.patch("sys.stdout", new_callable=io.StringIO):
                     if module is invite:
                         with mock.patch.object(invite, "check_invitation"):
                             module.main()
@@ -92,6 +92,12 @@ class MultiVaultTests(unittest.TestCase):
                     self.assertEqual(args[args.index("-vault") + 1], other["vault_id"])
                     if module is invite:
                         self.assertEqual(args[args.index("-issuer") + 1], other["device_id"])
+                        self.assertEqual(args[args.index("-credential") + 1], "/credential.json")
+                        self.assertIn(f"{private.resolve() / 'admin-output' / 'vault-synthetic.jasync-secret.json'}:/credential.json:ro",args)
+                        command.reset_mock();identity.side_effect=RuntimeError("identity mismatch")
+                        with self.assertRaisesRegex(RuntimeError,"identity mismatch"):
+                            module.main()
+                        command.assert_not_called()
 
     def test_selected_admin_cannot_be_revoked_as_a_device(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -299,10 +305,10 @@ class MultiVaultTests(unittest.TestCase):
             rid="30000000-0000-4000-8000-000000000001";recovered={**OWNER,"device_id":"20000000-0000-4000-8000-000000000003"}
             for module in (invite,devices):
                 argv=["tool","--private-dir",str(private),"--deployment-recovery-id",rid]
-                with self.subTest(module=module.__name__), mock.patch.object(module.sys,"platform","linux"), mock.patch.object(module.sys,"argv",argv), mock.patch.object(module.deploy,"deployment_lock",return_value=nullcontext()), mock.patch.object(module.deploy,"verify_local_docker"), mock.patch.object(module.deploy,"prepare",return_value={}), mock.patch.object(module.deploy,"verify_project_owner"), mock.patch.object(module.deploy,"verify_existing_volume"), mock.patch.object(module.deploy,"read_owner",return_value=OWNER), mock.patch.object(module.deploy,"read_initial_recovery_owner",return_value=recovered) as selected, mock.patch.object(module.deploy,"verify_owner") as verify, mock.patch.object(module.deploy,"command",return_value=mock.Mock(stdout="[]")) as command, mock.patch("sys.stdout",new_callable=io.StringIO):
+                with self.subTest(module=module.__name__), mock.patch.object(module.sys,"platform","linux"), mock.patch.object(module.sys,"argv",argv), mock.patch.object(module.deploy,"deployment_lock",return_value=nullcontext()), mock.patch.object(module.deploy,"verify_local_docker"), mock.patch.object(module.deploy,"prepare",return_value={}), mock.patch.object(module.deploy,"verify_project_owner"), mock.patch.object(module.deploy,"verify_existing_volume"), mock.patch.object(module.deploy,"read_owner",return_value=OWNER), mock.patch.object(module.deploy,"read_initial_recovery_owner",return_value=recovered) as selected, mock.patch.object(module.deploy,"verify_owner") as verify, mock.patch.object(module.deploy,"verify_owner_identity"), mock.patch.object(module.deploy,"command",return_value=mock.Mock(stdout="[]")) as command, mock.patch("sys.stdout",new_callable=io.StringIO):
                     if module is invite:
                         with mock.patch.object(invite,"check_invitation"): module.main()
-                        self.assertEqual(command.call_args.args[0][-1],recovered["device_id"])
+                        call=command.call_args.args[0];self.assertEqual(call[call.index("-issuer")+1],recovered["device_id"])
                     else: module.main()
                     selected.assert_called_once_with(private.resolve(),rid);verify.assert_called_once_with(recovered,{})
 
@@ -350,7 +356,7 @@ class MultiVaultTests(unittest.TestCase):
             rid = "30000000-0000-4000-8000-000000000001"
             for module, command_name in ((invite,"invite"),(devices,"devices")):
                 argv = ["tool","--private-dir",str(private),"--vault-name","synthetic","--recovery-id",rid]
-                with self.subTest(command=command_name), mock.patch.object(module.sys,"platform","linux"), mock.patch.object(module.sys,"argv",argv), mock.patch.object(module.deploy,"deployment_lock",return_value=nullcontext()), mock.patch.object(module.deploy,"verify_local_docker"), mock.patch.object(module.deploy,"prepare",return_value={}), mock.patch.object(module.deploy,"verify_project_owner"), mock.patch.object(module.deploy,"verify_existing_volume"), mock.patch.object(module.deploy,"read_owner",return_value=OWNER), mock.patch.object(module.deploy,"read_additional_owner",return_value=other), mock.patch.object(module.deploy,"read_additional_recovery_owner",return_value=recovered), mock.patch.object(module.deploy,"verify_owner"), mock.patch.object(module.deploy,"command",return_value=mock.Mock(stdout="[]")) as command, mock.patch("sys.stdout",new_callable=io.StringIO):
+                with self.subTest(command=command_name), mock.patch.object(module.sys,"platform","linux"), mock.patch.object(module.sys,"argv",argv), mock.patch.object(module.deploy,"deployment_lock",return_value=nullcontext()), mock.patch.object(module.deploy,"verify_local_docker"), mock.patch.object(module.deploy,"prepare",return_value={}), mock.patch.object(module.deploy,"verify_project_owner"), mock.patch.object(module.deploy,"verify_existing_volume"), mock.patch.object(module.deploy,"read_owner",return_value=OWNER), mock.patch.object(module.deploy,"read_additional_owner",return_value=other), mock.patch.object(module.deploy,"read_additional_recovery_owner",return_value=recovered), mock.patch.object(module.deploy,"verify_owner"), mock.patch.object(module.deploy,"verify_owner_identity"), mock.patch.object(module.deploy,"command",return_value=mock.Mock(stdout="[]")) as command, mock.patch("sys.stdout",new_callable=io.StringIO):
                     if module is invite:
                         with mock.patch.object(invite,"check_invitation"): module.main()
                     else: module.main()

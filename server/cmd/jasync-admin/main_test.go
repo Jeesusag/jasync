@@ -58,12 +58,23 @@ func TestBootstrapAndInvitation(t *testing.T) {
 	if err = initialize(ctx, db, path); err == nil {
 		t.Fatal("existing credentials overwritten")
 	}
+	t.Setenv("JASYNC_DATABASE_URL", url)
+	guardedInvite := filepath.Join(folder, "guarded-invite.jasync-secret.json")
+	if err = run([]string{"invite", "-out", guardedInvite, "-vault", first.Vault, "-issuer", "20000000-0000-4000-8000-000000000099", "-credential", path}); err == nil {
+		t.Fatal("mismatched issuer accepted")
+	}
+	if _, err = os.Stat(guardedInvite); !os.IsNotExist(err) {
+		t.Fatal("rejected issuer created invitation file")
+	}
+	if err = run([]string{"invite", "-out", guardedInvite, "-vault", first.Vault, "-issuer", first.Device, "-credential", path}); err != nil {
+		t.Fatal(err)
+	}
 	reloaded, err := os.ReadFile(path)
 	if err != nil || string(reloaded) != string(raw) {
 		t.Fatal("existing file changed")
 	}
 	invitation := filepath.Join(folder, "invite.jasync-secret.json")
-	if err = invite(ctx, db, invitation, first.Vault, first.Device); err != nil {
+	if err = invite(ctx, db, invitation, first.Vault, first.Device, nil); err != nil {
 		t.Fatal(err)
 	}
 	inviteBytes, err := os.ReadFile(invitation)

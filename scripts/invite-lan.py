@@ -68,14 +68,21 @@ def main() -> None:
             if args.recovery_id is not None:
                 owner = deploy.read_additional_recovery_owner(private, args.vault_name, args.recovery_id)
             deploy.verify_owner(owner, state)
+        deploy.verify_owner_identity(owner, state)
         output = private / "admin-output"
         pattern = f"invite-vault-{args.vault_name}-*.jasync-secret.json" if args.vault_name is not None else "invite-*.jasync-secret.json"
         if any(output.glob(pattern)) and not args.new:
             raise RuntimeError("previous invitation files exist; inspect pending attempts before explicitly requesting another")
         prefix = f"invite-vault-{args.vault_name}-" if args.vault_name is not None else "invite-"
         name = prefix + secrets.token_hex(12) + ".jasync-secret.json"
+        if args.vault_name is None:
+            credential_path = output / ("deployment-recovery-" + args.deployment_recovery_id + ".jasync-secret.json" if args.deployment_recovery_id is not None else "owner.jasync-secret.json")
+        else:
+            credential_path = output / ("recovery-" + args.vault_name + "-" + args.recovery_id + ".jasync-secret.json" if args.recovery_id is not None else "vault-" + args.vault_name + ".jasync-secret.json")
+        if ":" in str(credential_path) or "\n" in str(credential_path) or "\r" in str(credential_path):
+            raise RuntimeError("credential path cannot be mounted safely")
         compose = ["docker", "compose", "--env-file", str(private / "compose.env"), "-p", deploy.PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(private / "compose.override.yaml")]
-        deploy.command(compose + ["run", "--rm", "--no-deps", "--entrypoint", "/jasync-admin", "--volume", str(output) + ":/output", "migrate", "invite", "-out", "/output/" + name, "-vault", owner["vault_id"], "-issuer", owner["device_id"]], env=env)
+        deploy.command(compose + ["run", "--rm", "--no-deps", "--entrypoint", "/jasync-admin", "--volume", str(output) + ":/output", "--volume", str(credential_path) + ":/credential.json:ro", "migrate", "invite", "-out", "/output/" + name, "-vault", owner["vault_id"], "-issuer", owner["device_id"], "-credential", "/credential.json"], env=env)
         path = output / name
         check_invitation(path)
         print(f"Invitation saved privately: {path}")

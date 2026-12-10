@@ -16,6 +16,19 @@ import (
 // IssuePairing is for a trusted operator or an already authorized issuer.
 // It is intentionally not exposed by the experimental HTTP API yet.
 func (s Store) IssuePairing(ctx context.Context, vaultID, issuerID string) ([]byte, error) {
+	return s.issuePairing(ctx, vaultID, issuerID, nil, false)
+}
+
+// IssuePairingWithCredential checks the issuer token while holding the same
+// vault lock that serializes revocation and invitation creation.
+func (s Store) IssuePairingWithCredential(ctx context.Context, vaultID, issuerID string, token []byte) ([]byte, error) {
+	if len(token) != 32 {
+		return nil, ErrUnauthorized
+	}
+	return s.issuePairing(ctx, vaultID, issuerID, token, true)
+}
+
+func (s Store) issuePairing(ctx context.Context, vaultID, issuerID string, token []byte, guarded bool) ([]byte, error) {
 	code := make([]byte, 32)
 	if _, err := rand.Read(code); err != nil {
 		return nil, err
@@ -39,6 +52,15 @@ func (s Store) IssuePairing(ctx context.Context, vaultID, issuerID string) ([]by
 	}
 	if !authorized {
 		return nil, ErrUnauthorized
+	}
+	if guarded {
+		tokenHash := sha256.Sum256(token)
+		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE vault_id=$1 AND id=$2 AND token_hash=$3 AND revoked_at IS NULL)`, vaultID, issuerID, tokenHash[:]).Scan(&authorized); err != nil {
+			return nil, err
+		}
+		if !authorized {
+			return nil, ErrUnauthorized
+		}
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO pairing_codes(code_hash,vault_id,issued_by,expires_at) VALUES($1,$2,$3,now()+interval '10 minutes')`, hash[:], vaultID, issuerID)
 	if err != nil {

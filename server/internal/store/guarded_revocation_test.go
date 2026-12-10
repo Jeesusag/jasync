@@ -45,6 +45,22 @@ func TestGuardedRevocationKeepsCredentialAndVaultScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer clear(target.Token)
+	var before, after int
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM pairing_codes WHERE vault_id=$1`, vault).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if issued, err := s.IssuePairingWithCredential(ctx, vault, owner, target.Token); !errors.Is(err, ErrUnauthorized) {
+		clear(issued)
+		t.Fatal("mismatched invitation issuer accepted")
+	}
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM pairing_codes WHERE vault_id=$1`, vault).Scan(&after); err != nil || before != after {
+		t.Fatal("rejected issuer created an invitation")
+	}
+	if issued, err := s.IssuePairingWithCredential(ctx, vault, owner, token); err != nil {
+		t.Fatal(err)
+	} else {
+		clear(issued)
+	}
 	for _, tc := range []struct {
 		actor, target string
 		token         []byte
@@ -141,6 +157,12 @@ func TestGuardedRevocationWaitsForAdministratorRevocation(t *testing.T) {
 	}
 	second := make(chan error, 1)
 	go func() { second <- s.RevokeWithCredential(ctx, vault, owner, target.DeviceID, token) }()
+	invitation := make(chan error, 1)
+	go func() {
+		code, err := s.IssuePairingWithCredential(ctx, vault, owner, token)
+		clear(code)
+		invitation <- err
+	}()
 	select {
 	case err := <-second:
 		t.Fatalf("guarded revoke did not wait: %v", err)
@@ -152,6 +174,9 @@ func TestGuardedRevocationWaitsForAdministratorRevocation(t *testing.T) {
 	}
 	if err = <-second; !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("revoked administrator accepted: %v", err)
+	}
+	if err = <-invitation; !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("revoked invitation issuer accepted: %v", err)
 	}
 	if _, err = s.Authenticate(ctx, vault, target.Token); err != nil {
 		t.Fatal("target changed")
