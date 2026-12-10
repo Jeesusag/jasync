@@ -212,6 +212,10 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	if capResponse.Code != http.StatusOK || strings.TrimSpace(capResponse.Body.String()) != `{"folder_v4_enabled":false}` {
 		t.Fatalf("restricted folder mode: %d", capResponse.Code)
 	}
+	envelope := store.RecoveryEnvelope{Version: 1, KDF: store.RecoveryKDF, Salt: make([]byte, 16), Nonce: make([]byte, 12), Ciphertext: make([]byte, 48)}
+	if err = runtime.SetRecovery(ctx, vault, device, envelope); err != nil {
+		t.Fatalf("recovery: %v", err)
+	}
 	op := store.Operation{VaultID: vault, DeviceID: device, ID: operation, FileID: file, Kind: "put", ProtocolVersion: 1, Nonce: make([]byte, 12), Ciphertext: make([]byte, 16)}
 	if _, err = runtime.Apply(ctx, op); err != nil {
 		t.Fatalf("revision: %v", err)
@@ -232,9 +236,8 @@ func TestGrantAPIUsesRestrictedRole(t *testing.T) {
 	if err = runtime.VerifyCancellation(ctx, vault, device, cancelID); err != nil {
 		t.Fatalf("cancellation readback: %v", err)
 	}
-	envelope := store.RecoveryEnvelope{Version: 1, KDF: store.RecoveryKDF, Salt: make([]byte, 16), Nonce: make([]byte, 12), Ciphertext: make([]byte, 48)}
 	if err = runtime.SetRecovery(ctx, vault, device, envelope); err != nil {
-		t.Fatalf("recovery: %v", err)
+		t.Fatalf("recovery retry after revision: %v", err)
 	}
 	if _, err = runtime.GetRecovery(ctx, vault, device); err != nil {
 		t.Fatalf("get recovery: %v", err)

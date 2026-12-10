@@ -91,7 +91,7 @@ export class PairingSettings extends PluginSettingTab {
       new Setting(container).addButton(button=>button.setButtonText("Confirmar y guardar sobre").onClick(()=>{
         button.setDisabled(true);
       void (async()=>session.publish(confirmation,this.plugin.recoveryTransport()))().then(()=>{confirmation="";new Notice("Jasync: clave de prueba desbloqueada.");this.plugin.renderStatus();this.plugin.scheduleAutoSync();this.display();})
-          .catch(()=>{new Notice("Jasync: no se pudo confirmar el sobre. El servidor pudo haberlo guardado; conserva el código y reintenta o desbloquea con él.",12000);button.setDisabled(false);});
+          .catch(()=>{new Notice("Jasync: no se pudo confirmar el sobre. El servidor pudo haberlo guardado; conserva el código y reintenta o desbloquea con él. Si la bóveda ya tiene historial, conserva también la clave original y solicita revisión antes de crear otra.",15000);button.setDisabled(false);});
       })).addButton(button=>button.setButtonText("Cancelar preparación").onClick(()=>{
         if(session.isBusy){new Notice("Jasync: espera a que termine la publicación antes de cancelar.",10000);return;}
         if(!session.pendingMayBePublished){session.lock();this.display();return;}

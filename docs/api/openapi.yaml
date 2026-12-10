@@ -539,7 +539,7 @@ paths:
         '429': {description: Límite de autenticación o concurrencia}
         '503': {description: Servicio no disponible}
     put:
-      description: Establece el sobre una sola vez; la rotación aún no está implementada.
+      description: Establece el primer sobre solo si el historial está vacío; un reintento idéntico sigue siendo válido después de crear revisiones. La rotación aún no está implementada.
       requestBody:
         required: true
         content:
@@ -549,7 +549,7 @@ paths:
         '204': {description: Sobre aceptado}
         '400': {description: Sobre inválido}
         '401': {description: Credencial inválida o revocada}
-        '409': {description: Ya existe un sobre diferente}
+        '409': {description: Ya existe un sobre diferente o hay historial sin sobre}
         '429': {description: Límite de autenticación o concurrencia}
         '503': {description: Servicio no disponible}
   /v2/vaults/{vault}/operations:

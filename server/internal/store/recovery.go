@@ -83,6 +83,16 @@ func (s Store) SetRecovery(ctx context.Context, vaultID, deviceID string, e Reco
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
+	// A fresh envelope generated after revisions already exist may wrap a
+	// different key and make existing history unrecoverable. The vault row is
+	// already locked, so a concurrent revision cannot pass this check midway.
+	var cursor int64
+	if err = tx.QueryRow(ctx, `SELECT cursor FROM vaults WHERE id=$1`, vaultID).Scan(&cursor); err != nil {
+		return err
+	}
+	if cursor != 0 {
+		return ErrConflict
+	}
 	if _, err = tx.Exec(ctx, `INSERT INTO vault_recovery_envelopes(vault_id,version,kdf,salt,nonce,ciphertext) VALUES($1,$2,$3,$4,$5,$6)`, vaultID, e.Version, e.KDF, e.Salt, e.Nonce, e.Ciphertext); err != nil {
 		return err
 	}
