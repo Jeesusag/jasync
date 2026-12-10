@@ -197,6 +197,16 @@ test("a catalog write failure after enqueue can be recovered before upload",asyn
   assert.deepEqual(await catalog.list(),[{fileId:op.fileId,path:"private.md"}]);
   assert.equal((await (await s.indexFor(op.fileId)).get()).revision,"1");
 });
+test("preparing a queued creation reads catalog once and still rejects an occupied path",async()=>{
+  const s=await setup(),operation=await s.add(true);let reads=0;
+  const read=s.catalogStorage.read.bind(s.catalogStorage);s.catalogStorage.read=async()=>{reads++;return read();};
+  await s.committer.prepare(operation);assert.equal(reads,1);
+  const otherStorage=new Storage(),otherCatalog=new EncryptedCatalog(otherStorage,s.catalogKey,vault,device);
+  await otherCatalog.adopt(crypto.randomUUID(),"private.md");
+  const otherCommitter=new OutgoingIndexer(vault,device,s.content,s.indexFor,otherCatalog);
+  await assert.rejects(otherCommitter.prepare(operation),/collision/);
+  assert.deepEqual(await s.journal.pending(),[operation]);assert.equal((await otherCatalog.list()).length,1);
+});
 test("observed path events wait for an orphaned queued creation to recover its identity",async()=>{
   const s=await setup();s.catalogStorage.fail=true;await assert.rejects(s.add(true));s.catalogStorage.fail=false;
   const [op]=await s.journal.pending(),empty=new Storage();

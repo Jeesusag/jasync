@@ -61,7 +61,8 @@ export class OutgoingIndexer {
       // is still verified against the index in commit().
       throw new Error("Local base changed");
     }
-    await this.catalog.checkRemote(operation.fileId,payload.path);
+    // adopt performs the same validation against the state it writes, so a
+    // separate check here would decrypt the entire catalog a second time.
     await this.catalog.adopt(operation.fileId,payload.path);
   }
   async commit(operation:PendingOperation,revision:string):Promise<void>{
