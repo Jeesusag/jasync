@@ -167,6 +167,21 @@ test("automatic sync does not start while hidden and resumes when visible",async
   }finally{s.restore();}
 });
 
+test("manual local failure pauses an already scheduled automatic cycle",async()=>{
+  const s=await setup();try{
+    let callback,cycles=0;window.setTimeout=fn=>{callback=fn;return 42;};window.clearTimeout=()=>{};
+    if(s.plugin.observedLoad)await s.plugin.observedLoad;
+    s.plugin.loadObservedPaths=async()=>{};s.plugin.ensureNotifications=()=>{};s.plugin.autoSync=true;s.plugin.scheduleAutoSync();assert.ok(callback);
+    s.plugin.loadObservedPaths=async()=>{throw new Error("private local failure");};
+    await assert.rejects(s.plugin.syncTestVault(),/private local failure/);
+    assert.equal(s.plugin.autoPaused,true);assert.match(globalThis.__jasyncStatus,/Pausado: Requiere atención/);
+    s.plugin.syncTestVault=async()=>{cycles++;};callback();await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(cycles,0);
+    await s.plugin.showSyncStatus();assert.match(globalThis.__jasyncLastModal.lines[0],/Automática pausada: Requiere atención/);
+    assert.doesNotMatch(globalThis.__jasyncLastModal.lines[0],/private local failure/);
+  }finally{s.restore();}
+});
+
 test("recent edits defer the automatic cycle without reviving an old timer",async()=>{
   const s=await setup();try{
     const scheduled=[];let cleared=0,cycles=0;
