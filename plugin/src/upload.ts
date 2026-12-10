@@ -7,7 +7,7 @@ export interface UploadJournal {
   confirm(operationId: string, revision: string): Promise<void>;
 }
 export interface Submitter { submit(operation: PendingOperation): Promise<string> }
-export interface UploadCommitter { prepare?(operation:PendingOperation):Promise<void>; commit(operation:PendingOperation,revision:string):Promise<void> }
+export interface UploadCommitter { prepare?(operation:PendingOperation):Promise<void>; prepareAll?(operations:readonly PendingOperation[],check?:()=>void):Promise<void>; commit(operation:PendingOperation,revision:string):Promise<void> }
 export type UploadResult = {sent: number; remaining: number};
 
 /**

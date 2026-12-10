@@ -189,13 +189,13 @@ async function runSyncV2(options:SyncV2Options):Promise<void>{
         const state=downloads.snapshot();
         if(state.inflight || pending.some(op=>BigInt(op.baseRevision)>BigInt(state.cursor)))throw new Error("Initial download checkpoint requires reconciliation");
       }
-      if(pending.some(op=>op.baseRevision==="0")){for(const op of pending)await committer.prepare(op);await checkInitialQueuedPathsV2(vaultId,configDir,pending,catalog,transport,keyFor,check);}
+      if(pending.some(op=>op.baseRevision==="0")){await committer.prepareAll(pending,check);await checkInitialQueuedPathsV2(vaultId,configDir,pending,catalog,transport,keyFor,check);}
       if(downloads.requiresInitialInventory() && pending.length)await downloads.completeInitialInventory();
       let remaining:number;do{check();remaining=(await uploader.flush(1000)).remaining;}while(remaining>0);
     },
     queueLocal:async()=>{
       if(snapshotInProgress)return;
-      check();const pending=await journal.pending();for(const op of pending){check();await committer.prepare(op);}
+      check();const pending=await journal.pending();await committer.prepareAll(pending,check);
       const pendingIds=new Set(pending.map(item=>item.fileId)),entries=await catalog.list(),pendingPaths=new Set(entries.filter(item=>pendingIds.has(item.fileId)).map(item=>item.path)),stagedPaths=new Set(pendingPaths),destinations=new Set<string>(),deferredSources=new Set<string>();
       const deferredMoves:Array<{from:string;to:string}>=[];
       for(const event of deferredPaths){const sources=event.folder?entries.filter(entry=>entry.kind!=="folder" && entry.path.startsWith(event.from+"/")).map(entry=>entry.path):[event.from];for(const from of sources){deferredSources.add(from);pendingPaths.add(from);if(event.to){const to=event.folder?event.to+from.slice(event.from.length):event.to;destinations.add(to);pendingPaths.add(to);deferredMoves.push({from,to});}}}

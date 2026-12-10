@@ -147,6 +147,22 @@ test("mixed uploader authenticates and routes a note and an empty folder",async(
   let cursor=0;await new Uploader(s.journal,{submit:async()=>String(++cursor)},mixed).flush();
   assert.equal((await (await fileIndex(note.fileId)).get()).content,"synthetic");assert.equal((await (await s.indexFor(dir.fileId)).get()).revision,"2");assert.deepEqual(await s.journal.pending(),[]);
 });
+test("mixed preparation groups legacy notes without reordering a folder operation",async()=>{
+  const s=await setup(),fileStores=new Map(),fileIndex=async id=>{if(!fileStores.has(id))fileStores.set(id,new Storage());return new EncryptedIndex(fileStores.get(id),s.keys.index,vault,id);};
+  const note=path=>enqueueLocalMarkdown({list:async()=>[path],readText:async()=>"synthetic"},s.catalog(),fileIndex,s.journal,s.keys.content,vault,path,true);
+  const first=await note("a.md"),second=await note("b.md");
+  s.source.entries=[folder("empty"),{path:"a.md",kind:"file"},{path:"b.md",kind:"file"}];
+  const dir=await enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"empty"});
+  const third=await note("c.md");s.source.entries.push({path:"c.md",kind:"file"});
+  const files=new OutgoingIndexer(vault,device,s.keys.content,fileIndex,s.catalog()),folders=new FolderOutgoingCommitter(s.options()),calls=[];
+  const group=files.prepareAll.bind(files),single=folders.prepare.bind(folders);
+  files.prepareAll=async(items,check)=>{calls.push(items.map(item=>item.operationId));await group(items,check);};
+  folders.prepare=async item=>{calls.push([item.operationId]);await single(item);};
+  const mixed=new MixedOutgoingCommitter(s.keys.content,vault,files,folders,device),pending=await s.journal.pending();
+  await mixed.prepareAll(pending);assert.deepEqual(calls,[[first.operationId,second.operationId],[dir.operationId],[third.operationId]]);
+  assert.deepEqual(await s.journal.pending(),pending);
+  await assert.rejects(mixed.prepareAll([{...first,fileId:crypto.randomUUID()}]));assert.deepEqual(await s.journal.pending(),pending);
+});
 test("mixed uploader rejects unauthenticated and unknown versions before submission",async()=>{
   const s=await setup();s.source.entries=[folder("a")];const op=await enqueueReviewedFolderOperation(s.options(),{version:4,type:"folder",action:"create",path:"a"});
   const delegate={prepare:async()=>{},commit:async()=>{}},mixed=new MixedOutgoingCommitter(s.keys.content,vault,delegate,delegate);
