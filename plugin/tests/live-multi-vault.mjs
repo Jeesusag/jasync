@@ -50,6 +50,24 @@ for(const [index,item] of inputs.entries()){
   assert.deepEqual(await decryptMarkdownRevision(key,item.vault,changes[0]),{path,content});
   const history=await secondary.history(context.fileId);
   assert.equal(history.length,1);
+  const secondaryKey=await deriveDeviceKey(root,item.vault,link.deviceId,"content");
+  const nextContext={vaultId:item.vault,fileId:context.fileId,operationId:crypto.randomUUID(),baseRevision:cursor,kind:"put"};
+  const edited=`synthetic-person-${index}-second-device`;
+  const nextSealed=await seal(secondaryKey,nextContext,new TextEncoder().encode(JSON.stringify({version:1,path,content:edited})));
+  const nextOperation={operationId:nextContext.operationId,fileId:nextContext.fileId,baseRevision:cursor,kind:"put",protocolVersion:1,nonce:b64(nextSealed.nonce),ciphertext:b64(nextSealed.ciphertext)};
+  assert.equal(await secondary.submit(nextOperation),"2");
+  const nextChanges=await primary.changes(cursor);assert.equal(nextChanges.length,1);
+  assert.deepEqual(await decryptMarkdownRevision(secondaryKey,item.vault,nextChanges[0]),{path,content:edited});
+  const newest=await primary.history(context.fileId);assert.equal(newest.length,1);
+  const older=await primary.history(context.fileId,newest[0].cursor);assert.equal(older.length,1);
+  assert.equal((await primary.history(context.fileId,older[0].cursor)).length,0);
+  const fullHistory=[...newest,...older];
+  const keys=new Map([[item.device,key],[link.deviceId,secondaryKey]]);
+  for(const revision of fullHistory){
+    const revisionKey=keys.get(revision.device_id);assert.ok(revisionKey);
+    const decoded=await decryptMarkdownRevision(revisionKey,item.vault,revision);
+    assert.equal(decoded.content,revision.device_id===item.device?content:edited);
+  }
   await probeNotifications(secondary,address=>new WebSocket(address),()=>true);
   clients.push({item,primary,secondary,recovery,key,revision:changes[0],operation});
 }
