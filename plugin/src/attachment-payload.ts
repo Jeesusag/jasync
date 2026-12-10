@@ -1,7 +1,7 @@
 import { excludedPath } from "./scan.ts";
 import { validatePath } from "./paths.ts";
 import { open,openV2 } from "./crypto.ts";
-import { validCompatibleRevision } from "./transport-v2.ts";
+import { hasCompatibleRevisionFields } from "./transport-v2.ts";
 import type { CompatibleRevision } from "./transport-v2";
 import { decodeBase64,decodeBase64Async,encodeBase64,isCanonicalBase64 } from "./base64.ts";
 import { parseFlatJson } from "./flat-json.ts";
@@ -176,7 +176,7 @@ export function decodeAttachment(plain: Uint8Array, configDir = ".obsidian"): {p
 /** Authenticate the entire revision and its context before exposing any bytes. */
 export async function decryptAttachment(key: CryptoKey, vaultId: string, revision: CompatibleRevision, configDir = ".obsidian"): Promise<{path: string; bytes: Uint8Array<ArrayBuffer>}> {
   const captured={...revision};
-  if (captured.kind !== "put" || (captured.protocol_version!==1 && captured.protocol_version!==2) || (captured.protocol_version===2 && (!validCompatibleRevision(captured) || captured.payload_format!==2))) throw new Error("Unsupported attachment revision");
+  if (captured.kind !== "put" || (captured.protocol_version!==1 && captured.protocol_version!==2) || (captured.protocol_version===2 && (!hasCompatibleRevisionFields(captured) || captured.payload_format!==2))) throw new Error("Unsupported attachment revision");
   let nonce:Uint8Array<ArrayBuffer>,ciphertext:Uint8Array<ArrayBuffer>;
   try{nonce=decodeBase64(captured.nonce,12);ciphertext=await decodeBase64Async(captured.ciphertext,maxPlaintextBytes+16);}catch{throw new Error("Invalid encrypted payload");}
   const context={vaultId,fileId:captured.file_id,operationId:captured.operation_id,baseRevision:captured.base_revision,kind:captured.kind};

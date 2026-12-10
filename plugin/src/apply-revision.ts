@@ -2,7 +2,7 @@ import { open,openV2 } from "./crypto.ts";
 import { applyMarkdown, LocalConflict } from "./apply-markdown.ts";
 import type { MarkdownVault } from "./apply-markdown.ts";
 import type { RemoteRevision } from "./transport";
-import { validCompatibleRevision } from "./transport-v2.ts";
+import { hasCompatibleRevisionFields } from "./transport-v2.ts";
 import type { CompatibleRevision } from "./transport-v2";
 import { decodeBase64,decodeBase64Async } from "./base64.ts";
 import { parseFlatJson } from "./flat-json.ts";
@@ -38,7 +38,7 @@ export async function decryptMarkdownRevision(key:CryptoKey,vaultId:string,revis
   if(captured.kind!=="put")throw new Error("Remote deletion requires explicit handling");
   if(captured.protocol_version!==1 && captured.protocol_version!==2)throw new Error("Unsupported markdown revision");
   const context={vaultId,fileId:captured.file_id,operationId:captured.operation_id,baseRevision:captured.base_revision,kind:captured.kind};
-  if(captured.protocol_version===2 && (!validCompatibleRevision(captured) || captured.payload_format!==1))throw new Error("Unsupported markdown revision");
+  if(captured.protocol_version===2 && (!hasCompatibleRevisionFields(captured) || captured.payload_format!==1))throw new Error("Unsupported markdown revision");
   const nonce=decode(captured.nonce);let ciphertext:Uint8Array<ArrayBuffer>;
   try{ciphertext=await decodeBase64Async(captured.ciphertext,25*1024*1024+16);}catch{throw new Error("Invalid encrypted payload");}
   const plain=captured.protocol_version===2?await openV2(key,{...context,deviceId:captured.device_id,payloadFormat:1},{version:2,nonce,ciphertext}):await open(key,context,{version:1,nonce,ciphertext});

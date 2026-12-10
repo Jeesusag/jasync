@@ -60,7 +60,8 @@ function parseDeviceInventory(text:string):DeviceCapability[]{
     result.push({deviceId:id,folderV4:flag==="null"?null:flag==="true"});pos=item.lastIndex;
   }
 }
-export function validRemoteRevision(item: unknown):item is RemoteRevision {
+/** Checks fields and bounds only; callers must still validate ciphertext encoding. */
+export function hasRemoteRevisionFields(item: unknown):item is RemoteRevision {
   if(!item || typeof item!=="object" || Array.isArray(item))return false;
   const r=item as Record<string,unknown>;
   return Object.keys(r).sort().join(",")==="base_revision,ciphertext,cursor,device_id,file_id,kind,nonce,operation_id,protocol_version" &&
@@ -68,7 +69,10 @@ export function validRemoteRevision(item: unknown):item is RemoteRevision {
     [r.file_id,r.operation_id,r.device_id].every(x=>typeof x==="string" && uuid.test(x)) &&
     (r.kind==="put" || r.kind==="delete") && r.protocol_version===1 &&
     typeof r.nonce==="string" && /^[A-Za-z0-9+/]{16}$/.test(r.nonce) &&
-    typeof r.ciphertext==="string" && r.ciphertext.length>=24 && r.ciphertext.length<=35_000_100 && isCanonicalBase64(r.ciphertext);
+    typeof r.ciphertext==="string" && r.ciphertext.length>=24 && r.ciphertext.length<=35_000_100;
+}
+export function validRemoteRevision(item: unknown):item is RemoteRevision {
+  return hasRemoteRevisionFields(item) && isCanonicalBase64(item.ciphertext);
 }
 
 export function serverRoot(base: string, allowLoopbackHttp: boolean): string {

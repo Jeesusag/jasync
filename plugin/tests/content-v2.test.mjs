@@ -68,6 +68,14 @@ test("v2 downloaded file context is captured before large ciphertext decoding yi
     assert.equal(yielded,true);if(op===note)assert.deepEqual(result,{path:"note.md",content:text});else assert.deepEqual(result,{path:"file.bin",bytes});
   }
 });
+test("v2 file decryption rejects malformed Base64 after structural validation",async()=>{
+  const s=await setup(),note=await enqueueLocalMarkdown({list:async()=>["note.md"],readText:async()=>"synthetic"},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"note.md",true,".obsidian",{deviceId:device});
+  const attachment=await enqueueAttachment({list:async()=>["file.bin"],readBinary:async()=>Uint8Array.of(1)},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"file.bin",true,".obsidian",{deviceId:device});
+  for(const op of [note,attachment]){
+    const current=revision(op,"1");current.ciphertext=current.ciphertext.slice(0,-1)+"!";
+    await assert.rejects(op===note?decryptMarkdownRevision(s.keys.content,vault,current):decryptAttachment(s.keys.content,vault,current),/Invalid encrypted payload/);
+  }
+});
 test("v2 writers capture device identity before asynchronous reads and never downgrade",async()=>{
   const s=await setup(),other=crypto.randomUUID(),noteOptions={deviceId:device},attachmentOptions={deviceId:device};
   const note=await enqueueLocalMarkdown({list:async()=>{noteOptions.deviceId=other;return ["note.md"];},readText:async()=>"synthetic"},s.catalog,s.indexFor,s.journal,s.keys.content,vault,"note.md",true,".obsidian",noteOptions);

@@ -6,7 +6,7 @@ import { validatePath } from "./paths.ts";
 import { decodeBase64,decodeBase64Async,isCanonicalBase64 } from "./base64.ts";
 import { maxAttachmentBytes } from "./attachment-payload.ts";
 import type { PendingOperation } from "./queue";
-import { validCompatibleRevision } from "./transport-v2.ts";
+import { hasCompatibleRevisionFields } from "./transport-v2.ts";
 import type { CompatibleRevision,RemoteRevisionV2 } from "./transport-v2";
 
 export type PathOperation =
@@ -69,7 +69,7 @@ export async function openPathOperation(key:CryptoKey,vaultId:string,revision:Co
 /** Version 2 requires the authenticated format label to agree with the body. */
 export async function openPathOperationV2(key:CryptoKey,vaultId:string,revision:RemoteRevisionV2,configDir=".obsidian"):Promise<PathOperation>{
   const captured={...revision};
-  if(!validCompatibleRevision(captured) || captured.protocol_version!==2 || captured.payload_format!==3 || !base.test(captured.base_revision) || BigInt(captured.base_revision)>9223372036854775807n)throw new Error("Invalid path operation base");
+  if(!hasCompatibleRevisionFields(captured) || captured.protocol_version!==2 || captured.payload_format!==3 || !base.test(captured.base_revision) || BigInt(captured.base_revision)>9223372036854775807n)throw new Error("Invalid path operation base");
   const nonce=decode(captured.nonce,12);let ciphertext:Uint8Array<ArrayBuffer>;
   try{ciphertext=await decodeBase64Async(captured.ciphertext,maxPlain+16);}catch{throw new Error("Invalid encrypted path operation");}
   const plain=await openV2(key,{vaultId,deviceId:captured.device_id,fileId:captured.file_id,operationId:captured.operation_id,baseRevision:captured.base_revision,kind:captured.kind,payloadFormat:3},{version:2,nonce,ciphertext});

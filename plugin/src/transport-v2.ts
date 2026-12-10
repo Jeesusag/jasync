@@ -1,6 +1,6 @@
 import { validOperation } from "./queue.ts";
 import type { PendingOperation } from "./queue";
-import { CancellationConflictError,CancellationQuotaError,operationDigest,QuotaError,RevisionConflictError,serverRoot,TransportError,validRemoteRevision } from "./transport.ts";
+import { CancellationConflictError,CancellationQuotaError,operationDigest,QuotaError,RevisionConflictError,serverRoot,TransportError,hasRemoteRevisionFields } from "./transport.ts";
 import type { RemoteRevision,Requester } from "./transport";
 import { isCanonicalBase64 } from "./base64.ts";
 import { parseUniqueJson } from "./unique-json.ts";
@@ -13,13 +13,17 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const cursor=/^(0|[1-9][0-9]{0,18})$/;
 const validCursor=(v:unknown):v is string=>typeof v==="string" && cursor.test(v) && BigInt(v)<=9223372036854775807n;
 
-export function validCompatibleRevision(value:unknown):value is CompatibleRevision{
-  if(validRemoteRevision(value))return true;
+/** Checks fields and bounds only; callers must validate ciphertext encoding. */
+export function hasCompatibleRevisionFields(value:unknown):value is CompatibleRevision{
+  if(hasRemoteRevisionFields(value))return true;
   if(!value || typeof value!=="object" || Array.isArray(value))return false;
   const r=value as Record<string,unknown>;
   if(Object.keys(r).sort().join(",")!=="base_revision,ciphertext,cursor,device_id,file_id,kind,nonce,operation_id,payload_format,protocol_version" || r.protocol_version!==2 || ![1,2,3,4].includes(r.payload_format as number))return false;
   const {payload_format:_,protocol_version:__,...common}=r;
-  return validRemoteRevision({...common,protocol_version:1});
+  return hasRemoteRevisionFields({...common,protocol_version:1});
+}
+export function validCompatibleRevision(value:unknown):value is CompatibleRevision{
+  return hasCompatibleRevisionFields(value) && isCanonicalBase64(value.ciphertext);
 }
 
 /** Explicit experimental transport; it does not enable the vault transition. */

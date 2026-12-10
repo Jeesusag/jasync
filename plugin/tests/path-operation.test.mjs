@@ -11,6 +11,7 @@ test("version 2 path operations bind the format, sender and validated body",asyn
   const op={operationId,fileId:file,baseRevision:"1",kind:"put",protocolVersion:2,nonce:Buffer.from(encrypted.nonce).toString("base64"),ciphertext:Buffer.from(encrypted.ciphertext).toString("base64")},r={...revision(op),payload_format:3};
   assert.deepEqual(await openPathOperationV2(key,vault,r),payload);
   for(const invalid of [{...r,payload_format:4},{...r,device_id:crypto.randomUUID()},{...r,extra:true}])await assert.rejects(openPathOperationV2(key,vault,invalid));
+  await assert.rejects(openPathOperationV2(key,vault,{...r,ciphertext:r.ciphertext.slice(0,-1)+"!"}),/Invalid encrypted path operation/);
 });
 test("move and delete payloads authenticate file identity and base revision",async()=>{
   const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);

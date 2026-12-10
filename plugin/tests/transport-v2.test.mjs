@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { TransportV2 } from "../src/transport-v2.ts";
+import { TransportV2,hasCompatibleRevisionFields,validCompatibleRevision } from "../src/transport-v2.ts";
 import { operationDigest } from "../src/transport.ts";
 import { OperationJournal } from "../src/queue.ts";
 import { Uploader } from "../src/upload.ts";
@@ -9,6 +9,12 @@ import { Uploader } from "../src/upload.ts";
 const vault="10000000-0000-4000-8000-000000000001",device="20000000-0000-4000-8000-000000000001",token="A".repeat(43);
 const op={operationId:"30000000-0000-4000-8000-000000000001",fileId:"40000000-0000-4000-8000-000000000001",baseRevision:"0",kind:"put",protocolVersion:2,payloadFormat:4,nonce:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="};
 const revision={cursor:"1",file_id:op.fileId,operation_id:op.operationId,device_id:device,base_revision:op.baseRevision,kind:op.kind,protocol_version:2,payload_format:4,nonce:op.nonce,ciphertext:op.ciphertext};
+test("structural revision checks never replace full Base64 validation",()=>{
+  assert.equal(hasCompatibleRevisionFields(revision),true);assert.equal(validCompatibleRevision(revision),true);
+  const malformed={...revision,ciphertext:"A".repeat(23)+"!"};
+  assert.equal(hasCompatibleRevisionFields(malformed),true);assert.equal(validCompatibleRevision(malformed),false);
+  assert.equal(hasCompatibleRevisionFields({...revision,extra:true}),false);
+});
 function digest(operation=op){
   const number=value=>{const bytes=Buffer.alloc(8);bytes.writeBigUInt64BE(BigInt(value));return bytes;};
   const fields=[vault,device,operation.operationId,operation.fileId,operation.kind,number(operation.protocolVersion),number(operation.baseRevision),Buffer.from(operation.nonce,"base64"),Buffer.from(operation.ciphertext,"base64"),"jasync-payload-format-v2",number(operation.payloadFormat)];
