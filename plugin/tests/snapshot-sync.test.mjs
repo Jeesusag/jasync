@@ -103,6 +103,14 @@ test("a deferred destination does not hide a collision with another tracked note
   assert.equal(client.vault.files.get("a.md"),"different local content");assert.equal(client.vault.files.get("new.md"),"another change");
 });
 
+test("a deferred attachment destination cannot hide another tracked identity",async()=>{
+  const {clients,revisions}=await setup(),client=clients[0],suffix=devices[0].replaceAll("-","");
+  client.vault.files.set("A.bin",Uint8Array.of(1));await syncMarkdown(client.options);
+  client.vault.files.delete("A.bin");client.vault.files.set("a.bin",Uint8Array.of(2));client.vault.files.set("new.md","synthetic");
+  await assert.rejects(syncMarkdown({...client.options,deferredPaths:[{from:"other.bin",to:"a.bin"}]}),error=>error.name==="LocalScanReviewError" && error.issues.some(issue=>issue.path==="A.bin" && issue.reason==="path-collision"));
+  assert.equal(revisions.length,1);assert.deepEqual(await (await OperationJournal.load(client.options.storage(`out-${suffix}`))).pending(),[]);assert.deepEqual(client.vault.files.get("a.bin"),Uint8Array.of(2));
+});
+
 test("a deferred case-only rename lets an earlier queued edit commit and is then recorded",async()=>{
   const {clients,revisions}=await setup(),client=clients[0];
   client.vault.files.set("Note.md","base");await syncMarkdown(client.options);

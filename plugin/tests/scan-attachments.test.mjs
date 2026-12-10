@@ -67,6 +67,12 @@ test("a pending move destination does not hide a case collision",async()=>{
   await assert.rejects(scanAttachments(source,{list:async()=>[]},async()=>({get:async()=>null}),".obsidian",new Set(["a.pdf"])),review("path-collision",["a.pdf","A.pdf"]));
 });
 
+test("a pending destination cannot hide a different tracked spelling",async()=>{
+  const path="a.pdf",source={list:async()=>[path],readBinary:async()=>{throw new Error("must not read");}};
+  const catalog={list:async()=>[{fileId:"40000000-0000-4000-8000-000000000001",path:"A.pdf"}]};
+  await assert.rejects(scanAttachments(source,catalog,async()=>{throw new Error("must not read index");},".obsidian",new Set([path])),review("path-collision",["A.pdf",path]));
+});
+
 test("a deferred attachment rename protects the destination and rejects extra aliases or conflicting moves",async()=>{
   const file="40000000-0000-4000-8000-000000000002",catalog={list:async()=>[{fileId:file,path:"Photo.bin"}]};
   const index=async()=>{throw new Error("pending file must not be read");},pending=new Set(["Photo.bin","photo.bin"]),move={from:"Photo.bin",to:"photo.bin"};

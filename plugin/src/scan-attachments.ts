@@ -23,7 +23,11 @@ export async function scanAttachments(source:AttachmentSource,catalog:EncryptedC
     const key=collisionKey(path,configDir),group=pendingGroups.get(key)??[];group.push(path);pendingGroups.set(key,group);
   }
   for(const [key,group] of pendingGroups){
-    if(group.length===1){pendingKeys.set(key,group[0]);continue;}
+    if(group.length===1){
+      const tracked=catalogPaths.get(key);
+      if(tracked && !folderKeys.has(key) && tracked.path!==group[0])throw new LocalScanReviewError("attachments",[{path:tracked.path,reason:"path-collision"},{path:group[0],reason:"path-collision"}]);
+      pendingKeys.set(key,group[0]);continue;
+    }
     const tracked=catalogPaths.get(key),related=deferredMoves.filter(move=>group.includes(move.from) || group.includes(move.to));
     const first=related[0],valid=group.length===2 && tracked && first && tracked.path===first.from && group.includes(first.from) && group.includes(first.to) && related.every(move=>move.from===first.from && move.to===first.to);
     if(!valid)throw new LocalScanReviewError("attachments",group.map(path=>({path,reason:"path-collision"})));
