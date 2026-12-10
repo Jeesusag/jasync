@@ -199,7 +199,8 @@ async function runSyncV2(options:SyncV2Options):Promise<void>{
       for(const op of pending){check();try{const change=await openPathOperation(contentKey,vaultId,pendingRevision(op),configDir);if(change.type==="move"){destinations.add(change.path);pendingPaths.add(change.path);stagedPaths.add(change.path);}}catch{check();/* prepare authenticated each queued operation */}}
       const noteCatalog={list:async()=>(await catalog.list()).filter(entry=>entry.kind==="folder" || !binary || entry.path.toLowerCase().endsWith(".md"))};
       const plan=await scanMarkdown(source,noteCatalog,indexFor,true,configDir);check();
-      const blocked=plan.blocked.filter(item=>!(item.reason==="base-unavailable" && stagedPaths.has(item.path)) && !(item.reason==="path-collision" && destinations.has(item.path)));
+      // Do not hide a real path collision merely because a move targets it.
+      const blocked=plan.blocked.filter(item=>!(item.reason==="base-unavailable" && stagedPaths.has(item.path)));
       const missing=plan.missing.filter(item=>!pendingIds.has(item.fileId) && !deferredSources.has(item.path)),newPaths=plan.newPaths.filter(path=>!destinations.has(path));
       if(blocked.length || missing.length || plan.excluded.length)throw new LocalScanReviewError("files",[...blocked,...missing.map(item=>({path:item.path,reason:"missing"})),...plan.excluded.map(item=>({path:item.path,reason:"excluded"}))]);
       if(newPaths.length && !options.approveNew)throw new Error("New notes require approval");

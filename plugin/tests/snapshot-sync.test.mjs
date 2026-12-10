@@ -93,6 +93,16 @@ test("a missing attachment stops new note operations across retries",async()=>{
   assert.equal(revisions.length,2);
 });
 
+test("a deferred destination does not hide a collision with another tracked note",async()=>{
+  const {clients,revisions}=await setup(),client=clients[0],suffix=devices[0].replaceAll("-","");
+  client.vault.files.set("A.md","original");await syncMarkdown(client.options);
+  client.vault.files.delete("A.md");client.vault.files.set("a.md","different local content");client.vault.files.set("new.md","another change");
+  const options={...client.options,deferredPaths:[{from:"other.md",to:"a.md",folder:false}]};
+  await assert.rejects(syncMarkdown(options),error=>error.name==="LocalScanReviewError" && error.issues.some(issue=>issue.path==="a.md" && issue.reason==="path-collision"));
+  assert.equal(revisions.length,1);assert.deepEqual(await (await OperationJournal.load(client.options.storage(`out-${suffix}`))).pending(),[]);
+  assert.equal(client.vault.files.get("a.md"),"different local content");assert.equal(client.vault.files.get("new.md"),"another change");
+});
+
 test("attachment aliases stop a sync with actionable review and resume after reconciliation",async()=>{
   const {clients,revisions}=await setup(),client=clients[0],suffix=devices[0].replaceAll("-","");
   await syncMarkdown(client.options);

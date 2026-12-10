@@ -186,8 +186,9 @@ async function runSyncMarkdown(options:SyncEngineOptions):Promise<void>{
       }
       const scanCatalog=binary?{list:async()=> (await catalog.list()).filter(item=>item.path.toLowerCase().endsWith(".md"))}:catalog;
       const plan=await scanMarkdown(source,scanCatalog,indexFor,true,configDir);check();
-      const blocked=plan.blocked.filter(item=>!(item.reason==="base-unavailable" && stagedPaths.has(item.path)) &&
-        !(item.reason==="path-collision" && pendingDestinations.has(item.path)));
+      // A pending destination does not prove that a collision is harmless:
+      // another local path or catalog identity may share the same name.
+      const blocked=plan.blocked.filter(item=>!(item.reason==="base-unavailable" && stagedPaths.has(item.path)));
       const missing=plan.missing.filter(item=>!pendingIds.has(item.fileId) && !deferredSources.has(item.path)),newPaths=plan.newPaths.filter(path=>!pendingDestinations.has(path));
       if(blocked.length || missing.length || plan.excluded.length)throw new LocalScanReviewError("files",[...blocked,...missing.map(item=>({path:item.path,reason:"missing"})),...plan.excluded.map(item=>({path:item.path,reason:"excluded"}))]);
       if(newPaths.length && !options.approveNew)throw new Error("New notes require approval");
