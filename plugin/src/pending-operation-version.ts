@@ -1,5 +1,5 @@
 import { open,openV2 } from "./crypto.ts";
-import { decodeBase64 } from "./base64.ts";
+import { decodeBase64,decodeBase64Async } from "./base64.ts";
 import { parseFlatJson } from "./flat-json.ts";
 import { isCanonicalAttachmentPayload } from "./attachment-payload.ts";
 import type { PendingOperation } from "./queue";
@@ -9,7 +9,7 @@ import type { PendingOperation } from "./queue";
 export async function inspectPendingPayload<T>(key:CryptoKey,vaultId:string,input:PendingOperation,inspect:(version:1|2|3|4,plain:Uint8Array)=>T,deviceId?:string):Promise<T>{
   const op={...input};
   if(op.protocolVersion!==1 && op.protocolVersion!==2)throw new Error("Unsupported encrypted operation");
-  const nonce=decodeBase64(op.nonce,12),ciphertext=decodeBase64(op.ciphertext,25*1024*1024+16);
+  const nonce=decodeBase64(op.nonce,12),ciphertext=await decodeBase64Async(op.ciphertext,25*1024*1024+16);
   const context={vaultId,fileId:op.fileId,operationId:op.operationId,baseRevision:op.baseRevision,kind:op.kind};
   if(op.protocolVersion===2 && !deviceId)throw new Error("Device identity required for version 2 operation");
   const plain=op.protocolVersion===2?await openV2(key,{...context,deviceId:deviceId!,payloadFormat:op.payloadFormat},{version:2,nonce,ciphertext}):await open(key,context,{version:1,nonce,ciphertext});

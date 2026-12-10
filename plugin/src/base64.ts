@@ -69,3 +69,23 @@ export function decodeBase64(value:string,maxBytes:number,allowEmpty=false):Uint
   }
   return result;
 }
+
+/** Decode large immutable strings in bounded chunks, yielding between chunks. */
+export async function decodeBase64Async(value:string,maxBytes:number,allowEmpty=false):Promise<Uint8Array<ArrayBuffer>>{
+  if(!Number.isSafeInteger(maxBytes) || maxBytes<0 || (value==="" && !allowEmpty))throw new Error("Invalid base64");
+  if(value==="")return new Uint8Array();
+  if(value.length%4!==0 || value.length>Math.ceil(maxBytes/3)*4)throw new Error("Invalid base64");
+  const padding=value.endsWith("==")?2:value.endsWith("=")?1:0,size=value.length/4*3-padding;
+  if(size>maxBytes)throw new Error("Invalid base64");
+  const result=new Uint8Array(size),chunk=32768;let offset=0,complete=false;
+  try{
+    for(let start=0;start<value.length;start+=chunk){
+      const part=value.slice(start,start+chunk);
+      if(start+chunk<value.length && part.includes("="))throw new Error("Invalid base64");
+      const decoded=decodeBase64(part,chunk/4*3);
+      try{result.set(decoded,offset);offset+=decoded.length;}finally{decoded.fill(0);}
+      if(start+chunk<value.length && (start+chunk)%1048576===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
+    }
+    if(offset!==size)throw new Error("Invalid base64");complete=true;return result;
+  }finally{if(!complete)result.fill(0);}
+}

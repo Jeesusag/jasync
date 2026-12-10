@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeBase64,encodeBase64,equalsBase64,isCanonicalBase64,isCanonicalBase64Async } from "../src/base64.ts";
+import { decodeBase64,decodeBase64Async,encodeBase64,equalsBase64,isCanonicalBase64,isCanonicalBase64Async } from "../src/base64.ts";
 import { OperationJournal } from "../src/queue.ts";
 
 test("validates canonical standard base64 without accepting invalid padding bits",()=>{
@@ -31,6 +31,26 @@ test("chunked byte comparison matches canonical base64 at boundaries and rejects
 test("decoding rejects noncanonical, oversized and disallowed empty inputs",()=>{
   assert.throws(()=>decodeBase64("AB==",1));assert.throws(()=>decodeBase64("AAAA",2));
   assert.throws(()=>decodeBase64("",0));assert.deepEqual(decodeBase64("",0,true),new Uint8Array());
+});
+test("asynchronous decoding matches bytes and rejects corruption across chunk boundaries",async()=>{
+  for(const length of [0,1,2,3,24575,24576,24577,49153,2*1024*1024+1]){
+    const bytes=Uint8Array.from({length},(_,i)=>(i*31+7)%256),encoded=Buffer.from(bytes).toString("base64");
+    assert.deepEqual(await decodeBase64Async(encoded,length,true),bytes);
+  }
+  for(const value of ["AB==","AAB=","A===","A".repeat(32764)+"AA==AAAA","A".repeat(32768)+"AA!A"]){
+    await assert.rejects(decodeBase64Async(value,100000));
+  }
+  await assert.rejects(decodeBase64Async("AAAA",2));await assert.rejects(decodeBase64Async("",0));
+  let yielded=false;setTimeout(()=>{yielded=true;},0);await decodeBase64Async("A".repeat(2*1024*1024),2*1024*1024);
+  assert.equal(yielded,true);
+});
+test("asynchronous decoding works without native Uint8Array base64 support",async()=>{
+  const native=Object.getOwnPropertyDescriptor(Uint8Array,"fromBase64");
+  try{
+    Object.defineProperty(Uint8Array,"fromBase64",{value:undefined,configurable:true});
+    const bytes=Uint8Array.from({length:70001},(_,i)=>i%251),encoded=Buffer.from(bytes).toString("base64");
+    assert.deepEqual(await decodeBase64Async(encoded,bytes.length),bytes);
+  }finally{if(native)Object.defineProperty(Uint8Array,"fromBase64",native);else delete Uint8Array.fromBase64;}
 });
 test("incremental base64 validation preserves boundary and padding rules",async()=>{
   for(const value of ["AAAA","AA==","AAA=","AB==","AAB=","A".repeat(65534)+"==AAAA","A".repeat(65536)+"AA==","A".repeat(65536)+"AA=A"]){
