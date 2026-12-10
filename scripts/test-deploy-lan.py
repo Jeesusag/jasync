@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from unittest import mock
 from urllib.error import HTTPError
@@ -67,6 +68,42 @@ def websocket_upgrade(port, vault, origin):
     with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
         connection.sendall(request.encode("ascii"))
         return int(connection.recv(4096).split(b" ", 2)[1])
+
+
+def redeem_scoped_invitation(port, invitation, vault, wrong_vault):
+    """Bind a synthetic device, proving a wrong destination does not consume it."""
+    code = json.loads(invitation.read_text())["code"]
+    device = str(uuid.uuid4())
+    token = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii").rstrip("=")
+    body = json.dumps({"code": code, "device_id": device, "token": token}).encode("utf-8")
+    def request(target):
+        return Request(f"http://127.0.0.1:{port}/v1/vaults/{target}/pair/redeem-retryable", data=body, headers={"Content-Type": "application/json"}, method="POST")
+    def open_with_rate_limit(target):
+        for attempt in range(2):
+            try:
+                return build_opener(ProxyHandler({})).open(request(target), timeout=5)
+            except HTTPError as error:
+                if error.code != 429 or attempt:
+                    raise
+                delay = error.headers.get("Retry-After", "")
+                if not delay.isdigit() or not 1 <= int(delay) <= 60:
+                    raise RuntimeError("invalid pairing retry interval") from None
+                error.close()
+                time.sleep(int(delay))
+        raise RuntimeError("pairing retry exhausted")
+    try:
+        open_with_rate_limit(wrong_vault).close()
+    except HTTPError as error:
+        if error.code != 401:
+            raise
+        error.close()
+    else:
+        raise RuntimeError("invitation accepted the wrong vault")
+    for _ in range(2):
+        with open_with_rate_limit(vault) as response:
+            if response.status != 200 or json.load(response) != {"vault_id": vault, "device_id": device}:
+                raise RuntimeError("scoped pairing or its retry failed")
+    return {"vault_id": vault, "device_id": device, "token": token}
 
 
 def main():
@@ -264,8 +301,14 @@ def main():
                 devices.main()
                 if not any(item["device_id"] == recovered["device_id"] and item["revoked_at"] is None for item in json.loads(output.getvalue())):
                     raise RuntimeError("recovered initial device was not listed")
+            invitation_dir = private / "admin-output"
+            initial_before = set(invitation_dir.glob("invite-*.jasync-secret.json"))
             with mock.patch.object(invite.deploy, "PROJECT", project), mock.patch.object(invite.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(invite.sys, "platform", "linux"), mock.patch.object(invite.sys, "argv", invite_argv + recovery_flag + ["--new"]), contextlib.redirect_stdout(io.StringIO()):
                 invite.main()
+            initial_new = set(invitation_dir.glob("invite-*.jasync-secret.json")) - initial_before
+            if len(initial_new) != 1:
+                raise RuntimeError("recovered initial invitation was not uniquely preserved")
+            initial_invitation = initial_new.pop()
             with mock.patch.object(status.deploy, "PROJECT", project), mock.patch.object(status.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(status.deploy, "verify_proxy"), mock.patch.object(status.sys, "platform", "linux"), mock.patch.object(status.sys, "argv", status_argv + recovery_flag), contextlib.redirect_stdout(io.StringIO()):
                 status.main()
             with mock.patch.object(deploy, "PROJECT", project), mock.patch.object(deploy, "command", side_effect=command), mock.patch.object(deploy, "verify_proxy"), mock.patch.object(deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(deploy.sys, "platform", "linux"), mock.patch.object(deploy.sys, "argv", ["deploy-lan.py", "--private-dir", str(private), *recovery_flag]), contextlib.redirect_stdout(io.StringIO()):
@@ -320,12 +363,29 @@ def main():
                 devices.main()
                 if not any(item["device_id"] == second_recovered["device_id"] and item["revoked_at"] is None for item in json.loads(output.getvalue())):
                     raise RuntimeError("recovered additional device was not listed")
+            second_before = set(invitation_dir.glob(f"invite-vault-{vault_label}-*.jasync-secret.json"))
             with mock.patch.object(invite.deploy, "PROJECT", project), mock.patch.object(invite.deploy.Path, "home", return_value=Path(tmp)), mock.patch.object(invite.sys, "platform", "linux"), mock.patch.object(invite.sys, "argv", invite_argv + second_flag), contextlib.redirect_stdout(io.StringIO()):
                 invite.main()
+            second_new = set(invitation_dir.glob(f"invite-vault-{vault_label}-*.jasync-secret.json")) - second_before
+            if len(second_new) != 1:
+                raise RuntimeError("recovered additional invitation was not uniquely preserved")
+            paired_initial = redeem_scoped_invitation(port, initial_invitation, owner["vault_id"], second["vault_id"])
+            paired_second = redeem_scoped_invitation(port, second_new.pop(), second["vault_id"], owner["vault_id"])
+            for device, incorrect in ((paired_initial, second["vault_id"]), (paired_second, owner["vault_id"])):
+                try:
+                    deploy.verify_owner({**device, "vault_id": incorrect}, deployment_state)
+                except HTTPError as error:
+                    if error.code != 401:
+                        raise
+                else:
+                    raise RuntimeError("new device credential crossed vaults")
             second_live = {"mode": "live-verify", "vault": second["vault_id"], "device": second_recovered["device_id"], "writer": second["device_id"], "token": second_recovered["token"], "code": second_code, "wrongCode": synthetic_code, "url": f"http://127.0.0.1:{port}", "fileId": second_file, "operationId": second_operation}
             command(["node", str(crypto_test)], input=json.dumps(second_live), capture_output=True, text=True)
             live_verification["wrongCode"] = second_code
             command(["node", str(crypto_test)], input=json.dumps(live_verification), capture_output=True, text=True)
+            for previous, device in ((live_verification, paired_initial), (second_live, paired_second)):
+                client = {**previous, "device": device["device_id"], "token": device["token"]}
+                command(["node", str(crypto_test)], input=json.dumps(client), capture_output=True, text=True)
             print("Synthetic deployment and update preserved the database and backups; host Nginx was not modified.")
         finally:
             if (private / "compose.env").is_file():
